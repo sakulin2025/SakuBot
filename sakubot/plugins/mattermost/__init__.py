@@ -20,18 +20,24 @@ from .config import Settings
 from .sending import Sender
 from .tools import MattermostTools
 from .channels import ChannelSources
+from .threads import Threads
+from .reactions import Reactions
+from .webhooks import Webhooks
 
 MAX_FILE = 20 * 1024 * 1024
 IDENTIFIER = re.compile(r'^[a-z0-9]{26}$')
 
 
-class Extension(ChannelSources, MattermostTools, Plugin):
+class Extension(Reactions, Threads, ChannelSources, MattermostTools, Plugin):
     
     
     name = 'mattermost'
 
     def setup(self):
         self.config = self.configure(Settings().model_dump(), secrets=('token',))
+        if 'channel_ids' in self.config:
+            self.config['channels']=[{'id':key,'mode':'manual'} for key in self.config.pop('channel_ids')]
+            self.config.save()
         normalized = Settings.model_validate(dict(self.config)).model_dump()
         if normalized != dict(self.config):
             self.config.clear()
@@ -51,8 +57,12 @@ class Extension(ChannelSources, MattermostTools, Plugin):
         from .commands import Commands
         self.commands = Commands(self)
         self.commands.register()
+        self.webhooks=Webhooks(self)
+        self.webhooks.register()
         self.api('command-teams', self.command_teams)
         self.page('manage', 'Mattermost', Path(__file__).parent / 'web' / 'dist', icon='connection', group_id='conversation', order=16)
+        self.api('channel-names', self.channel_names)
+        self.register_channel_management()
         self.api('config', self.page_config)
         self.api('config', self.save_config, methods=('POST',))
         self.api('status', self.page_status)
@@ -61,6 +71,7 @@ class Extension(ChannelSources, MattermostTools, Plugin):
         self.api('image-models', self.image_models)
         from .triggers import register
         register(self)
+        self.register_reactions()
         self.register_tools()
         self.sync_sources()
 
@@ -130,7 +141,7 @@ class Extension(ChannelSources, MattermostTools, Plugin):
         if not token or any(c in token for c in '\r\n'):
             raise ValueError('请填写有效的机器人访问令牌')
         candidate = {**dict(self.config), **data, 'base_url': base, 'token': token}
-        if 'channel_ids' in data:
+        if 'channels' in data:
             candidate['legacy_owner'] = ''
         try:
             settings = Settings.model_validate(candidate)
@@ -144,7 +155,7 @@ class Extension(ChannelSources, MattermostTools, Plugin):
             # These have a separate form and can change while connection settings are edited.
             settings.slash_enabled = self.config.get('slash_enabled', False)
             settings.slash_base_url = self.config.get('slash_base_url', '')
-            connection_changed = any(settings.model_dump()[key] != self.config.get(key) for key in ('base_url', 'channel_ids', 'token', 'respond_all_direct'))
+            connection_changed = any(settings.model_dump()[key] != self.config.get(key) for key in ('base_url', 'channels', 'token', 'respond_all_direct'))
             try:
                 if connection_changed or not all(self.config.get(k) for k in ('base_url', 'token')):
                     await self.validate_connection(base, token, settings.channel_ids)
@@ -168,6 +179,7 @@ class Extension(ChannelSources, MattermostTools, Plugin):
         return {'ok': True}
 
     async def start(self):
+        self.background(self.webhooks.run())
         self.connection_job = self.background(self.run())
 
     async def stop(self):
@@ -229,13 +241,15 @@ class Extension(ChannelSources, MattermostTools, Plugin):
                                 raise RuntimeError('Mattermost WebSocket 认证失败')
                     self.online = True
                     self.error = ''
-                    self.runtime.store.log('info', self.id, 'mattermost.connected', data={'bot_id': self.bot_id, 'channel_ids': self.config.get('channel_ids', [])})
+                    self.runtime.store.log('info', self.id, 'mattermost.connected', data={'bot_id': self.bot_id, 'channel_ids': self.configured_channels()})
                     await self.catch_up()
                     async for raw in ws:
                         event = json.loads(raw)
                         if event.get('event') == 'posted':
                             post = event.get('data', {}).get('post', '{}')
                             await self.process_post(json.loads(post) if isinstance(post, str) else post)
+                        elif event.get('event') in ('reaction_added','reaction_removed'):
+                            await self.process_reaction(event)
                     raise RuntimeError('WebSocket 已关闭')
             except asyncio.CancelledError:
                 raise
@@ -254,7 +268,7 @@ class Extension(ChannelSources, MattermostTools, Plugin):
             delay = min(delay * 2, 120)
 
     async def catch_up(self):
-        for channel in sorted(self.declared_channels):
+        for channel in sorted(set(self.configured_channels()) | self.declared_channels):
             since = max(0, int(self.state.get(self.cursor_for(channel), 0)) - 1)
             data = await self.mattermost_api('GET', 'api/v4/channels/' + channel + '/posts', params={'since': since})
             posts = data.get('posts', {})
@@ -268,8 +282,14 @@ class Extension(ChannelSources, MattermostTools, Plugin):
         if not isinstance(post, dict) or post.get('delete_at', 0):
             return
         timestamp = int(post.get('create_at') or 0)
-        if post.get('user_id') == self.bot_id or not IDENTIFIER.fullmatch(str(post.get('user_id', ''))) or post.get('type'):
+        if post.get('user_id') == self.bot_id or not IDENTIFIER.fullmatch(str(post.get('user_id', ''))) :
             return
+        channel=post.get('channel_id','')
+        if self.channel_mode(channel)=='event':
+            if str(post.get('type') or '').startswith('system_'):return
+            await self.channel_message_event(post)
+            return
+        if post.get('type'):return
         if not await self.accept_direct_channel(post):
             return
         post_id = str(post.get('id', ''))
@@ -296,7 +316,8 @@ class Extension(ChannelSources, MattermostTools, Plugin):
             name, sender, prompt = await self.sender_context(post)
             await self.receive_main(self.source_id(channel), content, actor=post['user_id'], label=name, uid=post_id,
                 meta={'source_label': 'Mattermost', 'post_id': post_id, 'channel_id': channel,
-                    'sender': sender, 'temporary_context': prompt})
+                    'sender': sender, 'temporary_context': prompt,
+                    'root_id': post.get('root_id') or '', 'reply_context': await self.incoming_reply_context(post,sender)})
             self.runtime.store.log('info', self.id, 'mattermost.message.received', data={'post_id': post_id, 'files': len(post.get('file_ids') or [])})
         self.state.set(cursor_key, max(int(self.state.get(cursor_key, 0)), timestamp))
 
@@ -394,7 +415,7 @@ class Extension(ChannelSources, MattermostTools, Plugin):
         if not self.online or not self.http:
             raise RuntimeError('Mattermost 未连接')
         if packet['type'] == 'text':
-            await self.sender.send(channel_id, packet.get('text', ''))
+            await self.sender.send(channel_id, packet.get('text', ''), root_id=self.thread_resolver(packet,channel_id))
             return
         content, name = await self.bytes_for_part(packet)
         uploaded = await self.mattermost_api('POST', 'api/v4/files', data={'channel_id': channel_id},
@@ -402,10 +423,10 @@ class Extension(ChannelSources, MattermostTools, Plugin):
         items = uploaded.get('file_infos') or []
         if not items or not IDENTIFIER.fullmatch(str(items[0].get('id', ''))):
             raise RuntimeError('文件上传结果无效')
-        await self.mattermost_api('POST', 'api/v4/posts', json={'channel_id': channel_id, 'message': '', 'file_ids': [items[0]['id']]})
+        await self.sender.send(channel_id, '', file_ids=[items[0]['id']], root_id=self.thread_resolver(packet,channel_id))
 
     async def tool_event(self, packet, *, channel_id):
         if packet.get('event') == 'tool.started':
-            await self.deliver({'type': 'text', 'text': '🔨函数调用：' + str(packet.get('name', ''))}, channel_id=channel_id)
+            await self.deliver({**packet, 'type': 'text', 'text': '🔨函数调用：' + str(packet.get('name', ''))}, channel_id=channel_id)
         elif packet.get('event') in ('compression.started', 'compression.completed', 'compression.failed'):
-            await self.deliver({'type': 'text', 'text': {'compression.started': '🗜️ 正在压缩上下文', 'compression.completed': '🗜️ 上下文压缩完成', 'compression.failed': '⚠️ 上下文压缩失败'}[packet['event']]}, channel_id=channel_id)
+            await self.deliver({**packet, 'type': 'text', 'text': {'compression.started': '🗜️ 正在压缩上下文', 'compression.completed': '🗜️ 上下文压缩完成', 'compression.failed': '⚠️ 上下文压缩失败'}[packet['event']]}, channel_id=channel_id)

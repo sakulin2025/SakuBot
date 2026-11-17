@@ -66,7 +66,14 @@ class Model:
         except (KeyError, TypeError, ValueError, OverflowError):
             raise RuntimeError('向量模型返回格式无效') from None
 
-    async def complete(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None):
+    async def complete(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, on_retry=None, on_failure=None, on_attempt=None):
+        from .request_retry import complete
+        settings=settings or self.settings
+        async def operation():
+            return await self._complete_once(messages,tools,lightweight,model_id,output_tokens,on_delta,on_request,settings)
+        return await complete(operation,settings,on_retry,on_failure,on_attempt)
+
+    async def _complete_once(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None):
         provider, model = (settings or self.settings).selected_model(lightweight, model_id=model_id)
         if provider is None:
             raise RuntimeError("未选择已启用的文本模型")
@@ -186,7 +193,7 @@ class Model:
                 if data:
                     await packet('\n'.join(data))
             if not completed:
-                raise RuntimeError('模型流式响应中断，没有自动重试')
+                raise ModelRequestError({'provider_id':provider.id,'model':model.model_id,'error_type':'IncompleteResponse','error':'模型流式响应中断'})
             if calls:
                 if not model.capabilities.tools:
                     raise RuntimeError('模型返回了未启用的工具调用')
@@ -197,8 +204,7 @@ class Model:
         except (ValueError, KeyError, IndexError, TypeError):
             raise RuntimeError('模型流式响应格式不兼容 Chat Completions') from None
 
-    @staticmethod
-    def prepare_messages(messages, tools, model, reserve):
+    def prepare_messages(self, messages, tools, model, reserve):
         prepared = []
         for message in messages:
             item = {key: value for key, value in message.items() if not key.startswith("_")}
@@ -217,36 +223,8 @@ class Model:
         if not window:
             return prepared
 
-        def cost():
-            # Conservative byte-based token estimate for arbitrary provider tokenizers.
-            estimated = []
-            for msg in prepared:
-                copy = dict(msg)
-                if isinstance(copy.get('content'), list):
-                    copy['content'] = [{'type': 'image_url', 'image_url': {'url': '<image>'}} if part.get('type') == 'image_url' else part for part in copy['content']]
-                estimated.append(copy)
-            size = len(json.dumps({"messages": estimated, "tools": tools}, ensure_ascii=False).encode("utf-8"))
-            images = sum(1 for msg in prepared if isinstance(msg.get("content"), list)
-                         for part in msg["content"] if part.get("type") == "image_url")
-            return size + images * 16384 + reserve
-
-        # Preserve the current user event and its entire tool-call chain.
-        active = next((index for index, msg in enumerate(messages) if msg.get('_active_event') or msg.get('_active_task')), None)
-        if active is None:
-            active = max((index for index, msg in enumerate(messages) if msg.get("role") == "user" and not msg.get('_observation')), default=1)
-        prefix = 0
-        while prefix < len(prepared) and prepared[prefix].get("role") == "system":
-            prefix += 1
-        while cost() > window and active > prefix:
-            removed = prepared.pop(prefix)
-            active -= 1
-            # A tool-call message and all its results must stay together.
-            if removed.get('role') == 'assistant' and removed.get('tool_calls'):
-                pending = {call.get('id') for call in removed['tool_calls']}
-                while pending and active > prefix and prepared[prefix].get('role') == 'tool':
-                    pending.discard(prepared[prefix].get('tool_call_id'))
-                    prepared.pop(prefix)
-                    active -= 1
-        if cost() > window:
-            raise RuntimeError("当前任务超出模型上下文窗口")
+        from .token_budget import estimate
+        ratio = getattr(self, 'token_ratios', {}).get(model.id, 1)
+        if estimate(prepared, tools) * ratio + reserve > window:
+            raise RuntimeError("上下文超过模型窗口；原文未被裁掉，请压缩历史或缩小本次工具结果")
         return prepared

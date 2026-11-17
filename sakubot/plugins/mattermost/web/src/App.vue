@@ -17,7 +17,7 @@ const values = reactive({
   base_url: "",
   token: "",
   respond_all_direct: false,
-  channel_ids: [] as string[],
+  channels: [] as { id: string; mode: "manual" | "event" | "main" }[],
   image_model_id: "",
   reply_split_enabled: true,
   reply_split_regex: "。|",
@@ -28,6 +28,10 @@ const values = reactive({
   reply_interval_max: 5,
 });
 const tab = ref("connection");
+const channelNames = ref<Record<string,string>>({});
+async function loadChannelNames() {
+  try { channelNames.value = await host.api<Record<string,string>>("channel-names"); } catch { /* Names are optional. */ }
+}
 const imageModels = ref<{ id: string; name: string }[]>([]);
 type Settings = typeof values & {
   token_configured: boolean;
@@ -123,6 +127,7 @@ async function save() {
       ...values,
     });
     applySettings(result);
+    void loadChannelNames();
     saved.value = JSON.stringify(values);
     await refresh();
     host.refresh();
@@ -150,6 +155,7 @@ onMounted(async () => {
   try {
     const data = await host.api<Settings>("config");
     applySettings(data);
+    void loadChannelNames();
     saved.value = JSON.stringify(values);
     imageModels.value =
       await host.api<typeof imageModels.value>("image-models");
@@ -220,11 +226,21 @@ watch(tab, async (next, previous) => {
           <SFormItem label="回应所有私聊"><SSwitch v-model="values.respond_all_direct" label="回应所有私聊" /></SFormItem>
           <SFormItem label="生效频道列表">
             <div class="channel-list">
-              <div v-for="(_, index) in values.channel_ids" :key="index" class="channel-row">
-                <SInput v-model="values.channel_ids[index]" :aria-label="`频道 ID ${index + 1}`" placeholder="26 位频道 ID" pattern="[a-z0-9]{26}" required />
-                <SButton type="button" icon="trash" title="移除频道" @click="values.channel_ids.splice(index, 1)" />
+              <div v-for="(channel, index) in values.channels" :key="index" class="channel-card">
+                <div class="channel-row channel-heading">
+                  <strong>{{ channelNames[channel.id] || '匿名频道' }}</strong>
+                  <SSelect v-model="channel.mode" aria-label="生效类型">
+                    <option value="manual">手动主会话源</option>
+                    <option value="event">事件源</option>
+                    <option value="main">主会话源</option>
+                  </SSelect>
+                </div>
+                <div class="channel-row">
+                  <SInput v-model="channel.id" :aria-label="`频道 ID ${index + 1}`" placeholder="26 位频道 ID" pattern="[a-z0-9]{26}" required />
+                  <SButton type="button" icon="trash" title="移除频道" @click="values.channels.splice(index, 1)" />
+                </div>
               </div>
-              <SButton type="button" icon="plus" :disabled="values.channel_ids.length >= 100" @click="values.channel_ids.push('')">新增频道</SButton>
+              <SButton type="button" icon="plus" :disabled="values.channels.length >= 100" @click="values.channels.push({id:'',mode:'manual'})">新增频道</SButton>
             </div>
           </SFormItem>
           <span v-if="saveError" class="save-error" role="alert">{{
@@ -377,6 +393,9 @@ watch(tab, async (next, previous) => {
   gap: 18px;
   padding-bottom: 90px;
 }
+.channel-card { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.channel-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-heading > :last-child { width: 168px; flex-shrink: 0; }
 .channel-list { display: grid; gap: 10px; width: 100%; }
 .channel-row { display: flex; align-items: center; gap: 8px; }
 .channel-row > :first-child { flex: 1; min-width: 0; }

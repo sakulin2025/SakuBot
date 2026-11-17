@@ -1,13 +1,24 @@
 import re
 from urllib.parse import urlsplit
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class ChannelConfig(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(pattern=r'^[a-z0-9]{26}$')
+    mode: Literal['manual','event','main'] = 'manual'
 
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra='forbid')
     base_url: str = ''
     token: str = ''
-    channel_ids: list[str] = Field(default_factory=list, max_length=100)
+    channels: list[ChannelConfig] = Field(default_factory=list, max_length=100)
+
+    @property
+    def channel_ids(self):
+        return [row.id for row in self.channels]
     respond_all_direct: bool = False
     legacy_owner: str = ''
     slash_enabled: bool = False
@@ -52,8 +63,11 @@ class Settings(BaseModel):
         if not isinstance(value, dict):
             return value
         value = dict(value)
+        old_channels=value.pop('channel_ids',None)
+        if 'channels' not in value and old_channels is not None:
+            value['channels']=[{'id':key,'mode':'manual'} for key in old_channels]
         old_owner = value.pop('owner', '')
-        if old_owner and not value.get('channel_ids'):
+        if old_owner and not value.get('channels'):
             value['legacy_owner'] = value.get('legacy_owner') or old_owner
         value.pop('slash_tokens', None)
         old = value.pop('slash_callback_url', '')
@@ -64,13 +78,10 @@ class Settings(BaseModel):
             value['slash_base_url'] = old.rstrip('/')[:-len(suffix)] + '/'
         return value
 
-    @field_validator('channel_ids')
+    @field_validator('channels')
     @classmethod
-    def channels_valid(cls, values):
-        if any(not re.fullmatch(r'[a-z0-9]{26}', value) for value in values):
-            raise ValueError('频道 ID 须为 26 位小写字母或数字')
-        if len(set(values)) != len(values):
-            raise ValueError('频道 ID 不能重复')
+    def channels_valid(cls,values):
+        if len({row.id for row in values})!=len(values):raise ValueError('频道 ID 不能重复')
         return values
 
     @field_validator('slash_base_url')

@@ -1,0 +1,168 @@
+# SakuBot Agent Handoff and Working Instructions
+
+This file records the owner's standing requirements and the current architectural decisions. Read it before changing this project. New explicit instructions from the owner override this document. Inspect the current implementation rather than treating historical version numbers, examples, or this file as an API specification.
+
+## Working with the owner
+
+- Communicate with the owner in concise Chinese. This handoff document is intentionally written in English.
+- Treat requests to implement or fix something as authorization to complete the change and deploy it. Do not stop at a proposal when implementation has been requested.
+- When the owner explicitly asks for analysis, planning, or an explanation without changes, remain read-only.
+- Resolve routine implementation details yourself. Ask about actual ambiguities, conflicting requirements, unavailable credentials, or a genuinely destructive choice before performing the dependent action.
+- Give short progress updates during substantial work. Explain findings and remaining work without repeatedly asking for permission.
+- Prefer small, cohesive modules and shared services. Do not pile unrelated logic into large runtime methods or add duplicate abstraction layers.
+- Preserve unrelated uncommitted changes. Do not reset the repository or overwrite another deployment's independent changes.
+- Do not commit, push, publish an image, or create a release unless explicitly requested. When requested, carry it through and report the actual outcome.
+
+## No tests or unsolicited verification
+
+The owner explicitly requires direct deployment without testing.
+
+- Do not run unit, integration, end-to-end, smoke, load, or simulated Agent tests.
+- Do not call model providers, fetch gallery pushes, send messages, click callback buttons, operate devices, or upload/download real files to test a change.
+- Do not add a post-deployment verification phase or run health/API probes by default.
+- Source inspection and the production builds needed to ship a change are allowed. Do not quietly bundle linting/type-checking/test commands into a build when they are not needed to generate the deliverable.
+- Necessary investigation of a reported incident is allowed: inspect existing logs, configuration, deployment metadata, and relevant stored records. Do not turn diagnosis into unrelated functional testing.
+- Report build/deployment completion accurately. A successful container start command does not prove all application features work. Never claim tests or validation passed when they were not performed.
+
+## Source and deployment locations
+
+The following are observed deployment locations, not universal defaults for released installations:
+
+| Purpose | Location |
+| --- | --- |
+| Local source repository | `/Users/sakulin/KeepCoding/sakubot` |
+| Local operational Compose | `/Users/sakulin/ContainerService/napcat/docker-compose.yml` |
+| Local runtime data | `/Users/sakulin/ContainerService/napcat/data/sakubot` |
+| Local shared files | `/Users/sakulin/ContainerService/napcat/data/share`, mounted at `/share` |
+| Remote server | SSH alias `192.168.31.230`, user `lab` |
+| Remote operational Compose | `/repo/docker-compose/sakubot/compose.yml` |
+| Remote source mirror | `/repo/docker-compose/sakubot/source` |
+| Remote runtime data | `/repo/docker-compose/sakubot/data` |
+| Application container and local image tag | `sakubot`, `sakubot:local` |
+| Container data and application roots | `/data`, `/app/sakubot` |
+
+- Every application change must update the local source, the local deployed application, and the deployment on server 230. Also synchronize the remote source mirror.
+- Inspect the actual Compose labels, mounts, source differences, and image architecture when needed. Do not assume the two deployments have identical files or infrastructure.
+- Preserve configuration, credentials, databases, workspace files, plugin state, and unrelated services. Recreate only SakuBot when a container rebuild is necessary.
+- Built-in changes must survive container recreation through an updated image. External plugin changes must update the installed data-volume copy as well as the repository source; hot reload is appropriate when sufficient.
+- Documentation-only changes normally need source synchronization, not an application restart.
+- Deployment helper scripts in `/tmp` are session conveniences, not maintained release tooling. Do not depend on their continued existence or blindly reuse an old file list.
+- Do not copy private runtime data into Git, an image, or a deployment archive. Do not print tokens or passwords unless the owner explicitly asks for that specific credential.
+- Keep the local `start.sh` untracked and ignored. The repository's public `compose.yml` uses `sakulin/sakubot:latest`; the operational local service declaration lives in the NapCat Compose.
+- Release images are Linux containers. Preserve existing architectures when publishing a multi-platform tag; never claim a failed push succeeded.
+- Do not leave duplicate external copies of plugins that have become built-in. Built-in code takes precedence over a same-name `/data/plugins` copy; stale copies have previously misled the Agent.
+- Avoid accumulating unnecessary backup directories. Never delete normal application data as part of cleaning obsolete plugin code.
+
+### Local proxy caveat
+
+The local proxy is now the `ls-nginx` container, not the old Nginx Proxy Manager installation. Its configuration is under `/Users/sakulin/ContainerService/core-service/data/nginx`.
+
+SakuBot's site must resolve Docker container DNS dynamically. A previous static `proxy_pass http://sakubot:6190` retained an obsolete container IP after recreation and caused HTTP 502. The site currently uses Docker DNS `127.0.0.11` with a variable upstream. Preserve this behavior; do not hardcode the current container IP or overwrite server 230's different proxy setup.
+
+## Code discovery
+
+If the repository root contains `.codegraph/`, use CodeGraph before grep, find, or opening implementation files to locate/understand code. Use its MCP exploration tool when available, or `codegraph explore`. If no index exists, skip it; indexing is the owner's decision. Otherwise prefer `rg` and `rg --files` for searches.
+
+## Frontend requirements
+
+- Use Vue 3 components and the shared SakuBot UI library. Build actual reusable components rather than disconnected page-specific CSS wrappers.
+- All visible UI colors must use the global light/dark palettes. Support light, dark, and system themes, including chat bubbles, composer, popovers, tables, and plugin pages.
+- Do not add descriptive paragraphs, explanations, declarations, tutorials, or implementation notes to views. Keep titles where needed, field labels, values, statuses, concise validation errors, and actions. A specific later request for field guidance or examples overrides this rule for that field.
+- Do not restore the large title at the top of each page.
+- Keep layouts consistent, reasonably dense, and responsive. Use compact tables for Agent management, not oversized sparse cards.
+- Keep the global header fixed. Give core and iframe plugin pages consistent usable heights and scrolling behavior, including nested tabs.
+- Move isolated action rows such as refresh/new-device/new-task to a fixed bottom-right action area.
+- Configuration pages such as runtime settings and Mattermost connection settings use a centered single column with a maximum width. Keep one floating save action, highlighted while changes are unsaved.
+- Dialogs must not dismiss on backdrop clicks or Escape. Use explicit close/cancel/complete actions.
+- Select controls are custom dropdown components, not native browser selects with cosmetic styling only.
+- Plugin cards: status tags on the left, icon-only actions on the right. The foundational-capability badge belongs beside the plugin name. Keep accessible action names and tooltips.
+- Plugin toggles take effect immediately, without a save step. Refresh the registered pages, routes, tools, and Agents accordingly.
+- Plugin pages and routes must be declared by plugins. Do not hardcode plugin pages into the core router and hide them with enablement checks.
+- Navigation uses the intelligence section for models, Agents, plugins/skills, and runtime settings. Agent/persona management and plugin/skill/function management use internal tabs. Built-in plugins are in a collapsed accordion; skills use a card grid.
+- Page groups come from plugin declarations. System functions are reserved for built-ins and appear first; conversation connections appear second. Network search is named Network Search rather than the old generic networking label.
+- The overview contains setup for model binding and Agent configuration, context usage with a confirmed manual-compression action, and a GitHub link at the bottom. Do not restore recent-events or shortcut panels.
+- The main Agent toggle belongs at the right of the global header. When paused, disable the chat composer and show its red glow.
+- The chat page fills the space outside navigation/header. Its composer is a floating blurred card with an auto-growing input and the send button at the bottom right.
+- Do not restore chat-header status tags, a web-sync toggle, an avatar, or a refresh button.
+- Wake content is always fully visible. Do not show model-request cards in the chat flow.
+- Tool calls appear inline as an icon plus function name, grouped under a tool-call heading. Show the latest three by default, with an option to show all. Clicking opens a detail dialog, not an inline parameter expansion. Show an error badge only for errors; show duration only after ten seconds. Animate the running function name.
+- Preserve actual chronological ordering across absorbed messages, tool calls, and explicit message sends. `message_send` is a sent-message boundary, not a displayed tool call.
+- Wake details support structured visualization and a JSON mode, with visualization as default. Visualized request messages are newest first, initially ten, with an option to show all. Include tool definitions, actual requests, and results.
+- Support simultaneous logins. Persist credentials per browser, attempt automatic reauthentication, and clear remembered credentials on explicit logout.
+- Avoid overlapping polling, repeated route registration, and stale responses overwriting newer session/configuration state. Preserve the single-flight polling and revision-based refresh behavior.
+
+## Core Agent and context model
+
+- There is one main Agent and one shared main conversation. Do not reintroduce separate per-group main histories or QQ-specific startup requirements.
+- Web chat is always synchronized and remains usable without QQ/Mattermost. External conversation connections are optional plugins and may be unavailable without blocking the main Agent.
+- Plugins dynamically declare reusable singleton Agents. The same declaration returns the same instance; different Agents may run concurrently, while one Agent serializes its own work.
+- Clear-context preserves tools/callbacks; reset interrupts current and queued work and clears context while retaining configuration. Unloading a plugin or withdrawing a declaration invalidates old references.
+- Agent configuration resolves explicit override, then plugin defaults, then global defaults. Persona visibility controls which plugin capabilities are exposed. Do not revive obsolete per-session function permissions or collaboration permission layers.
+- Explicitly disabled tools must include system, plugin, and temporary tools. QQ's response-judgment and summary assistants must remain tool-free.
+- Context compression is a global runtime setting, not distributed per-Agent configuration.
+- Keep stable framework/persona/capability/skill content in a stable prefix. Put changing source data, time, retrieved memory, and temporary requirements near the current task. Freeze wake-time information within a wake; exact current time remains available through tools.
+- Use the centralized injection ordering/provenance mechanism. More important temporary requirements belong later. Do not scatter arbitrary system-message insertions throughout plugins.
+- Separate summary-Agent instructions from main-Agent instructions. External-message response requirements must be prominent temporary requirements, not buried in permanent history or copied from the summarizer's prompt.
+- Persist model-facing history and completed tool pairs consistently. Do not silently discard history or split an assistant tool-call batch from its results.
+- Main web history must remain visible even when external result delivery is disabled. Per-wake `send_result_to_source` is temporary; web-originated and external-message-response wakes default to false. Preserve the existing report enable/disable tools under their current names rather than assuming historical names are still current.
+- Conversation output follows the current conversation source. Source changes occur when a wake is activated, or when the Agent explicitly changes the source. Web input and background events do not invent a new external source.
+- Preserve source-trust controls and configurable Jinja risk/source-change warnings. An external user's name, role, or callback payload does not establish owner identity.
+- Wake insertion is an Agent API parameter, defaulting to queue. Main-conversation defaults are configurable. Safe insertion occurs after the complete model/tool batch, never halfway through tool results. Preserve same-source and same-source-priority behavior and deduplicate absorbed messages.
+- Resuming a failed model request must retain completed tool results, not replay tool side effects or append another identical user message. Keep transient retry failures separate from quota/authentication errors and respect the configured maximum and notices.
+- Dashboard polling must use lightweight projections, not repeatedly parse multi-megabyte traces. Preserve the supporting database indexes and cached availability work.
+
+## Plugins, events, scripts, and skills
+
+- Built-ins use the same public plugin interfaces as community plugins. Built-in code is under `sakubot/plugins`, core capabilities under `sakubot/system`, third-party source under `extensions`, and installed third-party code under `/data/plugins`.
+- Preinstalled plugins are still third-party extensions: import them on a fresh deployment, disabled by default. Do not reinstall a deliberately deleted package on every restart or overwrite existing data on upgrades.
+- Persistent data belongs under `/data`, including plugin data, workspace, skills, and installed plugins. Plugin removal/reload must release owned subscriptions, routes, Agents, tools, and skill declarations.
+- Plugin settings forms are publicly declared. Missing required settings produce a pending-configuration state. Settings must remain editable while the plugin is disabled. Preserve secrets when a blank field means keep the saved value.
+- Tools are the exposed callable methods. Script calls use globally unique method names without an extra plugin ID.
+- Script entry points use ordinary dictionaries, currently `main(ctx, event, tools)`. Do not restore the abandoned strict typing/Pyright/generated-contract system, mandatory return annotations, or hard-save overrides.
+- Types, fields, examples, and return semantics still need clear documentation. Documentation is guidance, not mandatory payload typing enforcement.
+- Every script creation or edit must consult the current plugin documentation and skills again, using the current development-documentation tools. Agents must not guess interfaces from memory or previous experience.
+- Event declarations are soft: bindings can reference undeclared concrete IDs or wildcard sources. Named event IDs have one persistent action; wildcard patterns may have multiple bindings.
+- Support direct wake bindings with configurable prompts as well as scripts. Prefer generic event families over declarations tied to only one device/entity.
+- Temporary listeners support one-shot/continuous modes, expiry, and optional blocking of newly triggered automation scripts. They participate in subscription demand even without a permanent script binding. Do not cancel already-running scripts as a side effect of listener blocking.
+- Plugins should use the shared trigger-consumer API when deciding whether to subscribe/poll. Looking only at persistent script bindings breaks temporary listeners.
+- Skills load on demand from metadata, then full text and references. Plugin-owned skills follow the plugin lifecycle and persona visibility; their management UI is read-only.
+- Workspace files are shared and persistent across Agent resets. Preserve atomic writes, conflict handling, path handling, streaming, and cleanup. Shell runs in the SakuBot container, not implicitly on the host.
+- Long-term memory requires an enabled, healthy Embedding model from the framework. Do not restore keyword fallback. Keep semantic recall temporary to the wake, support explicit memory/retrieval, automatic extraction, and document ingestion. Warn before switching models and rebuilding indexes.
+
+## Integration-specific decisions
+
+### Mattermost
+
+- The Agent can call the native API through `mattermost_request`. `mattermost_send(body=...)` sends the native post body without convenience splitting, trimming, or thread inference; convenience arguments and native body are mutually exclusive.
+- Do not restore the removed dedicated button-registration system. The Agent constructs native button/menu payloads and creates generic callback URLs with `mattermost_webhook`.
+- Generic Webhooks receive arbitrary supported request data and emit events. The URL is a capability, not proof of the user identity asserted in the payload. Do not require a pre-registered Bot message to accept a generic callback.
+- Slash commands remain plugin-managed, with automatic registration/token handling. Callback base addresses must be reachable by the Mattermost server; a Mattermost server URL is not a SakuBot callback address.
+- Channel modes are `manual` (manual main source), `event` (event source), and `main` (Agent-manageable main source). Migrate legacy effective-channel IDs to `manual`.
+- `mattermost_channels` must not create, change, downgrade, or delete a manual entry. The administrator's management page can edit all modes.
+- Event channels emit `mattermost.channel_message.<channel_id>`, excluding the Bot's own messages, without automatically waking or switching the main source. Explicit event mode takes precedence over automatic direct-message discovery.
+- Channel configuration cards show the fetched name or Anonymous Channel and mode selector on the first row, then ID input and delete action on the second row.
+- Thread/root-message tracking is an internal reply position, not a separate main source. The latest actually absorbed message determines the position. Explicit source switching clears it. Preserve the root-message context and explicit `thread_id` behavior.
+- Reaction events are scoped by channel and exclude the Bot reacting to itself. Existing reaction actions are provided by the native post-action tool.
+- `mattermost_file` has no plugin-imposed upload or download size cap. Downloads stream to temporary files and do not overwrite existing targets; uploads use file streams. Remote-server, proxy, timeout, and storage limits still apply.
+
+### QQ
+
+- Support selecting NapCat or SnowLuma with separate saved connection settings. Show compatibility target versions as guidance, not hard version gates.
+- Reconnection uses exponential backoff capped at two minutes; do not flood disconnect logs.
+- QQ owns its message archive, image interpretation, and external-message-response logic. Do not move QQ-specific message processing back into core runtime settings.
+- Preserve the configured external-response templates, Jinja requirements, and separate tool-free judgment/summary Agents. Avoid overlapping external-response subscriptions and declared main sources.
+- Tool-process forwarding sends only the start notice in the owner's requested hammer/function format, subject to process-sync and per-wake delivery settings.
+
+### Gallery and Home Assistant
+
+- Gallery push acquisition emits image ID arrays, not image bodies. Preserve the outbox, acknowledgement, quiet hours, event-consumer checks, and independent push target.
+- Gallery intervals use feedback-biased randomness: full acquisition favors shorter delays, partial/empty acquisition favors longer delays, within configured bounds. Persist actual attempted/received counts; do not infer them from the configured maximum.
+- `gallery_push_now` advances a check only when more than ten seconds away; avoid parallel duplicate acquisition. `ignore_quiet` bypasses quiet hours for that one check, not the global setting.
+- HA manual text is shared user memory/instructions, not a per-session authorization ticket. Do not restore the old exact-action/session preauthorization mechanism.
+- The unrestricted `ha_api` tool is an explicit exception: its description and skill require the owner's explicit request or permission for its use.
+- HA event user metadata is best-effort: stable `user_id`, display name `user_name`, and login `username`. Missing metadata stays null. Never borrow the previous state's actor or interpret a display name as owner authorization.
+- Preserve existing plugin-specific behavior unless the current task requests a change. Examples include HA room/ignored-entity filtering, calorie-day confirmation as a completeness flag that survives edits, and notification/task behavior targeting the single main conversation rather than obsolete ambiguous private/group destinations.
+
+## Handoff discipline
+
+Keep this document current when the owner changes a standing requirement. Record limitations truthfully in the completion message. Do not turn a documentation task into an unsolicited deployment, Git push, permission redesign, or external-service test.

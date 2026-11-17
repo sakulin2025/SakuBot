@@ -4,16 +4,17 @@ import json
 import re
 import time
 from functools import partial
+from .channel_management import ChannelManagement
 
 
-class ChannelSources:
+class ChannelSources(ChannelManagement):
     def source_id(self, channel):
         return 'channel_' + channel
 
     def sync_sources(self):
-        wanted = set(self.config.get('channel_ids', []))
+        wanted = {row['id'] for row in self.config.get('channels',[]) if row['mode']!='event'}
         if self.config.get('respond_all_direct'):
-            wanted.update(self.dynamic_channels)
+            wanted.update(key for key in self.dynamic_channels if self.channel_mode(key)!='event')
         for channel in self.declared_channels - wanted:
             self.remove_conversation_source(self.source_id(channel))
         for channel in wanted - self.declared_channels:
@@ -32,6 +33,7 @@ class ChannelSources:
 
     async def accept_direct_channel(self, post):
         channel = str(post.get('channel_id', ''))
+        if self.channel_mode(channel)=='event':return False
         if channel in self.declared_channels:
             return True
         if not self.online or not self.config.get('respond_all_direct') or not re.fullmatch(r'[a-z0-9]{26}', channel):
@@ -55,7 +57,7 @@ class ChannelSources:
 
     async def prepare_channels(self):
         legacy = self.config.get('legacy_owner', '')
-        if legacy and not self.config.get('channel_ids'):
+        if legacy and not self.configured_channels():
             key = legacy.lstrip('@')
             try:
                 user = await self.mattermost_api('GET', 'api/v4/users/' + key) if len(key) == 26 else await self.mattermost_api('GET', 'api/v4/users/username/' + key)
@@ -67,7 +69,7 @@ class ChannelSources:
             channel = direct['id']
             old = 'cursor:' + hashlib.sha256((self.config['base_url'].rstrip('/') + '\n' + self.bot_id + '\n' + user['id']).encode()).hexdigest()[:24]
             self.state.set(self.cursor_for(channel), self.state.get(old, int(time.time() * 1000)))
-            self.config.update(channel_ids=[channel], legacy_owner='')
+            self.config.update(channels=[{'id':channel,'mode':'manual'}], legacy_owner='')
             self.config.save()
             old_source, new_source = self.id + '.owner', self.id + '.' + self.source_id(channel)
             if self.runtime.store.kv_get('conversation.current', '') == old_source:
@@ -78,17 +80,17 @@ class ChannelSources:
                 self.runtime.config.save(self.runtime.config.settings)
         self.channel_info = {}
         self.dynamic_channels = set(self.state.get(self.direct_scope(), [])) if self.config.get('respond_all_direct') else set()
-        for channel in set(self.config.get('channel_ids', [])) | self.dynamic_channels:
+        for channel in set(self.configured_channels()) | self.dynamic_channels:
             try:
                 info = await self.mattermost_api('GET', 'api/v4/channels/' + channel)
                 await self.mattermost_api('GET', 'api/v4/channels/' + channel + '/members/' + self.bot_id)
             except RuntimeError:
-                if channel in self.config.get('channel_ids', []):
+                if channel in self.configured_channels():
                     raise
                 self.dynamic_channels.discard(channel)
                 continue
-            if info.get('delete_at') or (channel not in self.config.get('channel_ids', []) and info.get('type') != 'D'):
-                if channel in self.config.get('channel_ids', []):
+            if info.get('delete_at') or (channel not in self.configured_channels() and info.get('type') != 'D'):
+                if channel in self.configured_channels():
                     raise ValueError('生效频道已归档：' + channel)
                 self.dynamic_channels.discard(channel)
                 continue
