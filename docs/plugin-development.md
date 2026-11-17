@@ -726,7 +726,7 @@ class Extension(Plugin):
 
 工具声明新增 `self.tool(name, description, parameters, handler, audience="main")`，仅主智能体模型调用可见并可执行。默认 `audience="all"` 保持现有行为。显式启用的主智能体工具不受普通人格插件列表屏蔽，但仍受插件可用性和 `with_tools(False)` 控制；协作智能体、脚本和页面 `call_tool()` 不能使用。
 
-触发源推荐按 `family.*` 声明，按 `family.<对象ID>` 发布。通过 `legacy_ids=("old_family",)` 将旧绑定迁到新声明，保留动作和参数。泛事件可多次绑定，具名 ID 只能一个动作。详见 [事件与脚本](scripts.md)。
+触发源推荐按 `family.*` 声明，按 `family.<对象ID>` 发布。通过 `legacy_ids=("old_family",)` 将旧绑定迁到新声明，保留动作和参数。泛事件和具名 ID 均可绑定多个独立动作。详见 [事件与脚本](scripts.md)。
 
 
 ### 主智能体环境模板
@@ -822,3 +822,8 @@ reply_context用于本轮临时位置与关联资料，不作为普通事件正�
 运行设置request_retry包含max_retries（默认3，0关闭自动重试）、retry_notice（本轮首次重试提示）、exhausted_notice、fatal_notice；提示可留空关闭。网络超时/断线、408/425/429及5xx可重试，余额/额度、认证和无效请求不可自动重试；上游明确额度错误优先于HTTP429分类。取消不重试。重试仅针对同一模型请求，采用有上限的指数退避及Retry-After，不重新执行已完成工具。模型请求详情逐次保留attempt，临时网络错误记录model.retry，耗尽后保留model.failed。
 
 主智能体的提示在网页保留，但exclude_context=true不进入模型历史；外部投递遵守inv.send_result_to_source，话题沿用当前回复位置。model_retry_last是建议给脚本使用的显式恢复工具；模型主动调用拒绝。网页重试复用原event_id，按失败请求检查点恢复，不追加用户消息；只支持最近一次主智能体模型请求失败，其他失败不自动重跑。
+
+
+## 日历与日程
+
+插件通过 `self.calendars` 访问共享日历服务，通过 `self.calendar_provider(...)` 声明订阅提供者。参见 [日历与日程](calendar.md) 的对象、资料引用、周期、提供者和事件协议。

@@ -1,0 +1,20 @@
+{
+  "calendar_manage": {
+    "returns": "对象dict或对象数组或{deleted:string}。对象字段id:string,kind:calendar/schedule/subscription/record/state,calendar_id:string,subscription_id:string,source_key:string,data:dict,version:int,updated:Unix秒。详见README.md。"
+  },
+  "calendar_schedule": {
+    "returns": "对象/对象数组或覆盖资料{ref:string,namespace:string,key:string,value:dict,version:int}。先查询实例再override。详见README.md。"
+  },
+  "calendar_subscription": {
+    "returns": "对象/数组，providers返回{id,owner,name,parameters:JSON Schema,categories:list[string],kind:schedule/state}数组；同步后对象data含last_sync:number,error:string,coverage_start/end:string,source:string或dict,source_version:string。state提供者的订阅params须含state_id，指向事先定义的状态对象。"
+  },
+  "calendar_state": {
+    "returns": "状态对象或对象数组。data含title:string,values:dict值→标题,current:string,previous:string,since:Unix秒,next_change:ISO字符串或null。set要求value已在values中定义；值变化发出calendar.state.changed事件并更新current/previous/since。save全量替换定义，先get保留current等字段。"
+  },
+  "calendar_data": {
+    "returns": "{ref:string,namespace:string,key:string,value:任意JSON或null,version:int}，list返回数组；缺失version=0。"
+  },
+  "calendar_query": {
+    "returns": "{start:string,end:string,occurrences:list[dict],states:list[状态对象],holidays:list[dict],subscriptions:list[对象]}。实例字段id/schedule_id/calendar_id/subscription_id/category/title/start/end:string,all_day:bool,data:dict,version:int。节假日date/name/source:string或null，known/weekend/holiday/statutory/adjusted_rest/makeup_work:bool,workday:bool或null。"
+  }
+}

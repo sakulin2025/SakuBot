@@ -158,7 +158,7 @@ class Commands:
     def current_binding(self, row):
         source = self.plugin.id + '.slash.' + row['trigger']
         return next((item for item in self.plugin.runtime.scripts.bindings()
-                     if item['source'] == source), None)
+                     if item['id'] == self.binding_id(row) and item['source'] == source), None)
 
     def script_references(self, identifier):
         # Current bindings are checked by the framework; only unfinished remote mutations

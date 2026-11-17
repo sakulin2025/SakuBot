@@ -27,17 +27,17 @@ export function eventCatalog(catalog: any, query: string): EventNode[] {
       .sort((a: any, b: any) => b.id.replaceAll('*', '').length - a.id.replaceAll('*', '').length)[0]
     const own = bindings.filter((b: any) => b.source === id)
     const generic = id.includes('*')
-    const binding = !generic && own.length === 1 ? own[0] : undefined
+    const binding = undefined
     nodes.set(id, {
       key: id, id, name: source?.name || id.split('.').pop() || id,
       plugin: resolved?.plugin_id || id.split('.')[0],
       declared: !!resolved, available: !!resolved?.available, generic, binding,
       bound: own.length,
-      children: generic || own.length > 1 ? own.map((b: any) => ({
+      children: own.map((b: any) => ({
         key: 'binding:' + b.id, id, name: b.name, plugin: resolved?.plugin_id || id.split('.')[0],
         declared: !!resolved, available: !!resolved?.available, generic: false,
         binding: b, children: [], bound: 1,
-      })) : [],
+      })),
     })
   }
   const roots: EventNode[] = []

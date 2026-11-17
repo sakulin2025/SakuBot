@@ -250,7 +250,7 @@ async function editBinding(row?: any, sourceId?: string) {
     id: row?.id || "",
     name: row?.name || "",
     script_id: row?.script_id || catalog.value.scripts[0]?.id || "",
-    source: row?.source || sourceId || catalog.value.sources.find((s: any) => s.id.includes("*") || !catalog.value.bindings.some((b: any) => b.source === s.id))?.id || "",
+    source: row?.source || sourceId || catalog.value.sources[0]?.id || "",
     source_params: row ? { ...row.source_params } : {},
     params: row ? { ...row.params } : {},
     enabled: row?.enabled ?? true,

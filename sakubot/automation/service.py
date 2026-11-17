@@ -72,7 +72,6 @@ class Scripts:
 
     def bindings(self):
         result = []
-        named = set()
         for row in self.repo.list('bindings'):
             source = self.sources.resolve(row['source'])
             available = bool(source and self.runtime.registry.availability(source['plugin_id'])['available'])
@@ -93,10 +92,6 @@ class Scripts:
                     reason = '脚本触发已停用'
             except Exception:
                 eligible, reason = False, '参数或脚本已变化，请重新保存绑定'
-            if '*' not in row['source']:
-                if row['source'] in named:
-                    eligible, reason = False, '事件已绑定其他动作，请删除重复绑定'
-                named.add(row['source'])
             result.append({**row,'available':available and eligible,'eligible':eligible,'declared':bool(source),'reason':reason})
         return result
 
@@ -121,11 +116,6 @@ class Scripts:
             value['params'] = {}
         if not isinstance(value.get('source'),str) or not re.fullmatch(r'[A-Za-z0-9_.*:-]{1,512}',value['source']):
             raise ValueError('来源 ID 无效')
-        if '*' not in value['source'] and any(
-            row['id'] != key and row['source'] == value['source']
-            for row in self.repo.list('bindings')
-        ):
-            raise ValueError('此事件已绑定动作，请编辑原绑定或先删除原绑定')
         source = self.sources.resolve(value['source'])
         value.setdefault('name', (script['name'] if script else '唤醒主智能体') + ' · ' + (source['name'] if source else value['source']))
         value.setdefault('enabled', True)

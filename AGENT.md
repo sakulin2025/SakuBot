@@ -41,7 +41,7 @@ The following are observed deployment locations, not universal defaults for rele
 | Application container and local image tag | `sakubot`, `sakubot:local` |
 | Container data and application roots | `/data`, `/app/sakubot` |
 
-- Every application change must update the local source, the local deployed application, and the deployment on server 230. Also synchronize the remote source mirror.
+- Current owner override: implement and deploy changes locally only. Update the local repository and local deployed application; do not synchronize or deploy to server 230 until explicitly requested again.
 - Inspect the actual Compose labels, mounts, source differences, and image architecture when needed. Do not assume the two deployments have identical files or infrastructure.
 - Preserve configuration, credentials, databases, workspace files, plugin state, and unrelated services. Recreate only SakuBot when a container rebuild is necessary.
 - Built-in changes must survive container recreation through an updated image. External plugin changes must update the installed data-volume copy as well as the repository source; hot reload is appropriate when sufficient.
@@ -121,7 +121,7 @@ If the repository root contains `.codegraph/`, use CodeGraph before grep, find, 
 - Script entry points use ordinary dictionaries, currently `main(ctx, event, tools)`. Do not restore the abandoned strict typing/Pyright/generated-contract system, mandatory return annotations, or hard-save overrides.
 - Types, fields, examples, and return semantics still need clear documentation. Documentation is guidance, not mandatory payload typing enforcement.
 - Every script creation or edit must consult the current plugin documentation and skills again, using the current development-documentation tools. Agents must not guess interfaces from memory or previous experience.
-- Event declarations are soft: bindings can reference undeclared concrete IDs or wildcard sources. Named event IDs have one persistent action; wildcard patterns may have multiple bindings.
+- Event declarations are soft: bindings can reference undeclared concrete IDs or wildcard sources. Both named event IDs and wildcard patterns may have multiple independent bindings. Deduplicate by binding ID plus event ID, never by source alone.
 - Support direct wake bindings with configurable prompts as well as scripts. Prefer generic event families over declarations tied to only one device/entity.
 - Temporary listeners support one-shot/continuous modes, expiry, and optional blocking of newly triggered automation scripts. They participate in subscription demand even without a permanent script binding. Do not cancel already-running scripts as a side effect of listener blocking.
 - Plugins should use the shared trigger-consumer API when deciding whether to subscribe/poll. Looking only at persistent script bindings breaks temporary listeners.
@@ -166,3 +166,11 @@ If the repository root contains `.codegraph/`, use CodeGraph before grep, find, 
 ## Handoff discipline
 
 Keep this document current when the owner changes a standing requirement. Record limitations truthfully in the completion message. Do not turn a documentation task into an unsolicited deployment, Git push, permission redesign, or external-service test.
+
+## Calendar integration
+
+- Built-in `calendar` owns the calendar UI, provider declarations and durable time-boundary scheduler. Shared storage is `runtime.calendar`, exposed to plugins as `self.calendars`; avoid singular property names that collide with existing plugin methods.
+- Objects and arbitrary namespaced documents live in the framework SQLite database. Stable object/source/occurrence IDs retain attached data across subscription refresh. Refer to `docs/calendar.md` before using the API.
+- Calorie data now uses the `calories` calendar. Its old SQLite file is retained read-only after an idempotent import; never reset confirmation on record edits, never resume writing the legacy database.
+- DeepSeek pricing is a state, not schedules: provider `deepseek_balance.peak_periods` drives the preset `deepseek_pricing` state (peak/off_peak) through a state subscription; older generated peak schedules are withdrawn on load. It uses a versioned official rule snapshot and known Chinese-holiday coverage, without calling balance/model endpoints or automatically changing models. Never invent unknown-year holiday classifications.
+- States are `state` objects with predefined `values`; changes require a defined value and emit `calendar.state.changed`. State providers evaluate the present time each scheduler tick instead of storing period schedules. The `china_holidays` subscription is preinstalled once (marker-guarded, never recreated after deliberate deletion). The calendar page shows a state list with manual switching.

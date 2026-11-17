@@ -32,7 +32,7 @@ self.trigger_source("temperature_changed.*", "温度变化",
 await self.emit_trigger("temperature_changed.sensor.lab", {"temperature":28})
 ```
 
-parameters、event_schema、说明和示例可选；不会因缺少字段描述、完整示例或声明而拒绝加载。不会根据文档校验触发 payload。事件 data 必须是可JSON通信的 dict。泛来源与尚未声明来源都可以绑定；具名来源只能绑定一个动作，动作可为脚本或 wake 提示词。
+parameters、event_schema、说明和示例可选；不会因缺少字段描述、完整示例或声明而拒绝加载。不会根据文档校验触发 payload。事件 data 必须是可JSON通信的 dict。泛来源与尚未声明来源都可以绑定；具名来源也可绑定多个动作，动作可为脚本或 wake 提示词。
 
 插件可提供 subscribe、options、match、validate 回调，实现监听、选项和业务筛选；subscribe 返回清理函数，停用或重载插件时解除订阅。既有轮询与去重不变。
 

@@ -24,3 +24,11 @@ async def main(ctx):
 ```
 
 停用插件自动停止轮询、撤销触发源，已有绑定保留。
+
+## 峰谷状态
+
+插件预置状态对象 `deepseek_pricing`（DeepSeek 计费时段，可选值peak=高峰、off_peak=空闲），并声明状态提供者 `deepseek_balance.peak_periods`。峰谷以状态变动表达，不再生成日程；旧版订阅生成的日程会在加载时自动清理。订阅params为`{"state_id":"deepseek_pricing","holiday_policy":"statutory"}`；状态须事先定义可选值才能变动。源规则来自https://api-docs.deepseek.com/zh-cn/quick_start/pricing/ ，快照2026-11-17；官方中国假日覆盖2026–2027。北京时间工作周周一至周五09–12、14–18高峰，排除法定假日，其他时段空闲；补班周末仍为空闲。statutory按法定日期字面口径，arrangement按整个放假区间。未知年份不推断，状态保持不变。
+
+状态切换发出 `calendar.state.changed.<calendar_id>.deepseek_pricing` 事件（value/previous/at/next_change），可绑定脚本或wake；前端“日历与日程 → 状态”可见当前值并手动切换。
+
+`deepseek_pricing_period(at?:string,holiday_policy?:string)`返回`known:bool,at:ISO字符串,category:peak|off_peak,start/end:ISO字符串,holiday:节假日对象,holiday_policy:string,source:URL,rule_version:string,next_change:ISO字符串|null,models:字符串数组`；覆盖未知时仅返回known=false/at/source/rule_version。此方法和订阅均不查询余额，不改变模型，也不代表今后官网规则不会变更。

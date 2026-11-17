@@ -33,18 +33,8 @@ class Extension(Plugin):
     name = 'calorie_calendar'
 
     def setup(self):
-        self.db = sqlite3.connect(self.data_dir / 'calories.sqlite3')
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript('''
-            CREATE TABLE IF NOT EXISTS entries (
-              id TEXT PRIMARY KEY, day TEXT NOT NULL, kind TEXT NOT NULL,
-              label TEXT NOT NULL, kcal REAL NOT NULL, estimated INTEGER NOT NULL,
-              note TEXT NOT NULL, source TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
-            CREATE INDEX IF NOT EXISTS entries_day ON entries(day, kind, created);
-            CREATE UNIQUE INDEX IF NOT EXISTS unique_special ON entries(day, kind, label)
-              WHERE label IN ('早餐','午餐','晚餐','基础代谢','活动消耗');
-            CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, updated REAL NOT NULL);
-        ''')
+        from .storage import initialize
+        initialize(self)
         for source, title in [('record_changed','热量记录变化'),('confirmation_changed','热量日期确认变化')]:
             self.trigger_source(source + '.*',title,PARAMETERS, EVENT, id_description=ID_DESCRIPTION,
                 match=lambda event,params:not params.get('day') or params['day']==event['day'],legacy_ids=(source,))
@@ -61,16 +51,24 @@ class Extension(Plugin):
         self.tool('calorie_confirm', '确认或取消确认某天热量记录。只有已确认的日期计入累计统计；增删改记录不会改变确认状态。',
             {'type': 'object', 'properties': {'date': {'type': 'string', 'description': '日期 YYYY-MM-DD，留空表示今天'}, 'confirmed': {'type': 'boolean', 'description': '是否将该日标为信息完整并纳入统计；后续修改记录不会自动改变此标志'}}, 'required': ['confirmed'], 'additionalProperties': False}, self.confirm_tool)
 
+    def availability(self):
+        available=self.runtime.registry.loaded('calendar')
+        return {'available':available,'reason':'' if available else '请启用日历与日程'}
+
+    def require_calendar(self):
+        if not self.runtime.registry.loaded('calendar'):raise ValueError('请启用日历与日程')
+
     async def stop(self):
         await super().stop()
-        self.db.close()
+        # The shared calendar database belongs to the framework.
 
     def totals(self, start=None, end=None, confirmed_only=False):
+        self.require_calendar()
         sql = '''SELECT b.day, sum(CASE WHEN e.kind='intake' THEN e.kcal ELSE 0 END) intake,
                  sum(CASE WHEN e.kind='expenditure' THEN e.kcal ELSE 0 END) expenditure,
                  count(e.id) count, coalesce(d.confirmed,0) confirmed
-                 FROM (SELECT day FROM entries UNION SELECT day FROM days WHERE confirmed=1) b
-                 LEFT JOIN entries e ON e.day=b.day LEFT JOIN days d ON d.day=b.day WHERE 1=1'''
+                 FROM (SELECT day FROM calorie_entries UNION SELECT day FROM calorie_days WHERE confirmed=1) b
+                 LEFT JOIN calorie_entries e ON e.day=b.day LEFT JOIN calorie_days d ON d.day=b.day WHERE 1=1'''
         params = []
         if start:
             sql += ' AND b.day>=?'; params.append(start)
@@ -98,7 +96,7 @@ class Extension(Plugin):
 
     def day(self, day):
         day = day_value(day)
-        rows = [dict(row) for row in self.db.execute('SELECT * FROM entries WHERE day=? ORDER BY created,id', (day,))]
+        rows = [dict(row) for row in self.db.execute('SELECT * FROM calorie_entries WHERE day=? ORDER BY created,id', (day,))]
         for row in rows:
             row['estimated'] = bool(row['estimated'])
         summary = next(iter(self.totals(day, day)), {'day': day, 'intake': 0, 'expenditure': 0, 'balance': 0, 'count': 0, 'confirmed': False})
@@ -119,10 +117,11 @@ class Extension(Plugin):
                 'all_total': self.aggregate(self.totals(confirmed_only=True))}
 
     def save_entry(self, payload):
+        self.require_calendar()
         if not isinstance(payload, dict) or set(payload) - {'id', 'date', 'kind', 'label', 'kcal', 'estimated', 'note', 'source'}:
             raise ValueError('记录格式无效')
         record_id = payload.get('id') or ''
-        old = self.db.execute('SELECT * FROM entries WHERE id=?', (record_id,)).fetchone() if record_id else None
+        old = self.db.execute('SELECT * FROM calorie_entries WHERE id=?', (record_id,)).fetchone() if record_id else None
         if record_id and not old:
             raise ValueError('记录不存在')
         previous = dict(old) if old else {}
@@ -146,10 +145,11 @@ class Extension(Plugin):
         saved_id = record_id or uuid.uuid4().hex
         try:
             with self.db:
-                self.db.execute('''INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?,?)
-                    ON CONFLICT(id) DO UPDATE SET day=excluded.day,kind=excluded.kind,label=excluded.label,kcal=excluded.kcal,
-                    estimated=excluded.estimated,note=excluded.note,source=excluded.source,updated=excluded.updated''',
-                    (saved_id, day, kind, label, round(kcal, 2), int(estimated), note.strip(), source.strip(), previous.get('created', now), now))
+                self.calendars._save('record', {
+                    'id':saved_id,'day':day,'kind':kind,'label':label,'kcal':round(kcal,2),
+                    'estimated':estimated,'note':note.strip(),'source':source.strip(),
+                    'created':previous.get('created',now),'updated':now,
+                },key='calorie:'+saved_id,calendar_id='calories')
         except sqlite3.IntegrityError:
             raise ValueError('该日期已有此特殊标签，请修改已有记录') from None
         result = self.day(day)
@@ -159,25 +159,25 @@ class Extension(Plugin):
         return result
 
     def delete_entry(self, identifier):
-        row = self.db.execute('SELECT day FROM entries WHERE id=?', (identifier,)).fetchone()
+        self.require_calendar()
+        row = self.db.execute('SELECT day FROM calorie_entries WHERE id=?', (identifier,)).fetchone()
         if not row:
             raise ValueError('记录不存在')
         day = row['day']
-        with self.db:
-            self.db.execute('DELETE FROM entries WHERE id=?', (identifier,))
+        self.calendars.delete('calorie:'+identifier)
         result=self.day(day)
         self.publish_trigger('record_changed.' + day, {'day':day,'action':'delete','record_id':identifier,'summary':result})
         return result
 
     def confirm(self, day, confirmed):
+        self.require_calendar()
         day = day_value(day or today())
         if type(confirmed) is not bool:
             raise ValueError('确认状态必须为布尔值')
-        if confirmed and not self.db.execute('SELECT 1 FROM entries WHERE day=? LIMIT 1', (day,)).fetchone():
+        if confirmed and not self.db.execute('SELECT 1 FROM calorie_entries WHERE day=? LIMIT 1', (day,)).fetchone():
             raise ValueError('当天没有记录')
         previous=self.day(day)['confirmed']
-        with self.db:
-            self.db.execute('INSERT INTO days VALUES (?,?,?) ON CONFLICT(day) DO UPDATE SET confirmed=excluded.confirmed,updated=excluded.updated', (day, int(confirmed), time.time()))
+        self.calendars.document('day:calories:'+day,'calorie_calendar','confirmation',action='set',value={'confirmed':confirmed,'updated':time.time()})
         result=self.day(day)
         if previous != confirmed:
             self.publish_trigger('confirmation_changed.' + day, {'day':day,'action':'confirm' if confirmed else 'unconfirm','summary':result})

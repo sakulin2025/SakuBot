@@ -38,7 +38,7 @@ async def main(ctx, event, tools):
 
 修改前读取现有脚本，保存携带 expected_version。保存仅检查 Python 语法和三参数入口，不执行代码，不做类型检查，没有 hard 或强制保存流程。script_manage(action="check") 可检查语法，但不验证业务正确。
 
-每次用 script_binding(action="sources") 重新读取事件说明；options 获取动态选项。事件为软声明，未声明来源和通配来源也可绑定。具名来源只能绑定一个动作，已有绑定应编辑。动作可为脚本或 wake 提示词。
+每次用 script_binding(action="sources") 重新读取事件说明；options 获取动态选项。事件为软声明，未声明来源和通配来源也可绑定。具名来源和泛来源均可绑定多个动作；新建省略绑定ID，编辑使用原绑定ID。动作可为脚本或 wake 提示词。
 
 运行固定代码版本。超时或中断不能撤销外部操作；未获授权时不试运行有外部效果的脚本。脚本是可信本地代码，独立进程不是安全沙箱。
 

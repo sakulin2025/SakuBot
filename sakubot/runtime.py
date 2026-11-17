@@ -53,6 +53,8 @@ class Runtime:
         self.store.on_log = lambda row: self.live.publish('activity', activity=row) if row['run_id'] else None
         self.workspace = Workspace(config.root / 'workspace', store)
         self.skills = Skills(self)
+        from .calendar import CalendarService
+        self.calendar = CalendarService(self)
         self.scripts = Scripts(self)
         self.agents = Agents(self)
         self.compression = Compression(self)

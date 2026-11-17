@@ -226,7 +226,7 @@
           "params": "默认{}，脚本输入",
           "enabled": "默认true"
         },
-        "returns": "Binding，不增加saved:true；具名source至多一个动作；可绑定尚未声明的来源。",
+        "returns": "Binding，不增加saved:true；具名和泛source均支持多个独立动作；可绑定尚未声明的来源。",
         "example": {
           "action": "save"
         },

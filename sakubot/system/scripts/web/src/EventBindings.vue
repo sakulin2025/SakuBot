@@ -55,7 +55,7 @@ function target(binding: any) {
           <td><div class="row-actions">
             <SButton v-if="node.declared" @click="showDocumentation(node.id)">变量</SButton>
             <template v-if="node.binding"><SButton class="icon-button" aria-label="编辑动作" @click="emit('edit', node.binding)"><UiIcon name="edit" :size="16" /></SButton><SButton class="icon-button" aria-label="删除绑定" @click="emit('remove', node.binding)"><UiIcon name="trash" :size="16" /></SButton></template>
-            <SButton v-else-if="node.generic || !node.bound" class="icon-button" aria-label="绑定动作" @click="emit('create', node.id)"><UiIcon name="plus" :size="16" /></SButton>
+            <SButton v-else class="icon-button" aria-label="绑定动作" @click="emit('create', node.id)"><UiIcon name="plus" :size="16" /></SButton>
           </div></td>
         </tr>
         <tr v-if="!rows.length"><td colspan="5" class="event-empty">暂无事件</td></tr>

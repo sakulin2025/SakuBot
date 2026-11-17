@@ -157,6 +157,16 @@ class Plugin:
         task.add_done_callback(finished)
         return task
 
+    @property
+    def calendars(self):
+        return self.runtime.calendar
+
+    def calendar_provider(self, identifier, name, generate, *, parameters=None, categories=()):
+        return self.calendars.provider(self.id, identifier, name, generate, parameters, categories)
+
+    def state_provider(self, identifier, name, evaluate, *, parameters=None):
+        return self.calendars.provider(self.id, identifier, name, None, parameters, (), kind='state', evaluate=evaluate)
+
     def trigger_source(self, identifier, name, parameters=None, event_schema=None, *, id_description="", subscribe=None, options=None, match=None, validate=None, legacy_ids=()):
         return self.runtime.scripts.sources.declare(self.id, identifier, name, parameters, event_schema,
             id_description=id_description, subscribe=subscribe, options=options, match=match, validate=validate, legacy_ids=legacy_ids)
@@ -432,6 +442,7 @@ class Registry:
         self.runtime.deliveries.remove_owner(identifier)
         self.runtime.conversation.remove_owner(identifier)
         self.runtime.skills.remove_owner(identifier)
+        self.runtime.calendar.remove_owner(identifier)
         self.runtime.agents.remove(identifier)
         self.tools = {name: tool for name, tool in self.tools.items() if tool.plugin_id != identifier}
         self.pages = {key: page for key, page in self.pages.items() if page["plugin_id"] != identifier}

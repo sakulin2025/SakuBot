@@ -17,6 +17,8 @@ class Extension(BalancePolling, Plugin):
         self.config = self.configure({'poll_enabled': True, 'poll_interval_minutes': 120, 'warning_threshold': '10', 'poll_provider_id': ''})
         self.fields = json.loads((Path(__file__).parent / 'plugin.json').read_text())['settings']['fields']
         self.setup_polling()
+        from .calendar_provider import register
+        register(self)
         self.function(self.balance, name='deepseek_balance')
         self.management('DeepSeek 余额查询',[collection('providers','供应商',[field('id','ID'),field('name','名称'),field('last_balance','最近余额')],create=False,edit=False,remove=False,row_commands=[{'id':'query','label':'查询余额'}])],self.view,self.manage,group_id='productivity')
 
