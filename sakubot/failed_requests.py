@@ -59,6 +59,9 @@ class FailedRequests:
         trace=json.loads(row['trace'])
         messages=copy.deepcopy(trace.get('messages',[]))
         if not messages:raise ValueError('原失败请求没有可恢复上下文')
+        from .prompt_policy import header_message
+        messages = [header_message(inv.metadata["_prompt_header"]),
+                    *(item for item in messages[1:] if not item.get('_capabilities'))]
         checkpoint=trace.get('retry_checkpoint') or {}
         for key,value in checkpoint.get('metadata',{}).items():inv.metadata[key]=copy.deepcopy(value)
         inv.metadata['_main_event_id']=event['id']
@@ -74,8 +77,7 @@ class FailedRequests:
             # environment blocks which are generated for the new request.
             contexts=(trace.get('temporary_contexts') or [{}])[-1].get('messages',[])
             inv.temporary_context=[copy.deepcopy(item) for item in contexts if item.get('content') and
-                item.get('_injection',{}).get('source') not in ('framework.wake_prompt','framework.reply_location')]
-            inv.metadata['_wake_temporary']=[]
+                item.get('_injection',{}).get('source') not in ('framework.wake_prompt','framework.reply_location','framework.affect')]
             inv.metadata['absorbed_events']=[item['_event_id'] for item in messages if item.get('_event_id') and item['_event_id']!=event['id'] and item.get('_wake_body')]
         for event_id in inv.metadata.get('absorbed_events',[]):
             self.runtime.store.execute("UPDATE events SET status='running',error='',meta=json_set(json_remove(meta,'$.wake_submitted','$.wake_request_id'),'$.wake_run_id',?,'$.absorbed_run_id',?) WHERE id=? AND status='failed'",(inv.run_id,inv.run_id,event_id))

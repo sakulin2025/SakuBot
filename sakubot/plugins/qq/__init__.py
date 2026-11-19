@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 from sakubot.plugin import Plugin, object_schema, text
+from sakubot.prompt_text import fields
 from sakubot.store import encode
 from pydantic import ValidationError
 from .config import Settings
@@ -127,8 +128,10 @@ class Extension(MainSources, ExternalReplies, Plugin):
             self.runtime.store.kv_set('agent:main-summary', {'cutoff': boundary['cutoff'], 'text': ''})
             self.runtime.store.log('info', self.id, 'context.archives.isolated', data={'records': changed})
 
-    def prompt_context(self, invocation):
-        return 'QQ 插件：主人 QQ=' + self.settings.owner_id + '，账号 QQ=' + self.client.self_id + '。向其他 QQ 会话发送请使用 qq_send，owner 表示主人固定私聊。'
+    def wake_context(self, invocation):
+        identity = fields([('主人 QQ', self.settings.owner_id), ('机器人 QQ', self.client.self_id)])
+        if identity:
+            invocation.inject_context('【QQ 账号资料】\n' + identity, source=self.id, category='data', role='user')
 
     @staticmethod
     def accepts_target(target):

@@ -66,14 +66,21 @@ class Model:
         except (KeyError, TypeError, ValueError, OverflowError):
             raise RuntimeError('向量模型返回格式无效') from None
 
-    async def complete(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, on_retry=None, on_failure=None, on_attempt=None):
+    async def complete_task(self, system_prompt, content, **options):
+        # Stateless jobs use a fixed caller-owned contract and a separate user input.
+        return await self.complete([
+            {'role': 'system', 'content': system_prompt},
+            {'role': 'user', 'content': content},
+        ], prompt_header=system_prompt, **options)
+
+    async def complete(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, on_retry=None, on_failure=None, on_attempt=None, *, prompt_header):
         from .request_retry import complete
         settings=settings or self.settings
         async def operation():
-            return await self._complete_once(messages,tools,lightweight,model_id,output_tokens,on_delta,on_request,settings)
+            return await self._complete_once(messages,tools,lightweight,model_id,output_tokens,on_delta,on_request,settings,prompt_header=prompt_header)
         return await complete(operation,settings,on_retry,on_failure,on_attempt)
 
-    async def _complete_once(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None):
+    async def _complete_once(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, *, prompt_header):
         provider, model = (settings or self.settings).selected_model(lightweight, model_id=model_id)
         if provider is None:
             raise RuntimeError("未选择已启用的文本模型")
@@ -87,6 +94,8 @@ class Model:
             payload["max_tokens"] = output_tokens
         reserve = payload.get("max_tokens", payload.get("max_completion_tokens", 4096))
         prepared = self.prepare_messages(messages, tools, model, reserve)
+        if not prepared or prepared[0] != {'role': 'system', 'content': prompt_header}:
+            raise RuntimeError('模型请求的首条系统提示与智能体配置快照不一致')
         payload.update(model=model.model_id, messages=prepared, stream=on_delta is not None)
         if tools:
             payload["tools"] = tools

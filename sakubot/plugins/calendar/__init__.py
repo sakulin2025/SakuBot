@@ -17,7 +17,7 @@ class Extension(CalendarTools,Plugin):
             categories=['holiday','statutory','adjusted_rest','makeup_work','weekend'])
         self.calendar_provider('ics_url','ICS 订阅',ics.generate,parameters={'type':'object','properties':{'url':{'type':'string','description':'HTTP/HTTPS ICS 地址'}},'required':['url'],'additionalProperties':False},categories=['ics'])
         self.calendar_provider('ics_snapshot','ICS 导入',lambda sub,a,b:ics.parse(sub['data']['params']['content']),parameters={'type':'object','properties':{'content':{'type':'string','description':'UTF-8 ICS 全文'}},'required':['content'],'additionalProperties':False},categories=['ics'])
-        for name,method in [('calendar_manage',self.manage),('calendar_schedule',self.schedule),('calendar_subscription',self.subscription),('calendar_state',self.states),('calendar_data',self.data),('calendar_query',self.query)]:self.function(method,name=name)
+        for name,method in [('calendar_manage',self.manage),('calendar_schedule',self.schedule),('calendar_subscription',self.subscription),('calendar_data',self.data),('calendar_query',self.query)]:self.function(method,name=name)
         self.page('manage','日历与日程',Path(__file__).parent/'web'/'dist',icon='clock',order=5,group_id='system')
         self.api('state',self.page_state)
         self.api('action',self.page_action,methods=('POST',))
@@ -39,9 +39,9 @@ class Extension(CalendarTools,Plugin):
         now=datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()
         begin=request.query_params.get('start',now);end=request.query_params.get('end',begin)
         calendar_id=request.query_params.get('calendar_id') or None
-        return {'objects':self.calendars.list(),'providers':self.providers(),'occurrences':self.calendars.occurrences(begin,end,calendar_id),'documents':self.calendars.documents(),'today':now}
+        return {'objects':self.calendars.list(),'providers':self.providers(),'occurrences':[row for row in self.calendars.occurrences(begin,end,calendar_id) if row.get('visible',True)],'documents':self.calendars.documents(),'today':now}
 
     async def page_action(self,request):
         payload=await request.json();tool=payload.pop('tool')
-        if tool not in ('calendar_manage','calendar_schedule','calendar_subscription','calendar_state','calendar_data','calendar_query'):raise ValueError('日历操作无效')
+        if tool not in ('calendar_manage','calendar_schedule','calendar_subscription','calendar_data','calendar_query'):raise ValueError('日历操作无效')
         return await self.call_tool(tool,payload)

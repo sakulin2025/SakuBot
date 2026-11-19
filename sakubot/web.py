@@ -18,6 +18,7 @@ from .console_api import register_console_api
 from .agent_api import register_agent_api
 from .skill_api import register_skill_api
 from .wake_prompt_api import register_wake_prompt_api
+from .affect_api import register_affect_api
 from .chat import register_chat_api
 from .runtime import Runtime
 from .store import Store
@@ -285,6 +286,9 @@ register_skill_api(app, authorize, runtime)
 
 register_chat_api(app, authorize, runtime, config)
 register_wake_prompt_api(app, authorize, runtime)
+register_affect_api(app, authorize, runtime, config_lock)
+from .states.api import register as register_states_api
+register_states_api(app, authorize, runtime)
 
 from .artifacts import register_artifacts
 register_artifacts(app, runtime)

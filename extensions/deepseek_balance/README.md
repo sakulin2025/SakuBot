@@ -32,3 +32,7 @@ async def main(ctx):
 状态切换发出 `calendar.state.changed.<calendar_id>.deepseek_pricing` 事件（value/previous/at/next_change），可绑定脚本或wake；前端“日历与日程 → 状态”可见当前值并手动切换。
 
 `deepseek_pricing_period(at?:string,holiday_policy?:string)`返回`known:bool,at:ISO字符串,category:peak|off_peak,start/end:ISO字符串,holiday:节假日对象,holiday_policy:string,source:URL,rule_version:string,next_change:ISO字符串|null,models:字符串数组`；覆盖未知时仅返回known=false/at/source/rule_version。此方法和订阅均不查询余额，不改变模型，也不代表今后官网规则不会变更。
+
+## 系统状态
+
+插件声明只读状态 `deepseek_balance.pricing_period`（peak 高峰 / off_peak 空闲），由插件内部立即计算、定时续期并在边界更新，不需要日历订阅。未知覆盖期标为unknown；卸载标为unavailable。事件为 `states.changed.deepseek_balance.pricing_period`。其他插件可用该状态作为运行条件。定价规则和查询工具沿用原实现。

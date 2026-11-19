@@ -17,16 +17,33 @@ def rollback(runtime, event_id, revision):
     row = store.one('SELECT * FROM events WHERE id=?', (event_id,))
     if not row or not runtime.chat.visible(row) or row['kind'] != 'wake':
         raise ValueError('请选择有效的唤醒消息作为回退位置')
-    memo = store.kv_get('agent:main-summary', {'cutoff': 0, 'text': ''})
-    if event_id <= memo['cutoff']:
+    memo, _ = runtime.main_history()
+    turn = store.one('SELECT position FROM main_context_turns WHERE event_id=?', (event_id,))
+    position = turn['position'] if turn else 0
+    if event_id <= memo['cutoff'] or (0 < position <= memo.get('position', 0)):
         raise RuntimeError('这条消息已纳入历史摘要，无法单独回退；可选择摘要之后的消息或清除上下文')
     # An absorbed wake belongs to its original turn; never split a tool chain.
     meta = json.loads(row['meta'])
     if meta.get('absorbed_run_id'):
         parent = store.one('SELECT event_id FROM runs WHERE id=?', (meta['absorbed_run_id'],))
-        if parent and parent['event_id'] < event_id:
-            raise RuntimeError('该消息已合并到较早轮次，请从该轮最初的唤醒消息回退')
-    rows = store.rows('SELECT id,meta,status FROM events WHERE id>=?', (event_id,))
+        if parent and parent['event_id'] and parent['event_id'] != event_id:
+            raise RuntimeError('该消息已合并到其他轮次，请从该轮最初的唤醒消息回退')
+    if position:
+        timeline = store.rows('SELECT event_id,position,run_id,response_id FROM main_context_turns WHERE position>0')
+        by_event = {item['event_id']: item['position'] for item in timeline}
+        by_run = {item['run_id']: item['position'] for item in timeline if item['run_id']}
+        by_response = {item['response_id']: item['position'] for item in timeline if item['response_id']}
+        rows = []
+        for item in store.rows('SELECT id,meta FROM events WHERE id>?', (memo['cutoff'],)):
+            data = json.loads(item['meta'])
+            order = (by_event.get(item['id']) or by_run.get(data.get('absorbed_run_id'))
+                     or by_response.get(data.get('response_id')) or by_run.get(data.get('run_id')))
+            if order is None:
+                order = position if item['id'] >= event_id else 0
+            if order >= position:
+                rows.append(item)
+    else:
+        rows = store.rows('SELECT id,meta FROM events WHERE id>=?', (event_id,))
     updated = {**boundary, 'revision': boundary['revision'] + 1}
     with store.db:
         for item in rows:

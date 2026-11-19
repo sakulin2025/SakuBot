@@ -168,6 +168,9 @@ class Settings(BaseModel):
     @field_validator("wake_prompt_template")
     @classmethod
     def wake_prompt_valid(cls, value):
+        from .wake_prompt import LEGACY_AFFECT_DEFAULT, rename_delivery_tools
+        if isinstance(value, str) and rename_delivery_tools(value) == LEGACY_AFFECT_DEFAULT:
+            value = DEFAULT_WAKE_PROMPT
         return validate_template(value)
 
     progress_reminder: ProgressReminderSettings = Field(default_factory=ProgressReminderSettings)

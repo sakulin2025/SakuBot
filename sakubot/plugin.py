@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from starlette.routing import compile_path
@@ -44,6 +44,7 @@ class Invocation:
     temporary_next: list = field(default_factory=list)
     send_result_to_source: bool = True
     temporary_tools: dict = field(default_factory=dict)
+    _model_tools: dict | None = field(default=None, init=False, repr=False)
 
     def inject_temporary(self, content, *, source='plugin', category='reminder', priority=0):
         """Supply a reminder to the next model request of this invocation only."""
@@ -161,11 +162,18 @@ class Plugin:
     def calendars(self):
         return self.runtime.calendar
 
+    @property
+    def states(self):
+        from .states import StateHandle
+        return StateHandle(self)
+
+    @property
+    def affect(self):
+        from .affect import AffectHandle
+        return AffectHandle(self)
+
     def calendar_provider(self, identifier, name, generate, *, parameters=None, categories=()):
         return self.calendars.provider(self.id, identifier, name, generate, parameters, categories)
-
-    def state_provider(self, identifier, name, evaluate, *, parameters=None):
-        return self.calendars.provider(self.id, identifier, name, None, parameters, (), kind='state', evaluate=evaluate)
 
     def trigger_source(self, identifier, name, parameters=None, event_schema=None, *, id_description="", subscribe=None, options=None, match=None, validate=None, legacy_ids=()):
         return self.runtime.scripts.sources.declare(self.id, identifier, name, parameters, event_schema,
@@ -185,6 +193,16 @@ class Plugin:
 
     async def emit(self, kind, content, **kwargs):
         return await self.runtime.emit(kind, self.name, content, **kwargs)
+
+    async def virtual_wake(self, goal, *, agent='main', temporary_context='', timeout=600, visible=False, metadata=None):
+        """唤醒目标 Agent（默认主 Agent）的一次性临时副本：上下文快照与权限和原身一致，
+        运行结束即销毁，结果不自动投递到会话。返回与 handle.wake 相同的运行结果。"""
+        handle = self.runtime.agents.fork(agent, self.id, visible=visible)
+        identifier = handle.id
+        try:
+            return await handle.wake(goal, temporary_context=temporary_context, timeout=timeout, metadata=metadata)
+        finally:
+            self.runtime.agents.remove_fork(identifier)
 
     def conversation_source(self, identifier, name, *, handlers=None, availability=None, timeout=30):
         return self.runtime.conversation.declare(self.id, identifier, name, handlers or {}, availability, timeout)
@@ -345,34 +363,97 @@ class Registry:
         jsonschema.Draft202012Validator.check_schema(tool.parameters)
         self.tools[tool.name] = tool
 
-    def visible_plugin_ids(self, inv):
+    def authorized_plugin_ids(self, inv):
+        loaded = {plugin.id for plugin in self.plugins}
         if inv.origin in ("dashboard", "script"):
-            return {plugin.id for plugin in self.plugins if self.availability(plugin.id)["available"]}
+            return loaded
+        agents = self.runtime.agents
+        source = agents.source_of(inv.agent_id)
+        selected = agents.visible_plugins(source)
         profile = inv.metadata.get("agent_profile")
-        selected = profile["_visible_plugins"] if profile else self.runtime.agents.visible_plugins(inv.agent_id)
-        grants = {tool.plugin_id for tool in self.tools.values() if tool.audience == 'main'} if inv.agent_id == 'main' and inv.origin == 'agent' else set()
-        return {plugin.id for plugin in self.plugins if (required(plugin.id) or selected is None or plugin.id in selected or plugin.id in grants) and self.availability(plugin.id)["available"]}
+        initial = profile["_visible_plugins"] if profile else (
+            selected if source == inv.agent_id else agents.visible_plugins(inv.agent_id))
+        grants = {tool.plugin_id for tool in self.tools.values() if tool.audience == 'main'} if agents.is_main(inv.agent_id) and inv.origin == 'agent' else set()
+        return {identifier for identifier in loaded if required(identifier) or identifier in grants
+                or ((initial is None or identifier in initial) and (selected is None or identifier in selected))}
 
-    def available(self, inv):
+    def visible_plugin_ids(self, inv):
+        return {identifier for identifier in self.authorized_plugin_ids(inv) if self.availability(identifier)["available"]}
+
+    def _eligible_tools(self, inv, *, online=False):
         if inv.instance:
             inv.instance.ensure_active()
             if not inv.instance.tools_enabled:
-                return []
-        visible = self.visible_plugin_ids(inv)
+                return {}
+            source = inv.instance.fork_source
+            if source and not self.runtime.agents.get(source).tools_enabled:
+                return {}
+        visible = self.visible_plugin_ids(inv) if online else self.authorized_plugin_ids(inv)
         tools = dict(self.tools)
         if inv.instance and inv.instance.active:
             for name, tool in inv.instance.tools.items():
                 if name in tools:
                     raise ValueError("Agent 临时函数与插件函数重名：" + name)
                 tools[name] = tool
-        available = [tool for tool in tools.values()
-                     if tool.plugin_id in visible
-                     and (tool.audience != 'main' or (inv.agent_id == 'main' and inv.origin == 'agent'))]
+        main = inv.origin == 'agent' and self.runtime.agents.is_main(inv.agent_id)
+        available = {name: tool for name, tool in tools.items()
+                     if tool.plugin_id in visible and (tool.audience != 'main' or main)}
         for name, tool in inv.temporary_tools.items():
             if name in tools:
                 raise ValueError('本轮临时函数与其他函数重名：' + name)
-            available.append(tool)
+            if not tool.plugin_id or tool.plugin_id in visible:
+                available[name] = tool
         return available
+
+    def available(self, inv):
+        return list(self._eligible_tools(inv, online=True).values())
+
+    @staticmethod
+    def _ordered_schema(value):
+        if isinstance(value, dict):
+            return {key: Registry._ordered_schema(value[key]) for key in sorted(value)}
+        if isinstance(value, list):
+            return [Registry._ordered_schema(item) for item in value]
+        return value
+
+    @staticmethod
+    def _unchanged_tool(current, original, presented):
+        return current is original and current == presented
+
+    def model_tools(self, inv):
+        """Pin presentation at the first request while allowing live revocation."""
+        eligible = self._eligible_tools(inv)
+        if inv._model_tools is None:
+            inv._model_tools = {
+                name: (tool, replace(tool, parameters=self._ordered_schema(tool.parameters)))
+                for name, tool in sorted(eligible.items())
+            }
+        else:
+            inv._model_tools = {
+                name: (original, presented)
+                for name, (original, presented) in inv._model_tools.items()
+                if self._unchanged_tool(eligible.get(name), original, presented)
+            }
+        return [presented for _, presented in inv._model_tools.values()]
+
+    def _tool_for_call(self, name, inv):
+        tool = self._eligible_tools(inv).get(name)
+        if tool is None:
+            if inv._model_tools is not None:
+                inv._model_tools.pop(name, None)
+            raise ValueError("函数不存在或当前人格不可见")
+        if inv._model_tools is not None:
+            entry = inv._model_tools.get(name)
+            if not entry or not self._unchanged_tool(tool, *entry):
+                inv._model_tools.pop(name, None)
+                raise ValueError("函数声明已变更或未在本轮提供，请在下一次唤醒重试")
+        if tool.plugin_id:
+            state = self.availability(tool.plugin_id)
+            if not state["available"]:
+                if state["state"] == "pending_configuration":
+                    raise ValueError("函数所属插件尚未完成设置")
+                raise ValueError("函数所属插件当前不可用")
+        return tool
 
     async def call(self, name, arguments, inv, *, rejection=None):
         store = self.runtime.store
@@ -388,14 +469,13 @@ class Registry:
         try:
             if rejection:
                 raise ValueError(rejection)
-            tools = {tool.name: tool for tool in self.available(inv)}
-            if name not in tools:
-                raise ValueError("函数不存在或当前人格不可见")
-            tool = tools[name]
+            tool = self._tool_for_call(name, inv)
             args = json.loads(arguments) if isinstance(arguments, str) else arguments
             jsonschema.validate(args, tool.parameters)
             if inv.instance:
                 await inv.instance.dispatch("tool_call", {"run_id": inv.run_id, "phase": "before", "name": name, "arguments": args, "invocation": inv})
+                if self._tool_for_call(name, inv) is not tool:
+                    raise ValueError("函数声明已变更，请在下一次唤醒重试")
             self.runtime.conversation.process('tool.started', run_id=inv.run_id, call_id=inv.call_id, agent_id=inv.agent_id, name=name, arguments=args)
             task = asyncio.create_task(tool.handler(inv, args))
             self.inflight.setdefault(plugin, set()).add(task)
@@ -443,6 +523,8 @@ class Registry:
         self.runtime.conversation.remove_owner(identifier)
         self.runtime.skills.remove_owner(identifier)
         self.runtime.calendar.remove_owner(identifier)
+        self.runtime.affect.remove_owner(identifier)
+        self.runtime.states.remove_owner(identifier)
         self.runtime.agents.remove(identifier)
         self.tools = {name: tool for name, tool in self.tools.items() if tool.plugin_id != identifier}
         self.pages = {key: page for key, page in self.pages.items() if page["plugin_id"] != identifier}

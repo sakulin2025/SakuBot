@@ -5,7 +5,7 @@ import json
 import time
 import uuid
 
-from .context_archive import ContextArchive, projection, units
+from .context_archive import ContextArchive, working_summary, projection, units
 from .store import encode
 from .token_budget import estimate
 
@@ -64,6 +64,9 @@ class Compression:
                 continue
             if row.get('role')=='system' or row.get('_temporary'):
                 continue
+            # Main's persistent pending injections belong to the active turn.
+            if inv.agent_id == 'main' and not row.get('_event_id'):
+                continue
             if start is None:start=i
             candidates.append(row)
         groups=units(candidates)
@@ -73,15 +76,14 @@ class Compression:
         while keep<len(groups)-1 and estimate([row for group in groups[-keep-1:] for row in group])<=target:
             keep+=1
         selected=[row for group in groups[:-keep] for row in group] if keep else candidates
-        if inv.agent_id=='main':
-            barrier=self.runtime.store.one("SELECT min(id) AS id FROM events WHERE kind='wake' AND target='main' AND status IN ('pending','running')")['id']
-            if barrier:selected=[row for row in selected if not row.get('_event_id') or row['_event_id']<barrier]
         # During a long active task, archive only its completed tool batches, preserving the task itself.
         if not selected and active<len(messages):
             trailing=messages[active+1:]
             if not any(row.get('_event_id') for row in trailing):
                 rounds=units([row for row in trailing if not row.get('_temporary') and row.get('role')!='system'])
                 selected=[row for group in rounds[:-2] for row in group]
+                if inv.agent_id == 'main':
+                    previous = ''
         if not selected:return None
         carry=[row.get('content','') for row in selected if row.get('_summary')]
         previous='\n'.join([previous,*carry])
@@ -134,8 +136,7 @@ class Compression:
                     attempt['request']=copy.deepcopy(body)
                     self.persist(inv)
                 try:
-                    result,usage=await self.runtime.model.complete([
-                        {'role':'system','content':prompt},{'role':'user','content':text}],
+                    result,usage=await self.runtime.model.complete_task(prompt, text,
                         model_id=inv.model_id,output_tokens=budget,on_request=capture,settings=settings)
                     attempt.update(response=result,usage=usage,finished=time.time())
                     summary=(result.get('content') or '').strip()
@@ -200,7 +201,7 @@ class Compression:
             if 'record' in locals():record.update(status='failed',finished=time.time(),error=str(exc)[:500])
         finally:self.persist(inv)
 
-    async def compact(self, messages, inv, tools, *, force=False):
+    async def compact(self, messages, inv, tools, *, force=False, request_tail=()):
         settings=inv.metadata.get('_model_settings',self.runtime.config.settings)
         if not force and not settings.compression_enabled:return
         _,model=settings.selected_model(model_id=inv.model_id)
@@ -209,7 +210,7 @@ class Compression:
         reserve=model.extra_body.get('max_tokens',model.extra_body.get('max_completion_tokens',4096))
         reserve=reserve if type(reserve) is int and reserve>0 else 4096
         limit=max(1000,min(int(window*settings.compression_threshold),window-reserve-1000))
-        used=self.tokens(messages,tools,inv.model_id)
+        used=self.tokens([*messages, *request_tail],tools,inv.model_id)
         if not force and used<limit:
             if used>=limit*.75 and time.time()>=self.cooldown.get(inv.agent_id,0) and not self.preparing.get(inv.agent_id):
                 task=asyncio.create_task(self.prewarm(copy.deepcopy(messages),inv,settings,window))
@@ -247,15 +248,20 @@ class Compression:
                 archived=await self.prepare(selected,inv,settings,window,record)
                 text='旧工作摘要（可纠正）：\n'+previous+'\n新增独立归档摘要：\n'+encode(archived)
                 summary=await self.summarize(selected,inv,settings,record,WORKING_PROMPT,text,3200)
-            replacement={'role':'assistant','content':'工作摘要（历史资料，细节用context_archive查原文）：\n'+summary,'_summary':True}
-            old_summary=[i for i,row in enumerate(messages[:start]) if row.get('_summary')]
+            position = max((row.get('_history_position', 0) for row in selected), default=0)
+            replacement = working_summary(summary)
+            old_summary = [i for i, row in enumerate(messages[:start]) if row.get('_summary')
+                           and (inv.agent_id != 'main' or position and not row.get('_history_position'))]
             proposed=messages[:start]+[replacement]+messages[end:]
             for i in reversed(old_summary):proposed.pop(i)
             if estimate(proposed,tools)>=estimate(messages,tools):
                 raise RuntimeError('压缩未减少上下文；已保留原文及归档，暂不替换')
             cutoff=max((row.get('_event_id',0) for row in selected),default=0)
-            if inv.agent_id=='main' and cutoff:
-                self.runtime.store.kv_set('agent:main-summary',{'cutoff':cutoff,'text':summary,'archives':[row['id'] for row in archived]})
+            if inv.agent_id == 'main' and position:
+                store = self.runtime.store
+                previous = store.kv_get('agent:main-summary', {'cutoff': 0})
+                store.kv_set('agent:main-summary', {**previous, 'position': position,
+                    'text': summary, 'archives': [row['id'] for row in archived]})
             messages[:]=proposed
             record.update(status='done',finished=time.time(),summary=summary,summary_bytes=len(summary.encode()),
                 cutoff=cutoff,archives=[row['id'] for row in archived],retained_messages=len(messages),context_after=self.tokens(messages,tools,inv.model_id))

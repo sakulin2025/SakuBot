@@ -2,12 +2,13 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api, formatDate, parseJson } from '../api'
 import { useConsole } from '../stores/console'
-import type { EventRecord } from '../types'
+import type { EventRecord, RequestPrefixComparison } from '../types'
 import UiIcon from '../components/UiIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
 import UiModal from '../components/UiModal.vue'
 import UiEmpty from '../components/UiEmpty.vue'
 import StructuredValue from '../components/StructuredValue.vue'
+import RequestPrefixSummary from '../components/RequestPrefixSummary.vue'
 defineProps<{ embedded?: boolean }>()
 const store = useConsole()
 const events = ref<EventRecord[]>([])
@@ -31,7 +32,7 @@ const requestTools = (body: unknown): unknown[] => Array.isArray(asObject(body).
 const otherFields = (body: unknown) => Object.fromEntries(Object.entries(asObject(body)).filter(([key]) => key !== 'messages' && key !== 'tools'))
 const messageRole = (value: unknown) => String(asObject(value).role || '消息')
 const toolName = (value: unknown) => String(asObject(asObject(value).function).name || asObject(value).name || asObject(value).type || '工具')
-type RunTrace = { model_errors?: { step: number; error: string; details: unknown }[]; compressions?: { id: string; status: string; chunks: unknown[]; error?: string; summary?: string }[]; api_requests?: { step: number; body: unknown }[]; temporary_contexts?: { step: number; messages: unknown[] }[]; result?: string; messages?: { role?: string; content?: unknown; tool_calls?: unknown[] }[] }
+type RunTrace = { model_errors?: { step: number; error: string; details: unknown }[]; compressions?: { id: string; status: string; chunks: unknown[]; error?: string; summary?: string }[]; api_requests?: { step: number; body: unknown; prefix?: RequestPrefixComparison }[]; temporary_contexts?: { step: number; messages: unknown[] }[]; result?: string; messages?: { role?: string; content?: unknown; tool_calls?: unknown[] }[] }
 const trace = computed(() => parseJson(selectedRun.value?.trace) as RunTrace | undefined)
 const injectionsForStep = (step: number) => trace.value?.temporary_contexts?.find((item) => item.step === step)?.messages || []
 const requests = computed(() => {
@@ -301,6 +302,10 @@ onMounted(load)
           <summary>API 请求体 · 第 {{ request.step }} 轮</summary>
           <pre v-if="requestView === 'json'" class="json-block">{{ JSON.stringify(request.body, null, 2) }}</pre>
           <div v-else class="request-visual">
+            <section v-if="request.prefix" class="request-section">
+              <strong>请求前缀</strong>
+              <RequestPrefixSummary :comparison="request.prefix" />
+            </section>
             <section v-if="injectionsForStep(request.step).length" class="request-section">
               <strong>临时注入 · {{ injectionsForStep(request.step).length }}</strong>
               <article v-for="(item, itemIndex) in injectionsForStep(request.step)" :key="itemIndex" class="request-message">

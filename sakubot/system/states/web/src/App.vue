@@ -1,0 +1,10 @@
+<script setup lang="ts">
+import {ref,onMounted,onUnmounted,usePluginHost,formatDate,UiModal} from '@sakubot/ui'
+const host=usePluginHost(),rows=ref<any[]>([]),query=ref(''),editing=ref<any>(null),value=ref(''),error=ref('');let busy=false,timer:any,alive=true
+async function load(){if(busy)return;busy=true;try{const r:any=await host.api('catalog');if(alive)rows.value=r.items}catch(e:any){error.value=e.message}finally{busy=false}}
+function edit(row:any){editing.value=row;value.value=JSON.stringify(row.value,null,2)}
+async function save(){try{await host.coreApi('system-states/'+encodeURIComponent(editing.value.id),{value:JSON.parse(value.value),expected_version:editing.value.version},'PATCH');editing.value=null;await load()}catch(e:any){error.value=e.message}}
+onMounted(()=>{load();timer=setInterval(load,5000)});onUnmounted(()=>{alive=false;clearInterval(timer)})
+</script>
+<template><SInput v-model="query" placeholder="搜索状态"/><p v-if="error" class="error">{{error}}</p><div class="table-scroll"><STable><thead><tr><th>状态</th><th>ID</th><th>当前值</th><th>有效性</th><th>访问</th><th>更新时间</th><th></th></tr></thead><tbody><tr v-for="row in rows.filter(r=>JSON.stringify(r).toLowerCase().includes(query.toLowerCase()))" :key="row.id"><td>{{row.name}}</td><td>{{row.id}}</td><td>{{row.values?.[row.value]||JSON.stringify(row.value)}}</td><td><STag :label="({valid:'有效',unknown:'未知',unavailable:'不可用'} as any)[row.status]" :status="row.status==='valid'?'enabled':'unavailable'"/></td><td>{{row.access==='readonly'?'只读':'读写'}}</td><td>{{row.updated_at?formatDate(row.updated_at):'—'}}</td><td><SButton :disabled="row.access==='readonly'||row.status==='unavailable'" @click="edit(row)">编辑</SButton></td></tr></tbody></STable></div><UiModal :open="!!editing" :title="editing?.name||'状态'" @close="editing=null"><STextarea v-model="value" :rows="8"/><p v-if="error" class="error">{{error}}</p><template #footer><SButton @click="editing=null">取消</SButton><SButton variant="primary" @click="save">保存</SButton></template></UiModal></template>
+<style scoped>.table-scroll{margin-top:18px}.error{color:var(--negative)}</style>

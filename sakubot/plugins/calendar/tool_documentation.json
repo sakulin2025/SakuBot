@@ -8,9 +8,6 @@
   "calendar_subscription": {
     "returns": "对象/数组，providers返回{id,owner,name,parameters:JSON Schema,categories:list[string],kind:schedule/state}数组；同步后对象data含last_sync:number,error:string,coverage_start/end:string,source:string或dict,source_version:string。state提供者的订阅params须含state_id，指向事先定义的状态对象。"
   },
-  "calendar_state": {
-    "returns": "状态对象或对象数组。data含title:string,values:dict值→标题,current:string,previous:string,since:Unix秒,next_change:ISO字符串或null。set要求value已在values中定义；值变化发出calendar.state.changed事件并更新current/previous/since。save全量替换定义，先get保留current等字段。"
-  },
   "calendar_data": {
     "returns": "{ref:string,namespace:string,key:string,value:任意JSON或null,version:int}，list返回数组；缺失version=0。"
   },

@@ -42,21 +42,19 @@ def evaluate(subscription,now):
 
 
 def register(plugin):
-    plugin.state_provider('peak_periods','DeepSeek 峰谷状态',evaluate,
-        parameters={'type':'object','properties':{
-            'state_id':{'type':'string','default':STATE_ID,'description':'目标状态对象ID，须事先定义peak/off_peak可选值'},
-            'holiday_policy':{'type':'string','enum':['statutory','arrangement'],'default':'statutory','description':'statutory按官网法定节假日字面口径；arrangement包括整个官方放假区间。调休周末始终空闲。'}},'required':['state_id'],'additionalProperties':False})
-    service=plugin.calendars
-    service.ensure_state(STATE_ID,'DeepSeek 计费时段',{'peak':'高峰','off_peak':'空闲'})
-    full=plugin.id+'.peak_periods'
-    for sub in service.list('subscription'):
-        if sub['data'].get('provider')!=full:continue
-        count=service.withdraw_schedules(sub['id'])
-        if count:plugin.runtime.store.log('info',plugin.id,'calendar.peak_schedules_withdrawn',data={'count':count})
-        params=sub['data'].get('params',{})
-        if params.get('state_id')!=STATE_ID or 'categories' in params:
-            service.save('subscription',{**sub['data'],'params':{'state_id':STATE_ID,'holiday_policy':params.get('holiday_policy','statutory')}},key=sub['id'],calendar_id=sub['calendar_id'])
+    plugin.states.declare('pricing_period','DeepSeek 计费时段',type='string',values={'peak':'高峰','off_peak':'空闲'},access='readonly')
     plugin.function(current,name='deepseek_pricing_period')
+
+
+async def pricing_loop(plugin):
+    import asyncio,time
+    while True:
+        now=datetime.now(ZONE);result=evaluate({'data':{'params':{}}},now)
+        if result:
+            boundary=dt(result['next_change'],ZONE).timestamp() if result.get('next_change') else now.timestamp()+60
+            plugin.states.update('pricing_period',result['value'],expires_at=min(boundary,now.timestamp()+120),metadata={**coverage(),'next_change':result.get('next_change')})
+        else:plugin.states.update('pricing_period',None,status='unknown',metadata=coverage())
+        await asyncio.sleep(max(1,min(60,(boundary-time.time()) if result else 60)))
 
 
 async def current(at:str='',holiday_policy:str='statutory'):

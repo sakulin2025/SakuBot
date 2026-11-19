@@ -1,4 +1,5 @@
 """Live plugin agent declarations with persistent user overrides."""
+import asyncio
 import copy
 import re
 import uuid
@@ -64,6 +65,7 @@ class Agents:
             raise ValueError("Agent ID 重复")
         removed = {key for key, row in self.declarations.items() if row["plugin_id"] == plugin} - {row["id"] for row in definitions}
         self.cancel(removed)
+        self._purge_ephemeral(removed)
         self.declarations = {key: row for key, row in self.declarations.items() if row["plugin_id"] != plugin}
         self.declarations.update({row["id"]: row for row in definitions})
         self.changed()
@@ -89,23 +91,96 @@ class Agents:
         if identifier is None:
             for instance in self.instances.values():
                 instance.remove_owner(plugin)
-        self.cancel({key for key, row in self.declarations.items()
-            if row["plugin_id"] == plugin and (identifier is None or row["local_id"] == identifier)})
-        self.declarations = {key: row for key, row in self.declarations.items()
-            if not (row["plugin_id"] == plugin and (identifier is None or row["local_id"] == identifier))}
+        removed = {key for key, row in self.declarations.items()
+            if row["plugin_id"] == plugin and (identifier is None or row["local_id"] == identifier)}
+        self.cancel(removed)
+        self._purge_ephemeral(removed)
+        self.declarations = {key: row for key, row in self.declarations.items() if key not in removed}
         self.changed()
+
+    def _purge_ephemeral(self, identifiers):
+        for key,row in list(self.declarations.items()):
+            if row.get("ephemeral") and row.get("source") in identifiers:
+                self.remove_fork(key)
+        for key in identifiers:
+            if self.declarations.get(key, {}).get('ephemeral'):
+                self.runtime.compression.clear_agent(key)
+                for kv_key in ('agent:history:' + key, 'agent:pending:' + key):
+                    self.runtime.store.execute('DELETE FROM kv WHERE key=?', (kv_key,))
 
     def raw(self, identifier):
         if identifier == "main":
             return {"id": "main", "local_id": "main", "plugin_id": "", "name": "主 Agent",
                 "description": "", "persona_id": "", "model_id": "", "persona_mode": "default"}
         row = self.declarations.get(identifier)
-        if row is None or not self.runtime.registry.loaded(row["plugin_id"]):
+        if row is None or (not row.get('ephemeral') and not self.runtime.registry.loaded(row["plugin_id"])):
             raise ValueError("Agent 未声明或所属插件未启用")
         return row
 
+    def is_main(self, identifier):
+        return identifier == "main" or self.declarations.get(identifier, {}).get("source") == "main"
+
+    def source_of(self, identifier):
+        return self.declarations.get(identifier, {}).get("source") or identifier
+
+    def fork(self, source, owner, *, visible=False):
+        origin = self.raw(source)
+        if origin.get('persona_mode') == 'fork':
+            raise ValueError('不能创建副本的副本')
+        source_instance = self.get(source)
+        identifier = 'fork:' + uuid.uuid4().hex[:12]
+        self.declarations[identifier] = {'id': identifier, 'local_id': identifier, 'plugin_id': owner,
+            'name': origin['name'], 'description': origin['description'], 'persona_id': '', 'model_id': '',
+            'persona_mode': 'fork', 'source': source, 'ephemeral': True, 'visible': bool(visible)}
+        instance = self.get(identifier, owner).instance
+        instance.fork_source = source
+        instance.ephemeral = True
+        instance.tools_enabled = source_instance.tools_enabled
+        instance.plugin_context_enabled = source_instance.plugin_context_enabled
+        instance.history = copy.deepcopy(source_instance.history)
+        if source == 'main':
+            memo,candidates=self.runtime.main_history(0)
+            from .context_archive import working_summary
+            instance.history = copy.deepcopy(([working_summary(memo['text'])] if memo['text'] else []) + candidates)
+        instance.managed_prompt = source_instance.managed_prompt
+        instance.managed_plugins = copy.deepcopy(source_instance.managed_plugins)
+        checkpoint = self.runtime.store.kv_get('compression:checkpoint:' + source)
+        if checkpoint is not None:
+            self.runtime.store.kv_set('compression:checkpoint:' + identifier, checkpoint)
+        self.changed()
+        self.runtime.store.log('info', owner or 'console', 'agent.forked', data={'agent_id': identifier, 'source': source})
+        return self.get(identifier, owner)
+
+    def remove_fork(self, identifier):
+        row = self.declarations.get(identifier)
+        if not row or not row.get('ephemeral'):
+            return
+        del self.declarations[identifier]
+        instance = self.instances.pop(identifier, None)
+        if instance:
+            instance.active = False
+            instance.tools.clear()
+            instance.callbacks.clear()
+            current = asyncio.current_task()
+            for task in list(instance.tasks):
+                if task is not current:
+                    task.cancel()
+        self.runtime.compression.clear_agent(identifier)
+        for key in ('agent:history:' + identifier, 'agent:pending:' + identifier):
+            self.runtime.store.execute('DELETE FROM kv WHERE key=?', (key,))
+        self.changed()
+        self.runtime.store.log('info', row['plugin_id'] or 'console', 'agent.fork.removed', data={'agent_id': identifier})
+
     def profile(self, identifier):
         row = self.raw(identifier)
+        if row.get('persona_mode') == 'fork':
+            base = self.profile(row['source'])
+            instance = self.instances.get(identifier)
+            return {**base, 'id': identifier, 'local_id': identifier, 'plugin_id': row['plugin_id'],
+                'name': row['name'], 'description': row['description'], 'persona_mode': 'fork',
+                'source': row['source'], 'ephemeral': True, 'visible': bool(row.get('visible')),
+                'busy': instance.busy if instance else False, 'resetting': instance.resetting if instance else False,
+                'ready': base['ready'] and bool(instance)}
         settings = self.runtime.config.settings
         override = settings.agent_settings.get(identifier)
         chosen_persona = override.persona_id if override else ""
@@ -131,11 +206,22 @@ class Agents:
             "ready": bool(model and persona and (not managed or (instance and instance.managed_prompt))), "enabled": settings.enabled if identifier == "main" else True}
 
     def list(self):
-        return [self.profile("main"), *(self.profile(key) for key, row in self.declarations.items()
-            if self.runtime.registry.loaded(row["plugin_id"]))]
+        result = [self.profile("main")]
+        for key, row in self.declarations.items():
+            if row.get('ephemeral'):
+                if row.get('visible') and key in self.instances and self.instances[key].active:
+                    result.append(self.profile(key))
+            elif self.runtime.registry.loaded(row["plugin_id"]):
+                result.append(self.profile(key))
+        return result
 
     def visible_plugins(self, identifier):
         row = self.profile(identifier)
+        if row['persona_mode'] == 'fork':
+            if self.raw(row['source']).get('persona_mode') == 'managed':
+                instance = self.instances.get(identifier)
+                return copy.deepcopy(instance.managed_plugins) if instance else []
+            return self.visible_plugins(row['source'])
         if row['persona_mode'] == 'managed':
             instance = self.instances.get(identifier)
             return copy.deepcopy(instance.managed_plugins) if instance else []
@@ -145,7 +231,10 @@ class Agents:
         row = copy.deepcopy(self.profile(identifier))
         if not row['ready']:
             raise ValueError('Agent 的人格或模型不可用，自管理人格由插件设置')
-        row['prompt'] = self.instances[identifier].managed_prompt if row['persona_mode'] == 'managed' else self.runtime.personas.get(row['effective_persona_id'])['prompt']
+        if row['persona_mode'] == 'fork' and self.raw(row['source']).get('persona_mode') == 'managed':
+            row['prompt'] = self.instances[identifier].managed_prompt
+        else:
+            row['prompt'] = self.instances[identifier].managed_prompt if row['persona_mode'] == 'managed' else self.runtime.personas.get(row['effective_persona_id'])['prompt']
         row['_visible_plugins'] = self.visible_plugins(identifier)
         return row
 

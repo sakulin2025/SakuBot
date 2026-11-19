@@ -45,6 +45,12 @@ class ContextArchive:
         return {'items':rows[:limit],'next_offset':offset+limit if more else None}
 
 
+def working_summary(text):
+    return {'role': 'assistant',
+            'content': '工作摘要（历史资料，细节用 context_archive 查原文）：\n' + text,
+            '_summary': True}
+
+
 def units(messages):
     """Keep each persisted event and each untagged assistant tool batch indivisible."""
     result=[]

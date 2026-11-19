@@ -20,20 +20,6 @@ async def run(plugin):
                 if data.get('enabled',True) and data.get('provider') in service.providers and now-max(data.get('last_sync',0),data.get('last_attempt',0))>=max(300,data.get('refresh_seconds',21600)):
                     try:await service.sync(sub['id'])
                     except Exception:pass
-            for sub in service.list('subscription'):
-                provider=service.providers.get(sub['data'].get('provider'))
-                if not provider or provider.get('kind')!='state' or not sub['data'].get('enabled',True):continue
-                state_id=sub['data'].get('params',{}).get('state_id')
-                if not state_id:continue
-                try:
-                    result=provider['evaluate'](sub,datetime.now(ZoneInfo('Asia/Shanghai')))
-                    if inspect.isawaitable(result):result=await result
-                    if result:service.set_state(state_id,result['value'],next_change=result.get('next_change'))
-                except Exception as exc:
-                    message=str(exc)[:300]
-                    if plugin.state.get('state_error:'+sub['id'])!=message:
-                        plugin.state.set('state_error:'+sub['id'],message)
-                        plugin.runtime.store.log('warning',plugin.id,'calendar.state.failed',data={'subscription':sub['id'],'error':message})
             last=plugin.state.get('last_tick',now)
             after=max(last,now-900)
             day=datetime.now(ZoneInfo('Asia/Shanghai')).date()

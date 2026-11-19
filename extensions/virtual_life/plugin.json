@@ -1,0 +1,85 @@
+{
+  "name": "virtual_life",
+  "label": "虚拟人生",
+  "version": "2.4.2",
+  "icon": "persona",
+  "settings": {
+    "fields": [
+      {
+        "key": "wake_mode",
+        "label": "唤醒模式",
+        "type": "select",
+        "default": "virtual",
+        "options": [
+          {
+            "value": "normal",
+            "label": "普通唤醒"
+          },
+          {
+            "value": "virtual",
+            "label": "虚拟唤醒"
+          }
+        ]
+      },
+      {
+        "key": "autonomous_enabled",
+        "label": "自主生活",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "interval_minutes",
+        "label": "活动间隔 · 分钟",
+        "type": "number",
+        "default": 90,
+        "min": 10,
+        "max": 1440
+      },
+      {
+        "key": "jitter_minutes",
+        "label": "间隔抖动 · ±分钟",
+        "type": "number",
+        "default": 30,
+        "min": 0,
+        "max": 240
+      },
+      {
+        "key": "daily_limit",
+        "label": "每日自主活动上限",
+        "type": "number",
+        "default": 6,
+        "min": 1,
+        "max": 48
+      },
+      {
+        "key": "active_start",
+        "label": "活跃开始时间",
+        "type": "string",
+        "default": "08:00",
+        "required": true,
+        "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+      },
+      {
+        "key": "active_end",
+        "label": "活跃结束时间",
+        "type": "string",
+        "default": "23:00",
+        "required": true,
+        "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+      },
+      {
+        "key": "life_sketch",
+        "label": "生活侧写",
+        "type": "text",
+        "default": "",
+        "placeholder": "可选。只注入自主活动的临时上下文，不改变主人格。例如：这是你的自主生活时间，像休息日的午后一样随意走走看看。"
+      },
+      {
+        "key": "inner_enabled",
+        "label": "内心指引",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  }
+}

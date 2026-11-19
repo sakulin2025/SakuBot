@@ -11,6 +11,7 @@ import jsonschema
 
 from .plugin import Invocation, Tool, temporary_messages
 from .injections import injection
+from .prompt_policy import header_message, temporary_requirement
 from .personas import managed_persona
 from .store import encode
 
@@ -158,6 +159,8 @@ class AgentHandle:
         instance.tasks[task] = self.owner
         def finished(job):
             instance.tasks.pop(job, None)
+            if instance.ephemeral and instance.active:
+                instance.service.remove_fork(instance.id)
             if not job.cancelled():
                 job.exception()
         task.add_done_callback(finished)
@@ -189,6 +192,7 @@ class AgentInstance:
         self.generation = uuid.uuid4().hex
         self.active_wake = None
         self.wake_waiters = {}
+        self.fork_source, self.ephemeral = None, False
         self.history = self.runtime.store.kv_get("agent:history:" + identifier, [])
         self.pending = self.runtime.store.kv_get("agent:pending:" + identifier, [])
 
@@ -300,12 +304,18 @@ class AgentInstance:
 
     async def run(self, goal, *, invocation=None, context="", instructions="", persist=True, timeout=300, run_id=None, target=None, metadata=None, temporary_context="", insertion='queue', _injected=None, _owner=''):
         self.ensure_active()
+        if self.ephemeral:
+            persist = False
         if insertion not in (('queue', 'next_boundary', 'same_source_boundary') if self.id == 'main' else ('queue', 'next_boundary')):
             raise ValueError('唤醒插入模式无效')
+        if not isinstance(instructions, str) or len(instructions) > 200000:
+            raise ValueError("本轮任务要求无效")
         if self.id == "main":
             contexts = self.take_pending() if _injected is None else _injected
             if context:
                 contexts.append({"role": "user", "content": str(context)})
+            if instructions:
+                contexts.append({"role": "user", "content": '【本轮任务要求】\n' + instructions, "_temporary": True})
             return await self.runtime.emit("wake", "agent-instance", goal or "处理注入的上下文", target=target,
                 meta={**(metadata or {}), "injected_context": contexts}, temporary_context=temporary_context, insertion=insertion)
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 200000:
@@ -341,17 +351,25 @@ class AgentInstance:
                 task_id=invocation.task_id if invocation else "", agent_id=self.id, instance=self)
             inv.metadata["data"] = copy.deepcopy(metadata or {})
             inv.metadata['wake_goal'] = goal
+            if self.ephemeral:
+                inv.send_result_to_source = False
             profile = self.runtime.prepare_agent(inv)
-            system = profile["prompt"] + "\nAgent：" + profile["name"] + "\n职责：" + profile["description"]
-            if instructions:
-                system += "\n本次任务：" + instructions
+            history_rows = copy.deepcopy(self.history) if persist or self.ephemeral else []
+            if self.fork_source == 'main':
+                from .main_message_tools import install as install_message_tools
+                install_message_tools(self.runtime, inv)
             injected = self.take_pending() if _injected is None else _injected
-            inv.temporary_context = ([injection(temporary_context, source=_owner or self.id, category='requirement')] if temporary_context else []) + [
-                injection(row['content'], source=_owner or self.id, category='data', role=row['role']) for row in injected if row.get('_temporary')]
+            inv.temporary_context.extend(
+                injection(row['content'], source=_owner or self.id, category='data', role=row['role'])
+                for row in injected if row.get('_temporary')
+            )
             injected = [row for row in injected if not row.get('_temporary')]
-            messages = [{"role": "system", "content": system}, *(copy.deepcopy(self.history) if persist else []), *injected]
+            messages = [header_message(inv.metadata["_prompt_header"]), *history_rows, *injected]
             if context:
                 messages.append({"role": "user", "content": str(context)})
+            for value in (temporary_context, instructions):
+                if value:
+                    inv.temporary_context.append(temporary_requirement(value, _owner or self.id))
             messages.append({"role": "user", "content": goal, "_active_task": True})
             self.runtime.store.execute("INSERT INTO runs VALUES (?,NULL,?,NULL,'running',?,'')", (run_id, time.time(), encode({'agent_id': self.id, 'wake_goal': goal, 'agent_profile': {'name': profile['name']}})))
             job = asyncio.current_task()
@@ -403,6 +421,8 @@ class AgentInstance:
             finally:
                 self.active_wake = None
                 self.runtime.agent_jobs.get(self.id, set()).discard(job)
+                if self.ephemeral:
+                    self.service.remove_fork(self.id)
 
     def finish_insertions(self, run_id, outcome=None, error=None):
         rows = self.runtime.store.rows("SELECT id,status FROM agent_wake_insertions WHERE agent_id=? AND run_id=? AND status IN ('pending','running')", (self.id, run_id))

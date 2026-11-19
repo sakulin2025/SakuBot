@@ -174,3 +174,25 @@ Keep this document current when the owner changes a standing requirement. Record
 - Calorie data now uses the `calories` calendar. Its old SQLite file is retained read-only after an idempotent import; never reset confirmation on record edits, never resume writing the legacy database.
 - DeepSeek pricing is a state, not schedules: provider `deepseek_balance.peak_periods` drives the preset `deepseek_pricing` state (peak/off_peak) through a state subscription; older generated peak schedules are withdrawn on load. It uses a versioned official rule snapshot and known Chinese-holiday coverage, without calling balance/model endpoints or automatically changing models. Never invent unknown-year holiday classifications.
 - States are `state` objects with predefined `values`; changes require a defined value and emit `calendar.state.changed`. State providers evaluate the present time each scheduler tick instead of storing period schedules. The `china_holidays` subscription is preinstalled once (marker-guarded, never recreated after deliberate deletion). The calendar page shows a state list with manual switching.
+
+## Agent affect
+
+- `runtime.affect` (`sakubot/affect.py`) owns main-agent global inner state: declared dimensions with provenance (`by` = plugin id / `main` / `console`). Three kinds: stored numeric (history capped at 500), computed numeric (`compute` callable evaluated at render time, clamped, exception-fallback to last good value, no events/manual writes), and text slots (≤500 chars, e.g. current thought/activity). Values persist in framework SQLite across plugin unload; only declarations are withdrawn. Refer to `docs/agent-affect.md`.
+- Plugins use `self.affect.declare(compute=)/declare_text/update/set_text/read/history`; dimensions must be declared before use. The service never sends messages, wakes agents or changes models/plugins/personas. `compute` must be synchronous, fast and side-effect-free.
+- System capability `affect` provides the main-only `affect_report` tool and the `affect.changed.*` trigger source. State is passively maintained; `affect_report` is an exception channel (stored numeric notes only), not a self-management routine. Effective changes emit events; identical updates are no-ops.
+- The wake carries affect in a structured user message. Updates within a wake are appended after completed tool batches. The legacy `affect.summary` template variable renders empty.
+- Console: 智能体 → 内在状态 tab; `GET/PATCH /api/agent-affect`, `DELETE /api/agent-affect/{dimension}` (clears value+history, keeps declaration), all under authorize + config lock.
+
+## Virtual wake (temporary agent forks)
+
+- `await self.virtual_wake(goal, agent="main", temporary_context="", timeout=600, visible=False)` runs a one-shot fork of any declared agent (including main) and destroys it afterwards. Fork IDs are `fork:<random>`; name/persona/model/visible plugins/permissions match the source. Main forks snapshot the main context from the same stable summary and ordered model history as the main Agent; they never write back history, update `agent:main-summary`, absorb main wakes, stream to the main conversation, or auto-deliver results.
+- Identity gates use `runtime.agents.is_main(id)` (main or fork-of-main) for audience='main' tools, wake_prompt/reply_location rendering and affect guidance; literal-main gates stay for conversation streaming, wake absorption, compression barrier/notice/main-summary and auto-send behaviors. `context_archive` maps forks to the source via `agents.source_of`.
+- Console: 智能体列表 shows visible forks with 副本 badge, inherited persona/model, goal input + 唤醒/销毁; any agent row has a 副本 button. API: `POST /api/agents/{id}/fork`, `POST /api/agents/{id}/wake`, `DELETE /api/agents/{id}`; forks reject preference edits, clear-context and reset. Plugin unload purges its forks. See `docs/plugin-development.md`.
+
+- Current owner override: targeted regression tests are allowed for the repair audit. Use isolated storage and mocked transports; do not send real messages or call paid models as tests. Local-only deployment remains in force.
+
+## Unified system states
+
+- State values live in framework `system_states`, history and outbox tables. Plugins use `self.states`; calendars no longer declare properties. Readonly means only the declaring plugin can write; provider unload/expiry must invalidate current facts.
+- Affect is a presentation compatibility adapter on the same store; never resume writes to legacy affect/calendar state tables. Refer to `docs/system-states.md` for IDs, events and migration.
+- DeepSeek Balance updates its readonly pricing property internally without a calendar subscription. Virtual Life uses generic state conditions and explicit unknown handling, with optional false-to-true triggering.

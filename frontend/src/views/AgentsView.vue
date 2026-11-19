@@ -10,7 +10,7 @@ const plugin = ref('')
 const busy = ref(false)
 const error = ref('')
 let timer: ReturnType<typeof setInterval> | undefined
-const plugins = computed(() => [...new Set(store.agents.filter((a) => a.plugin_id).map((a) => a.plugin_id))])
+const plugins = computed(() => [...new Set(store.agents.filter((a) => a.plugin_id && !a.ephemeral).map((a) => a.plugin_id))])
 const agents = computed(() =>
   store.agents.filter(
     (a) =>

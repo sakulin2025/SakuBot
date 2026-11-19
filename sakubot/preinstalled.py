@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .plugin_packages import add_tree, import_package, program_path
 
-IDS = ('ssh_devices', 'qweather', 'deepseek_balance', 'alist_manage', 'ha_control', 'minecraft_status')
+IDS = ('ssh_devices', 'qweather', 'deepseek_balance', 'alist_manage', 'ha_control', 'minecraft_status', 'virtual_life')
 PACKAGES = Path(__file__).resolve().parent.parent / 'preinstalled'
 KEY = 'preinstalled:state'
 

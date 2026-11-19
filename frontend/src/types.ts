@@ -256,7 +256,7 @@ export interface AgentInfo {
   description: string
   persona_id: string
   model_id: string
-  persona_mode: 'default' | 'library' | 'managed'
+  persona_mode: 'default' | 'library' | 'managed' | 'fork'
   plugin_persona_id: string
   plugin_model_id: string
   effective_persona_id: string
@@ -269,6 +269,9 @@ export interface AgentInfo {
   resetting: boolean
   ready: boolean
   enabled: boolean
+  source?: string
+  ephemeral?: boolean
+  visible?: boolean
 }
 export interface AgentCatalog {
   revision: string
@@ -277,4 +280,23 @@ export interface AgentCatalog {
     model_id: string
   }
   items: AgentInfo[]
+}
+
+export interface RequestMessageOrigin {
+  role: string
+  source: string
+}
+
+export interface RequestPrefixComparison {
+  baseline: 'same_wake' | 'previous_wake' | 'source_agent' | 'none'
+  prompt_version?: string | null
+  shared_messages?: number
+  difference?: {
+    index: number
+    previous: RequestMessageOrigin | null
+    current: RequestMessageOrigin | null
+  } | null
+  model_changed?: boolean
+  tools_changed?: boolean
+  parameters_changed?: boolean
 }

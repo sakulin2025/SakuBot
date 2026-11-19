@@ -50,7 +50,7 @@ class Store:
         CREATE INDEX IF NOT EXISTS calls_run ON tool_calls(run_id,id);
         CREATE TABLE IF NOT EXISTS main_context_turns (
           event_id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, response_id TEXT NOT NULL,
-          messages TEXT NOT NULL);
+          messages TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS agent_wake_insertions (
           id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, run_id TEXT NOT NULL,
           owner TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, created REAL NOT NULL);
@@ -60,6 +60,12 @@ class Store:
         for table, column in (("events", "authority"), ("tool_calls", "authority")):
             if column in {row["name"] for row in self.db.execute("PRAGMA table_info(" + table + ")")}:
                 self.db.execute("ALTER TABLE " + table + " DROP COLUMN " + column)
+        columns = {row["name"] for row in self.db.execute("PRAGMA table_info(main_context_turns)")}
+        if "position" not in columns:
+            self.db.execute("ALTER TABLE main_context_turns ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS main_context_position ON main_context_turns(position) WHERE position>0")
+        self.db.execute("CREATE INDEX IF NOT EXISTS main_context_run ON main_context_turns(run_id) WHERE run_id!=''")
+        self.db.execute("CREATE INDEX IF NOT EXISTS main_context_response ON main_context_turns(response_id) WHERE response_id!=''")
         self.db.execute("PRAGMA user_version=5")
         # A crash may occur after an external action; do not replay uncertain work.
         # Safe-point messages not yet submitted to a model have not caused actions.

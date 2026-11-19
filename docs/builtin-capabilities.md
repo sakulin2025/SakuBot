@@ -9,6 +9,7 @@
 | 联网 web | web_search、web_fetch | Tavily/SearXNG、服务 URL、API Key |
 | 时间与计算 utilities | time_info、time_difference、calculate | 无 |
 | 消息发送 messaging | message_sources、message_send | 无，沿用框架主对话路由 |
+| 内在状态 affect | affect_report（仅主智能体） | 无，维度由插件声明，见 [agent-affect.md](agent-affect.md) |
 
 已有 workspace、memory、timers、skills、team、qq 保持职责，不重复添加文件、记忆、定时、团队或平台接口。
 

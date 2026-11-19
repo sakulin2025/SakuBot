@@ -35,24 +35,6 @@ class CalendarService:
         try:return self.get(key)
         except ValueError:return self.save('calendar',{'title':title,'timezone':'Asia/Shanghai',**extra},key=key,calendar_id=key)
 
-    def ensure_state(self,key,title,values,calendar_id='personal'):
-        try:return self.get(key)
-        except ValueError:return self.save('state',{'title':title,'values':values,'current':'','next_change':None},key=key,calendar_id=calendar_id)
-
-    def set_state(self,key,value,*,at=None,next_change=None):
-        row=self.get(key)
-        if row['kind']!='state':raise ValueError('对象不是状态')
-        if value not in row['data']['values']:raise ValueError('状态值未定义：'+str(value))
-        data=row['data'];now=time.time() if at is None else at
-        if data.get('current')==value and data.get('next_change')==next_change:return row
-        changed=data.get('current')!=value
-        updated={**data,'current':value,'next_change':next_change}
-        if changed:updated.update(previous=data.get('current',''),since=now)
-        with self.db:
-            self.db.execute('UPDATE calendar_objects SET data=?,version=version+1,updated=? WHERE id=?',(encode(updated),time.time(),key))
-            if changed:self.emit('state.changed.'+row['calendar_id']+'.'+key,{'state_id':key,'calendar_id':row['calendar_id'],'value':value,'previous':data.get('current',''),'at':now,'next_change':next_change})
-        return self.get(key)
-
     def withdraw_schedules(self,subscription_id):
         # Bulk provider-kind migration; attached documents are retained, no per-object events.
         with self.db:
@@ -76,7 +58,7 @@ class CalendarService:
         if old and (old['kind']!=kind or old['calendar_id']!=calendar_id):raise ValueError('对象类型或所属日历不能直接改变')
         if expected_version is not None and expected_version!=version:raise ValueError('对象版本已变化，请重新读取')
         if not isinstance(data,dict):raise ValueError('对象内容须为字典')
-        if kind not in ('calendar','schedule','record','subscription','state'):raise ValueError('对象类型无效')
+        if kind not in ('calendar','schedule','record','subscription'):raise ValueError('对象类型无效')
         if old:
             subscription_id=subscription_id or old['subscription_id']
             source_key=source_key or old['source_key']
@@ -87,14 +69,10 @@ class CalendarService:
         if kind=='calendar':
             from zoneinfo import ZoneInfo
             ZoneInfo(data.get('timezone','Asia/Shanghai'))
-        elif kind in ('schedule','record','subscription','state'):
+        elif kind in ('schedule','record','subscription'):
             parent=self.get(calendar_id)
             if parent['kind']!='calendar':raise ValueError('所属对象不是日历')
             if kind=='schedule':validate(data)
-            if kind=='state':
-                values=data.get('values')
-                if not isinstance(values,dict) or not values or any(not isinstance(k,str) or not k or not isinstance(v,str) for k,v in values.items()):raise ValueError('状态可选值须为非空字典：值→标题')
-                if data.get('current') and data['current'] not in values:raise ValueError('当前状态值未在可选值中定义')
         self.db.execute('INSERT INTO calendar_objects VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version,updated=excluded.updated,subscription_id=excluded.subscription_id,source_key=excluded.source_key',(key,kind,calendar_id,subscription_id,source_key,encode(data),version+1,time.time()))
         result=self.get(key)
         self.emit(('schedule.' if kind=='schedule' else 'object.')+('updated.' if old else 'created.')+calendar_id+'.'+key,{'object':result})
@@ -177,10 +155,10 @@ class CalendarService:
         from datetime import datetime
         return sorted(result,key=lambda row:datetime.fromisoformat(row['start']).timestamp())
 
-    def provider(self,owner,key,name,generate,parameters=None,categories=(),kind='schedule',evaluate=None):
+    def provider(self,owner,key,name,generate,parameters=None,categories=()):
         full=owner+'.'+key
         if full in self.providers:raise ValueError('订阅提供者ID重复')
-        self.providers[full]={'id':full,'owner':owner,'name':name,'generate':generate,'parameters':parameters or {},'categories':list(categories),'kind':kind,'evaluate':evaluate}
+        self.providers[full]={'id':full,'owner':owner,'name':name,'generate':generate,'parameters':parameters or {},'categories':list(categories)}
         return full
 
     def remove_owner(self,owner):
@@ -199,21 +177,6 @@ class CalendarService:
         from datetime import datetime
         from zoneinfo import ZoneInfo
         today=datetime.now(ZoneInfo('Asia/Shanghai')).date();begin=today-timedelta(days=7);end=today+timedelta(days=365)
-        if provider.get('kind')=='state':
-            try:
-                self.withdraw_schedules(key)
-                result=provider['evaluate'](sub,datetime.now(ZoneInfo('Asia/Shanghai')))
-                if inspect.isawaitable(result):result=await result
-                if result:self.set_state(sub['data'].get('params',{}).get('state_id',''),result['value'],next_change=result.get('next_change'))
-                sub['data'].update(last_sync=time.time(),error='',coverage_start=(result or {}).get('coverage_start'),coverage_end=(result or {}).get('coverage_end'),source=(result or {}).get('source'),source_version=(result or {}).get('version'))
-                self.save('subscription',sub['data'],key=key,calendar_id=sub['calendar_id'])
-                return self.get(key)
-            except Exception as exc:
-                current=self.db.execute('SELECT version FROM calendar_objects WHERE id=?',(key,)).fetchone()
-                if current and current['version']==sub['version']:
-                    self.save('subscription',{**sub['data'],'error':str(exc)[:300],'last_attempt':time.time()},key=key,calendar_id=sub['calendar_id'])
-                with self.db:self.emit('subscription.failed.'+key,{'subscription_id':key,'error':type(exc).__name__})
-                raise
         try:
             result=provider['generate'](sub,begin,end)
             if inspect.isawaitable(result):result=await result

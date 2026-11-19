@@ -3,11 +3,12 @@ from datetime import date,timedelta
 from zoneinfo import ZoneInfo
 from .recurrence import expand,dt
 
-FIELDS={'title','description','start','end','cancelled','reminders'}
+FIELDS={'title','description','start','end','cancelled','reminders','visible'}
 
 
 def validate_override(definition,value):
     if not isinstance(value,dict) or set(value)-FIELDS:raise ValueError('实例覆盖只支持title/description/start/end/cancelled/reminders')
+    if 'visible' in value and type(value['visible']) is not bool:raise ValueError('visible须为布尔值')
     zone=ZoneInfo(definition.get('timezone','Asia/Shanghai'))
     for key in ('start','end'):
         if key in value:dt(value[key],zone)
@@ -33,6 +34,7 @@ def project(row,begin,finish,overrides):
         if override.get('cancelled'):continue
         value={**item,**{k:v for k,v in override.items() if k in ('title','start','end')}}
         value['data']={**item['data'],**override}
+        value['visible']=value['data'].get('visible',True)
         start=dt(value['start'],zone);end=dt(value['end'],zone)
         if end<start:raise ValueError('实例结束时间不能早于开始时间')
         value['start']=start.isoformat();value['end']=end.isoformat()

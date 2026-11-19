@@ -4,7 +4,9 @@ import json
 import time
 import uuid
 
+from .context_archive import working_summary
 from .plugin import Invocation
+from .prompt_policy import header_message
 from .store import encode
 
 
@@ -19,14 +21,13 @@ def begin(runtime):
         raise ValueError('没有可压缩的上下文')
     run_id = uuid.uuid4().hex
     inv = Invocation(run_id, 'main', instance=instance)
-    profile = runtime.prepare_agent(inv)
+    runtime.prepare_agent(inv)
     _, model = inv.metadata['_model_settings'].selected_model(model_id=inv.model_id)
     if not model or not model.capabilities.text:
         raise ValueError('请先配置支持文本的主智能体模型')
-    from .runtime import SYSTEM
-    messages = [{'role': 'system', 'content': profile['prompt'] + '\n' + SYSTEM}]
+    messages = [header_message(inv.metadata['_prompt_header'])]
     if memo.get('text'):
-        messages.append({'role': 'assistant', 'content': '历史上下文摘要：\n' + memo['text'], '_summary': True})
+        messages.append(working_summary(memo['text']))
     messages.extend(history)
     # Use an existing chat entry as the process anchor; no artificial wake/user message.
     anchor = runtime.store.one("SELECT id FROM events WHERE id>? AND coalesce(json_extract(meta,'$.exclude_main'),0)=0 AND (kind!='context' OR coalesce(json_extract(meta,'$.exclude_context'),0)=0) ORDER BY id DESC LIMIT 1", (runtime.chat.boundary()['cutoff'],))
@@ -52,8 +53,7 @@ async def execute(runtime, messages, inv):
     try:
         async with inv.instance.lock:
             selected = inv.metadata['_model_settings'].selected_model(model_id=inv.model_id)[1]
-            tools = [tool.schema() for tool in runtime.registry.available(inv)] if selected.capabilities.tools else []
-            await runtime.refresh_capabilities(messages, inv)
+            tools = [tool.schema() for tool in runtime.registry.model_tools(inv)] if selected.capabilities.tools else []
             await runtime.compression.compact(messages, inv, tools, force=True)
             row = runtime.store.one('SELECT trace FROM runs WHERE id=?', (inv.run_id,))
             trace = json.loads(row['trace'])

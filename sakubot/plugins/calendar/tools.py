@@ -71,25 +71,6 @@ class CalendarTools:
         if action!='save':raise ValueError('订阅操作无效')
         return s.save('subscription',data or {},key=id or None,calendar_id=calendar_id,expected_version=expected_version)
 
-    async def states(self,action:str='list',id:str='',calendar_id:str='personal',data:dict=None,value:str='',expected_version:int=None):
-        """管理状态定义与当前值。状态须先定义可选值才能变动；订阅的状态提供者按时间自动切换，也可手动set。状态变动发出calendar.state.changed事件，不产生日程。返回状态对象或对象数组；对象data含title、values:{值:标题}、current、previous、since:Unix秒、next_change:ISO或null。
-
-        Args:
-            action(string): list/get/save/delete/set。save创建或全量替换定义；set切换当前值。
-            id(string): 状态对象ID；新增可省略。
-            calendar_id(string): 所属日历ID，默认personal。
-            data(object): save为{title,values:{值:标题},...}；values须为非空字典。编辑先get保留current等字段；current必须仍在values中。
-            value(string): set的目标值，必须已在values中定义。
-            expected_version(integer): 可选乐观锁。
-        """
-        s=self.calendars
-        if action=='list':return s.list('state',calendar_id or None)
-        if action=='get':return s.get(id)
-        if action=='delete':return s.delete(id)
-        if action=='set':return s.set_state(id,value)
-        if action!='save':raise ValueError('状态操作无效')
-        return s.save('state',data or {},key=id or None,calendar_id=calendar_id,expected_version=expected_version)
-
     async def data(self,action:str='get',ref:str='',namespace:str='',key:str='',value=None,expected_version:int=None):
         """读写任意日历元素的持久资料。插件和Agent共用，订阅刷新不覆盖这些资料。get返回{ref,namespace,key,value,version}，不存在value=null/version=0；list返回数组；set/merge/delete返回更新后资料。
 
@@ -118,4 +99,4 @@ class CalendarTools:
         begin=date_value or start or datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat();finish=date_value or end or begin
         occurrences=self.calendars.occurrences(begin,finish,calendar_id or None)
         first=date.fromisoformat(begin);last=date.fromisoformat(finish)
-        return {'start':begin,'end':finish,'occurrences':occurrences,'states':self.calendars.list('state',calendar_id or None),'holidays':[day_info(first+timedelta(days=i)) for i in range((last-first).days+1)],'subscriptions':self.calendars.list('subscription',calendar_id or None)}
+        return {'start':begin,'end':finish,'occurrences':occurrences,'holidays':[day_info(first+timedelta(days=i)) for i in range((last-first).days+1)],'subscriptions':self.calendars.list('subscription',calendar_id or None)}

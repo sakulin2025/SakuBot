@@ -9,6 +9,7 @@ def dt(value,zone):
 
 
 def validate(data):
+    if 'visible' in data and type(data['visible']) is not bool:raise ValueError('visible须为布尔值')
     zone=ZoneInfo(data.get('timezone','Asia/Shanghai'))
     start=dt(data['start'],zone)
     end=dt(data.get('end',data['start']),zone)

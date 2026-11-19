@@ -14,6 +14,7 @@ COPY extensions/deepseek_balance/ /preinstalled/deepseek_balance/
 COPY extensions/alist_manage/ /preinstalled/alist_manage/
 COPY extensions/ha_control/ /preinstalled/ha_control/
 COPY extensions/minecraft_status/ /preinstalled/minecraft_status/
+COPY extensions/virtual_life/ /preinstalled/virtual_life/
 RUN npm run build
 RUN node build-plugins.mjs /preinstalled
 

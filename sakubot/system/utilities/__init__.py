@@ -21,7 +21,7 @@ class Extension(Plugin):
         self.tool('calculate', '计算数值表达式，支持 + - * / // % **、括号、pi/e、abs/round/min/max/sqrt/sin/cos/tan/log/log10/exp/floor/ceil。乘方用 **，不支持变量赋值或代码执行。结果是数值计算，浮点数可能有舍入误差；不能充当货币账本。', {'type': 'object', 'properties': {'expression': {'type': 'string', 'description': '数值表达式，例如 (120+35)*0.85；不接受赋值或代码执行'}}, 'required': ['expression'], 'additionalProperties': False}, self.calculate)
 
     async def archived_context(self, invocation, args):
-        return self.runtime.compression.archive.query(invocation.agent_id,
+        return self.runtime.compression.archive.query(self.runtime.agents.source_of(invocation.agent_id),
             action=args.get('action','list'), identifier=args.get('id',''), query=args.get('query',''),
             offset=args.get('offset',0), limit=args.get('limit',10))
 
@@ -33,7 +33,7 @@ class Extension(Plugin):
         return '其他时区和日期计算可用 time_info、time_difference；数值计算使用 calculate。'
 
     def wake_context(self, invocation):
-        if invocation.agent_id == 'main':
+        if self.runtime.agents.is_main(invocation.agent_id):
             return ''  # Main environment is rendered centrally.
         return '本轮唤醒时间（Asia/Shanghai）：' + datetime.now(ZoneInfo('Asia/Shanghai')).isoformat(timespec='seconds') + '。需要当前精确时间时使用 time_info。'
 

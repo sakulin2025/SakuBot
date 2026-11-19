@@ -48,14 +48,15 @@ class Extension(Plugin):
         self.api('upload', self.upload, methods=('PUT',))
         self.api('download', self.download)
 
-    def prompt_context(self, invocation):
+    def wake_context(self, invocation):
         try:
             guide = self.workspace.path('AGENTS.md')
             with guide.open('r', encoding='utf-8') as stream:
                 content = stream.read(8000)
         except (OSError, ValueError, UnicodeError):
-            content = ''
-        return '共享工作空间位于 /data/workspace。可用 workspace_shell 直接执行容器 /bin/sh 命令，默认在工作空间；已安装 Python、curl、git、jq、rg、node、npm、ffmpeg、ffprobe、sqlite3。耗时命令用 workspace_shell_start 启动后台任务，再用 workspace_shell_status(id, wait_seconds) 查看结果；不要在普通 shell 中用 & 或 nohup 留进程。后台任务默认在结束后以主动事件唤醒主 Agent，无需轮询。文件局部修改使用 workspace_patch（start_line/old/new）或 workspace_edit，按原文唯一匹配检查冲突，允许其他位置变化及行号漂移；整文件覆盖可提供 base_content。移动删除仍携带 version。\n工作约定：\n' + content
+            return
+        if content.strip():
+            invocation.inject_context('【工作空间约定】\n' + content, source=self.id, category='data', role='user')
 
     async def publish_file(self, invocation, args) :
         artifact=self.artifact(self.workspace.path(args['path'],allow_root=False),args.get('name') or None)

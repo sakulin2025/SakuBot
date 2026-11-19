@@ -32,6 +32,8 @@ class BalancePolling:
 
     async def start(self):
         self.background(self.poll_loop())
+        from .calendar_provider import pricing_loop
+        self.background(pricing_loop(self))
 
     async def poll_loop(self):
         # Delay first observation; loading/reloading a plugin never probes credentials.

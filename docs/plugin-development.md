@@ -107,7 +107,7 @@ self.tool(name, description, parameters, handler)
 | `Invocation` 字段 | 含义 |
 | --- | --- |
 | `run_id` | 本次运行 ID |
-| `agent_id` | `main` 或 `插件ID:本地AgentID` |
+| `agent_id` | `main`、`插件ID:本地AgentID` 或临时副本 `fork:<随机>` |
 | `target` | 事件目标，例如 `private:12345`、`group:12345` |
 | `actor` | 事件发起人的 ID，可能为空 |
 | `task_id` | 任务 ID，没有时为空 |
@@ -195,7 +195,7 @@ self.remove_agent("writer")
 | `await agent.reset()` | 中断当前及排队运行并清空上下文 |
 | `await agent.wait_for(future, invocation=inv)` | 在当前协作运行中等待外部结果 |
 
-`wake()` 还支持 `persist=True`、`run_id`、`target`、`metadata`、`temporary_context=""`。临时上下文只参与该次 wake 内的模型请求，下一次 wake 不再携带；不会写入 Agent 历史或压缩摘要，但会留在本次追踪记录中。结果包含 `run_id`、`agent_id`、`instance_id`、`result`、`usage`、`data`。`metadata` 的副本成为 `invocation.metadata["data"]`，工具可更新它，结果通过 `data` 返回。
+`wake()` 还支持 `persist=True`、`run_id`、`target`、`metadata`、`temporary_context=""`。框架将 `instructions` 作为靠近任务的本轮用户要求。固定的第一条系统消息由框架根据人格和职责组装。临时上下文只参与该次 wake 内的模型请求，留在本次追踪记录中，下一次 wake 的历史及压缩摘要不包含它。结果包含 `run_id`、`agent_id`、`instance_id`、`result`、`usage`、`data`。`metadata` 的副本成为 `invocation.metadata["data"]`，工具可更新它，结果通过 `data` 返回。
 
 `wake(..., insertion="queue")` 默认排队；主 Agent 使用 `insertion="next_boundary"` 时，待处理消息不再绑定某一次运行。空闲启动、每次模型请求前、压缩和请求回调后，以及最终答复前都会检查并按事件顺序批量吸收；旧运行结束后尚未投喂的消息继续由后续运行吸收。同一批没有附带上下文的普通消息会合并为一个 user 输入；有上下文的消息保留“注入内容、临时要求、正文”的角色及顺序，仍由同一次模型请求处理。整批工具调用执行完才到达模型安全位置，不会撤销或跳过已经返回的工具调用。
 
@@ -214,6 +214,15 @@ self.remove_agent("writer")
 撤销声明、停用或卸载插件后，相关旧句柄再操作会抛出 `AgentInvalidatedError`。取消和重置不会撤销已经发生的外部操作。
 
 `get_agent("main").wake(...)` 只是提交主队列事件，返回提交结果，不等待主 Agent 完成；不要把它当作同步主 Agent RPC。
+
+### 临时副本 virtual_wake
+
+`await self.virtual_wake(goal, *, agent="main", temporary_context="", timeout=600, visible=False)` 创建目标 Agent 的一次性临时副本并等待其完成，返回与 `wake()` 相同的结果结构，运行结束（含失败、取消）后副本自动销毁。
+
+- 副本 ID 为 `fork:<随机>`，名称、人格、模型、可见插件与权限和原身一致；主 Agent 副本按主上下文同一套重建逻辑做快照（摘要 + 历史 + 插件状态资料），前缀与原身一致，可命中提示缓存。非主 Agent 副本复制声明实例的历史快照。
+- 副本不写回原身历史，不更新主摘要，不吸收主队列消息，不向会话自动投递结果，也不参与主对话流式输出；需要对外发送时显式使用消息工具。`context_archive` 查询自动映射到原身归档。
+- 副本运行占用全局并发槽；`visible=True` 时出现在管理页 Agent 列表，可手动唤醒或销毁。控制台对应 `POST /api/agents/{id}/fork`、`POST /api/agents/{id}/wake`（body `{"goal": "...", "temporary_context": "", "timeout": 600}`，立即返回 `run_id`）、`DELETE /api/agents/{id}`。
+- 不能创建副本的副本；插件卸载时其名下副本一并清理。适合后台自主活动、并行子任务等不希望污染主会话历史的场景。
 
 ### 生命周期回调
 
@@ -576,7 +585,7 @@ agent.with_plugins(['workspace', 'skills'])
 
 ### 临时上下文排序
 
-通过 `invocation.inject_context(content, source=plugin_id, category='guidance', lifetime='wake', role='system', priority=0)` 注入临时上下文。类别依次为 `data`、`environment`、`guidance`、`requirement`、`reminder`；同类别按 `priority` 从小到大稳定排序。`lifetime` 为 `wake` 或 `request`，后者只用于下一次模型请求。`role` 支持 `system`、`user`、`assistant`，外部消息和检索资料应使用 `data` 与 `user`，并标记为数据。排序只控制展示次序，不改变指令权，也不替代工具限制。
+通过 `invocation.inject_context(content, source=plugin_id, category='guidance', lifetime='wake', role='user', priority=0)` 注入临时上下文。类别依次为 `data`、`environment`、`guidance`、`requirement`、`reminder`，同类别按 `priority` 从小到大稳定排序。历史之后组装本轮开场注入，随后新增的注入按工具批次追加。`lifetime='wake'` 持续到本轮结束，`lifetime='request'` 只用于下一次模型请求。外部消息和检索资料应使用 `data` 与 `user` 并标记为数据。工具授权仍由运行时校验。
 
 `inject_temporary` 保持兼容，默认作为仅下一次请求的 `reminder`，可提供 `source` 和 `priority`。工具结果后产生的提醒会放在完整工具调用批次之后。唤醒日志的临时注入记录包含来源、类别、生命周期、排序值和内容；具体请求以 API 请求体为准。
 | `with_plugin(id)` | 添加一个可见插件；首次从默认全部模式切换为指定列表 |
@@ -587,7 +596,7 @@ agent.with_plugins(['workspace', 'skills'])
 
 `set_agents()` 同样只传声明元数据。插件加载时从自己的持久化存储中恢复配置，再逐一设置实例；卸载后实例配置被撤销，下次加载需重新设置。清空上下文、重置实例不会清除这些插件提供的运行配置。专业团队把正文和可见插件存放在 `team:members` 中，其页面与 AI 工具编辑这些内容，核心 Agent 管理的人格列仅显示“自管理”，没有人格查看、编辑或覆盖入口。框架模型设置仍可覆盖插件默认模型。
 
-每次任务实际启动时，框架从实例取得插件提供的提示词和可见插件快照交给模型执行；人格正文不作为 Agent 声明或管理数据返回。实际模型请求追踪仍反映发送给模型的提示词。运行中的任务保持原快照，后续修改只影响下一次启动的任务，包括排队任务。插件启用和可用状态仍实时检查。
+每次任务实际启动时，框架从实例取得插件提供的人格提示词和可见插件快照。人格正文不作为 Agent 声明或管理数据返回。实际请求追踪仍反映发送给模型的提示词。角色和模型修改在下一次任务启动时生效，包括排队任务。工具列表首次发送时按函数名固定，短暂离线不移除定义。工具调用按当前插件状态和可见范围检查，停用插件、撤销可见性或替换函数声明时立即阻止相应调用。新增工具从下一次唤醒可见。
 
 对同一 ID 再次 `agent()` 是更新声明，保留实例、临时工具、回调、上下文、运行中和排队任务；新增 ID 不重载插件。`set_agents()` 是全量替换，遗漏的旧 ID 会被移除并中断。专业团队的成员创建、编辑使用增量声明和实例设置接口，删除只撤销对应成员。
 
@@ -603,7 +612,7 @@ agent.with_plugins(['workspace', 'skills'])
 
 平台连接、协议消息解析和配置文件由平台插件持有。`self.data_dir` 指向 `data/plugin_data/<plugin_id>`，可通过 `self.runtime.config.atomic(path, content)` 原子保存插件配置；核心 `/api/config` 不包含平台地址、账号或 token。
 
-`prompt_context(invocation)` 支持同步或异步，返回本插件的提示词扩展，仅在插件启用、可用且对该 Agent 可见时注入；每次唤醒时收集一次，并在该轮模型请求中保持稳定。适合能力说明和技能索引；随唤醒变化的内容应使用 `wake_context(invocation)`，以本轮临时上下文放在当前任务附近，不进入历史。内置工作空间、技能、QQ 均使用这个接口，核心不按插件 ID 拼接专属提示词。
+`wake_context(invocation)` 支持同步或异步。在启用、可用且对该 Agent 可见时，本轮首次组装会收集插件资料。通过 `invocation.inject_context(..., role='user', category='data')` 提供账号、工作区约定或状态，供当前任务使用。钩子返回的文字作为用户角色的本轮环境，旧版 `prompt_context(invocation)` 返回的使用说明作为用户角色的本轮引导。技能目录通过 `skill_list` 按需检索。
 
 `onboarding()` 返回可选的主导览建议列表，条目字段为 key、title、icon、path、completed。path 应引用自己通过 `page()` 声明的页面；建议随插件卸载移除。主导览只显示模型和主会话；插件建议不作为初始化步骤。
 
@@ -669,7 +678,7 @@ class Extension(Plugin):
 
 本轮实践、修正和剩余限制：[外部插件开发体验](extension-development-experience.md)。
 
-`prompt_context(invocation)` 支持同步或 async 方法，框架在每次唤醒的首次模型请求前等待结果，同轮保持不变。应只返回相对稳定的能力说明；每轮变化的时间或只读感知信息使用同步或异步 `wake_context(invocation)`，在唤醒时收集一次并作为临时上下文使用。两个钩子只为可见、可用插件执行，异常单独记录；耗时请求应由插件客户端设置超时。
+`prompt_context(invocation)` 是与现有插件兼容的本轮资料钩子。新插件优先使用 `wake_context(invocation)`，将变化的时间、状态、账号和资料列在本轮用户消息中。两个钩子只为可见、可用插件执行，异常单独记录。耗时请求应由插件客户端设置超时。
 
 ### 页面图像观察
 
@@ -731,7 +740,7 @@ class Extension(Plugin):
 
 ### 主智能体环境模板
 
-运行设置的 `wake_prompt_template` 仅负责主智能体的临时环境提示。框架每次模型请求前渲染；`time.now` 固定为该轮开始时间，响应源与 `response.send_result_to_source` 读取最新状态。渲染结果不写入持久上下文，实际内容保存在运行追踪的 `temporary_contexts` 中。
+运行设置的 `wake_prompt_template` 负责主智能体的本轮环境用户消息。`time.now` 固定为该轮开始时间。响应源与 `response.send_result_to_source` 等状态变化时，框架追加新环境，已经提交的版本在本轮原位保留。环境由最新状态定义。渲染结果留在本次运行追踪的 `temporary_contexts` 中。
 
 插件仍通过 `wake_context`、`inject_context` 和唤醒时的 `temporary_context` 提供专属要求或资料，不应将插件要求改为依赖全局模板。全局模板使用 `environment` 分类，专属 `requirement` 与 `reminder` 仍按原顺序注入。模板错误会记录 `wake_prompt.failed` 并回退默认模板，不中断对话。
 
@@ -827,3 +836,11 @@ reply_context用于本轮临时位置与关联资料，不作为普通事件正�
 ## 日历与日程
 
 插件通过 `self.calendars` 访问共享日历服务，通过 `self.calendar_provider(...)` 声明订阅提供者。参见 [日历与日程](calendar.md) 的对象、资料引用、周期、提供者和事件协议。
+
+## 系统状态
+
+使用 `self.states.declare/read/update/list` 声明属性与读取跨插件状态。参见 [独立系统状态](system-states.md)。日历不再承担状态存储、状态提供者或状态工具。
+
+### 主会话来源唤醒
+
+可选钩子 `on_main_source_wakes(invocation, events)` 接收本轮实际准备交给主智能体的主会话来源消息，也包括安全位置吸收的消息。每项有 `id`（事件整数 ID）、`source_id`（来源 ID，网页为 `web-chat`）、`trusted`（框架判定的来源信任值）、`at`（Unix 秒）、`text`（用户文字）。定时任务、自动化、外部回应唤醒和旧请求重试不属于此钩子。需要写入持久状态的插件应按事件 ID 去重，耗时的处理放到后台。
