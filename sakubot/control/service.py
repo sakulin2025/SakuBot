@@ -11,6 +11,7 @@ from .configuration import Configuration
 from .plugins import Plugins
 from .projects import Projects
 from .restart import Restart
+from .startup_wake import StartupWake
 
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
            'project.build','project.publish','project.rollback','config.patch','system.restart'}
@@ -27,6 +28,7 @@ class Control:
         self.projects = Projects(self)
         self.configuration = Configuration(self)
         self.restart = Restart(self)
+        self.startup_wake = StartupWake(self)
         self.agent_concurrency = runtime.config.settings.agent_concurrency
         self.job = None
 
@@ -44,7 +46,8 @@ class Control:
         from .. import __version__
         return {'version':__version__, 'boot_id':self.boot_id, 'uptime_seconds':round(time.time()-self.started),
             'platform':platform.system(), 'python':platform.python_version(),
-            'restart_supported':self.restart.supported(), 'running':self.runtime.current_run, 'error':self.runtime.error,
+            'restart_supported':self.restart.supported(), 'startup_wake':self.startup_wake.status(),
+            'running':self.runtime.current_run, 'error':self.runtime.error,
             'plugins':self.runtime.registry.installed_catalog(), 'config':self.runtime.config.public(),
             'paths':{'plugins':str(self.runtime.config.root/'plugins'), 'projects':str(self.projects.root),
                      'revisions':str(self.projects.revisions), 'sdk':'/app/plugin-sdk'},
@@ -153,6 +156,7 @@ class Control:
         while True:
             try:
                 await self.restart.recover()
+                await self.startup_wake.recover()
                 await self.configuration.maintain()
                 await self.notify_completed()
                 queued = self.runtime.store.rows("SELECT id FROM system_operations WHERE status='queued' ORDER BY created LIMIT 100")

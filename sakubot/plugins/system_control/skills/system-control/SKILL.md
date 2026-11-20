@@ -3,7 +3,7 @@ name: system-control
 description: 管理 SakuBot、动态加载或重载插件、开发和发布第三方插件，以及安排重启后继续任务。
 ---
 
-通过 system_status、system_plugins、system_config、plugin_project、system_operations 和 system_restart 操作框架。只有主智能体可调用这些管理函数。
+通过 system_status、system_plugins、system_config、plugin_project、system_operations、system_restart 和 system_startup_wake 操作框架。只有主智能体可调用这些管理函数。
 
 ## 操作与结果
 
@@ -26,5 +26,15 @@ description: 管理 SakuBot、动态加载或重载插件、开发和发布第�
 ## 重启
 
 system_restart 在主轮结束和其他 Agent 任务结束后通知监督进程重启，无需 Docker 控制权限。提供 reason、progress 和 resume：说明已经完成的操作、结果未知的操作和下一步目标。新进程会以去重的全新 wake 继续目标，不会恢复或重放旧协程、Shell 命令或工具调用。主智能体停用或模型未配置时，恢复唤醒会等待配置就绪。重启之间至少间隔 30 秒，15 分钟最多三次，不要形成自动重启循环。
+
+## Docker 或宿主机重启前预约
+
+需要在 Docker、Compose 或宿主机重启后继续任务时，按以下顺序操作：
+
+1. 调用 system_startup_wake，传 action=schedule 和 prompt，写明启动后需要核对的状态和后续目标。
+2. 等工具确认预约已保存，再在宿主机执行重启。可以只预约，由用户之后重启。
+3. 新进程就绪后，预约产生一次新的主智能体唤醒。根据实际状态继续，避免重复预约同一次重启或重放结果未确认的操作。
+
+用 action=status 查看，用 action=cancel 取消尚未投递的预约。一次只保留一个预约。只重启 SakuBot 工作进程时，system_restart 的 resume 可完成同一轮内部重启续办。
 
 内置系统管理开关只控制框架正式管理接口，不隔离已有 Shell 或可信 Python 插件对文件系统的访问。

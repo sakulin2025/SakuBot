@@ -1,82 +1,63 @@
 {
-  "virtual_life_reflect": {
-    "returns": "dict。ok 为 bool。mood 为 int。energy 为 number，按实际活动时长和配置速率计算。diary_id 为 string，未写日记时为空。activity_completed 为 bool，表示本次反思是否完成了正在进行的生活活动。更新心情锚点，可选更新孤独感并保存日记。完成活动时置回空闲并触发 activity.completed。旧版 energy 参数可选，表示主观精力感受。",
-    "errors": "mood 或传入的 energy 非 0 至 100 整数、thought 为空或超 500 字符、curiosity 或 intimacy 越界、mood_note 超 200 字符、diary 超 20000 字符时抛异常。仅主智能体可调用。",
+  "virtual_life_status": {
+    "returns": "对象。asleep 布尔为是否睡眠中；energy、loneliness 为 0–100 数值；mood 为 {name: string, intensity: integer}；next_mood 为待生效情绪或 null（含 day、name、intensity、note）；last_reflection、next_activity_at 为 Unix 秒（last_reflection 未产生记录为 0，next_activity_at 未安排为 null）；pending、conditions_met 为布尔；today 为当日自动活动次数；config 为公开设置；timezone 为 Asia/Shanghai。"
+  },
+  "virtual_life_start": {
+    "returns": "对象。started 布尔表示是否已发起；reason 为未发起的原因，成功时为空字符串；counted 固定 false。",
+    "errors": "goal 超过 4000 字时抛异常。睡眠期间、已有活动、主智能体未就绪或全局状态条件未满足时返回 started=false。",
     "example": {
       "call": {
-        "mood": 68,
-        "curiosity": 80,
-        "thought": "刚看了一会儿天气，明天降温，有点想写点东西。",
-        "diary": "今天下午自己逛了逛……",
-        "diary_title": "一个安静的下午"
+        "goal": "回顾一个下周想继续的兴趣主题"
       },
       "result": {
-        "ok": true,
-        "mood": 68,
-        "energy": 75.42,
-        "diary_id": "diary:9f2c...",
-        "activity_completed": true
+        "started": true,
+        "reason": "",
+        "counted": false
       }
     }
   },
-  "virtual_life_status": {
-    "returns": "dict。activity:string（idle/exploring/creating/reviewing/resting/scheduled）；affect:object（vl_mood/vl_energy/vl_loneliness/vl_curiosity/vl_intimacy/vl_thought/vl_doing，各含 value:number|null、text:string|null、note:string）；gate:object（autonomous_enabled:bool、active_hours:bool、offpeak_ok:bool）；today_count:int；daily_limit:int；next_activity_at:number|null Unix秒；pending:object|null（kind/source/started/uid/label）；last_reflect_at:number|null。",
+  "virtual_life_reflect": {
+    "returns": "对象。ok 为 true；next_mood 包含 day（YYYY-MM-DD）、name（情绪名）、intensity（心情分）、note（可选原因）。次日起床时生效。",
+    "errors": "仅当本次唤醒是睡前反思、且尚未记录情绪时可用。mood 限 1–40 字，intensity 须为 0–100 的整数，note 最多 500 字。",
     "example": {
-      "call": {},
+      "call": {
+        "mood": "期待",
+        "intensity": 76,
+        "note": "今天找到值得后续验证的问题"
+      },
       "result": {
-        "activity": "idle",
-        "affect": {
-          "vl_mood": {
-            "value": 68,
-            "text": null,
-            "note": ""
-          }
-        },
-        "gate": {
-          "autonomous_enabled": true,
-          "active_hours": true,
-          "offpeak_ok": true
-        },
-        "today_count": 2,
-        "daily_limit": 6,
-        "next_activity_at": 1794880800.0,
-        "pending": null,
-        "last_reflect_at": 1794877200.0
+        "ok": true,
+        "next_mood": {
+          "day": "2026-11-21",
+          "name": "期待",
+          "intensity": 76,
+          "note": "今天找到值得后续验证的问题"
+        }
+      }
+    }
+  },
+  "virtual_life_plans": {
+    "returns": "list 返回 {items: Plan[]}，含已使用的一次性条目。save 返回 {ok: true, plan: Plan}；delete 返回 {ok: true, id: string}。每个 Plan 含 id、title、guidance、start、end、expires_at（字符串）、priority、min_energy、min_loneliness（整数）、lifetime（once/permanent）、state_conditions（[{state_id: string, operator: eq/ne, value: JSON值}]）、consumed_at（Unix 秒或 null）。",
+    "errors": "新增需要非空 title、guidance。编辑和删除要求现有 id，编辑只需传要更新的字段。开始、结束时间须同时为空或同时填写有效且不同的 HH:MM 时刻。expires_at 填 ISO 日期时间，留空取消截止；省略时区按北京时间。精力和孤独感下限 0–100，优先级 −100–100。",
+    "example": {
+      "call": {
+        "action": "save",
+        "title": "速写",
+        "guidance": "有空时可试画一张建筑速写。",
+        "start": "09:00",
+        "end": "17:00",
+        "priority": 5,
+        "lifetime": "once",
+        "min_energy": 30
       }
     }
   },
   "virtual_life_diary": {
-    "returns": "list 返回 dict：items 数组，每项含 id:string、title:string、at:number Unix秒、preview:string（正文前120字符），按时间倒序。read 返回日历 record 对象：id、kind='record'、calendar_id='virtual_life'、data（title/category='diary'/content/at/activity）、version、updated。",
-    "errors": "read 的 id 不存在或不是虚拟人生日记时抛异常。",
+    "returns": "list 返回 {items: [{id: string, title: string, at: number, preview: string}]}，按时间倒序。read 返回对应的历史日历记录或 null。记录正文可从 data.content 读取。",
     "example": {
       "call": {
         "action": "list",
         "limit": 5
-      },
-      "result": {
-        "items": [
-          {
-            "id": "diary:9f2c...",
-            "title": "一个安静的下午",
-            "at": 1794880800.0,
-            "preview": "今天下午自己逛了逛……"
-          }
-        ]
-      }
-    }
-  },
-  "virtual_life_start": {
-    "returns": "object: started(bool)是否已启动；reason(string)未启动原因，成功为空；activity(string)实际选择的explore/create/review/rest；counted(bool)固定false。参数activity默认auto，goal默认空字符串。手动活动不更新每日次数和下次自动活动时间，仍遵循状态条件和防重入。性格、兴趣与目标任一栏目为空时，须先补齐角色档案。"
-  },
-  "virtual_life_profile": {
-    "returns": "dict。traits、interests、goals 为 string[]。locked 为 object，各栏目对应一个 bool。group_revisions 为 object，各栏目对应一个整数版本。initialized 为 bool，表示三个栏目均有内容。source 为 string，记录档案最近的更新来源。updated_at 为 number，单位为 Unix 秒。initialization 为 object，包含 state、reason、at。update 保存提交的未锁定栏目。",
-    "errors": "update 至少提供一个未锁定的非空栏目。每栏 1 至 12 项，每项为 1 至 160 字符。试图修改已锁定栏目或清空栏目时抛异常。仅主智能体可用。",
-    "example": {
-      "call": {
-        "action": "update",
-        "goals": [
-          "每月完成一个关于自然观察的小作品"
-        ]
       }
     }
   }

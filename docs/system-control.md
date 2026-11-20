@@ -13,6 +13,7 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | `control/configuration.py` | 配置验证、增量应用，不再全量停止 Runtime |
 | `control/projects.py` | 开发项目、版本检查、静态检查、Vue 构建、发布和代码回滚 |
 | `control/restart.py` | 重启意图、监督进程通信、恢复唤醒 |
+| `control/startup_wake.py` | 独立预约和投递一次下次启动唤醒 |
 | `control/service.py` | 框架拥有的执行队列和共享管理入口 |
 | `supervisor.py` | 父进程托管工作进程，不需要 Docker socket |
 | `plugins/system_control` | 主智能体工具、Skill、管理页面 |
@@ -29,6 +30,7 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | `plugin_project` | 创建、签出、编辑、检查、构建页面、发布、历史版本和回滚 |
 | `system_operations` | 查询结果、构建日志，取消尚未执行的操作 |
 | `system_restart` | 本轮结束后重启，可在新进程中继续目标 |
+| `system_startup_wake` | 独立预约、查看或取消下一次启动唤醒 |
 
 变更返回持久 `operation_id`，不代表执行成功。主智能体提交的操作等当前 wake 完整结束并保存后执行，不能在当前轮循环等待。操作完成或失败后，会发送一次去重的 wake 告知主智能体，再查询操作详情并继续目标；报告标志沿用提交时的 `send_result_to_source`，网页始终可见。重启本身仅在提供 `resume` 时唤醒。
 
@@ -92,6 +94,12 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 新进程将 `resume` 转为带固定去重标识的新 wake，不恢复旧协程、不重放旧工具。主智能体停用或模型未配置时暂缓恢复唤醒，不自动启用。
 
 Compose 建议保留 `init: true`、`stop_grace_period: 60s`。直接启动 `sakubot.web:app` 没有监督父进程，内部重启明确返回不支持。
+
+### 外部重启后的单次唤醒
+
+Docker、Compose 或宿主机重启前，调用 `system_startup_wake(action="schedule", prompt="检查服务是否启动并继续任务")`。确认预约成功后，再在宿主机执行重启。也可以先只预约，等待之后的启动。
+
+预约写入 SakuBot 的数据卷。保留该数据卷时，新的工作进程就绪后会投递一次 wake，包括 Docker、Compose 或宿主机重启导致的启动。主智能体暂停或模型未就绪时，预约保留，等待主智能体可运行。用 `action="status"` 查看，用 `action="cancel"` 取消尚未投递的预约。
 
 ## 公共接口
 

@@ -1,6 +1,8 @@
 """Turn a QQ message into ordered batches; non-text segments keep their position."""
 import re
 
+from sakubot.reply_split import PairedText
+
 
 def batches(content, segments, settings):
     message = segments or [{'type': 'text', 'data': {'text': content}}]
@@ -10,9 +12,12 @@ def batches(content, segments, settings):
     remove = re.compile(settings.reply_remove_regex) if settings.reply_remove_regex else None
     ignore_empty = delimiter.match('') is not None
     result, current = [], []
+    values = [str(segment.get('data', {}).get('text', '')) if segment.get('type') == 'text' else None
+              for segment in message]
+    paired = PairedText(''.join(value for value in values if value is not None))
 
-    def add(text):
-        cleaned = remove.sub('', text) if remove else text
+    def add(text, offset):
+        cleaned = paired.remove_outside(remove, text, offset)
         if cleaned:
             current.append({'type': 'text', 'data': {'text': cleaned}})
 
@@ -42,18 +47,19 @@ def batches(content, segments, settings):
             result.append(combined)
         current = []
 
-    for segment in message:
-        if segment.get('type') != 'text':
+    position = 0
+    for segment, value in zip(message, values):
+        if value is None:
             current.append(segment)
             continue
-        value = str(segment.get('data', {}).get('text', ''))
         offset = 0
-        for match in delimiter.finditer(value):
+        for match in paired.outside_matches(delimiter, value, position):
             if match.end() <= offset or (ignore_empty and match.start() == match.end()):
                 continue
-            add(value[offset:match.end()])
+            add(value[offset:match.end()], position + offset)
             flush()
             offset = match.end()
-        add(value[offset:])
+        add(value[offset:], position + offset)
+        position += len(value)
     flush()
     return result

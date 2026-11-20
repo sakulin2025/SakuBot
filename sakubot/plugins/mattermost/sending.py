@@ -2,6 +2,8 @@
 import asyncio
 import random
 
+from sakubot.reply_split import limit_reply
+
 from .config import Settings
 from .reply_split import split_reply
 
@@ -19,8 +21,7 @@ class Sender:
             async with entry[0]:
                 settings = Settings.model_validate(dict(self.plugin.config))
                 parts = [part for piece in split_reply(message, settings)
-                         for offset in range(0, len(piece), 12000)
-                         if (part := piece[offset:offset + 12000]).strip()]
+                         for part in limit_reply(piece, 12000) if part.strip()]
                 if not parts:
                     if file_ids:
                         parts = ['']

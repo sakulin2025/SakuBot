@@ -1,7 +1,7 @@
 {
   "name": "virtual_life",
   "label": "虚拟人生",
-  "version": "2.4.2",
+  "version": "3.0.1",
   "icon": "persona",
   "settings": {
     "fields": [
@@ -28,57 +28,91 @@
         "default": true
       },
       {
-        "key": "interval_minutes",
-        "label": "活动间隔 · 分钟",
-        "type": "number",
-        "default": 90,
-        "min": 10,
-        "max": 1440
+        "key": "sleep_start",
+        "label": "入睡时间",
+        "type": "string",
+        "default": "23:30",
+        "required": true,
+        "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
       },
       {
-        "key": "jitter_minutes",
-        "label": "间隔抖动 · ±分钟",
-        "type": "number",
-        "default": 30,
-        "min": 0,
-        "max": 240
-      },
-      {
-        "key": "daily_limit",
-        "label": "每日自主活动上限",
-        "type": "number",
-        "default": 6,
-        "min": 1,
-        "max": 48
-      },
-      {
-        "key": "active_start",
-        "label": "活跃开始时间",
+        "key": "sleep_end",
+        "label": "起床时间",
         "type": "string",
         "default": "08:00",
         "required": true,
         "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
       },
       {
-        "key": "active_end",
-        "label": "活跃结束时间",
+        "key": "reflection_time",
+        "label": "睡前反思",
         "type": "string",
         "default": "23:00",
         "required": true,
         "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
       },
       {
-        "key": "life_sketch",
-        "label": "生活侧写",
-        "type": "text",
-        "default": "",
-        "placeholder": "可选。只注入自主活动的临时上下文，不改变主人格。例如：这是你的自主生活时间，像休息日的午后一样随意走走看看。"
+        "key": "interval_min_minutes",
+        "label": "最短活动间隔（分钟）",
+        "type": "number",
+        "default": 60,
+        "min": 1,
+        "max": 1440
       },
       {
-        "key": "inner_enabled",
-        "label": "内心指引",
-        "type": "boolean",
-        "default": true
+        "key": "interval_max_minutes",
+        "label": "最长活动间隔（分钟）",
+        "type": "number",
+        "default": 120,
+        "min": 1,
+        "max": 1440
+      },
+      {
+        "key": "daily_limit",
+        "label": "每日自动活动上限",
+        "type": "number",
+        "default": 6,
+        "min": 1,
+        "max": 48
+      },
+      {
+        "key": "energy_cost",
+        "label": "每次活动消耗精力",
+        "type": "number",
+        "default": 10,
+        "min": 0,
+        "max": 100
+      },
+      {
+        "key": "loneliness_rate",
+        "label": "每小时孤独感增长",
+        "type": "number",
+        "default": 2,
+        "min": -100,
+        "max": 100
+      },
+      {
+        "key": "loneliness_relief",
+        "label": "每条消息减少孤独感",
+        "type": "number",
+        "default": 15,
+        "min": 0,
+        "max": 100
+      },
+      {
+        "key": "loneliness_threshold",
+        "label": "孤独感提示阈值",
+        "type": "number",
+        "default": 80,
+        "min": 0,
+        "max": 100
+      },
+      {
+        "key": "default_prompt",
+        "label": "默认活动提示",
+        "type": "text",
+        "default": "按你自己的兴趣决定此刻要不要做点什么。",
+        "max_length": 4000
       }
     ]
   }
