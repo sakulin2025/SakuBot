@@ -126,7 +126,8 @@ def management(plugin, title, sections, state, action, *, icon='plugins', order=
             raise ValueError('请求必须为对象')
         if settings and payload.get('section') == 'config':
             from .plugin_settings import save
-            await save(plugin.runtime, plugin.id, payload.get('value', {}))
+            async with plugin.runtime.control.lock:
+                await save(plugin.runtime, plugin.id, payload.get('value', {}))
             return {'result': {'saved': True}, 'state': await read(request)}
         if payload.get('action') == 'save':
             section = next((s for s in sections if s['id'] == payload.get('section')), None)

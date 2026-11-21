@@ -725,7 +725,7 @@ class Extension(Plugin):
 
 `connection` 声明只读 GET 验证：`url_field` 默认 base_url，`token_header` 默认 Authorization，`token_prefix` 默认 Bearer 加空格；可用 `required_paths` 指定响应 JSON 必须包含的字段路径。接口需返回 HTTP 200 与 JSON 对象。验证失败不写入文件。
 
-运行时可用 `self.settings_form(fields, validate=callback, on_saved=callback)` 声明或扩展设置。先通过 `self.configure(defaults, secrets=(...))` 创建配置；自定义 validate 接收合并后的候选配置，可以异步执行，失败抛 ValueError；on_saved 用于刷新缓存。停用时只执行清单中可声明的验证，代码回调在启用后生效。清单字段与运行时字段按 key 合并。已有 `management()` 的 config 表单自动接入该入口，管理页面不重复显示配置标签。
+运行时可用 `self.settings_form(fields, validate=callback, on_saved=callback)` 声明或扩展设置。先通过 `self.configure(defaults, secrets=(...))` 创建配置。自定义 `validate` 接收合并后的候选配置，可以异步执行，失败时抛出 `ValueError`。`on_saved` 按当前设置刷新插件缓存或连接，应支持重复执行。它抛出异常时，框架会尝试恢复旧设置并再次调用它，让旧设置重新生效。停用时只执行清单中可声明的验证，代码回调在启用后生效。清单字段与运行时字段按 key 合并。已有 `management()` 的 config 表单自动接入该入口，管理页面不重复显示配置标签。
 
 前后端校验字段类型、必填项、整数范围、select 选项与动态引用、长度和 pattern；HTTP 地址拒绝内嵌凭据、查询参数与片段。secret 不回传原值，留空保留已有值。保存成功更新内存配置与插件状态，不重载插件。表单字段支持 placeholder，解释文字不单独占用页面空间。
 # 主 Agent 单轮结果投递

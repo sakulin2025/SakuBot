@@ -1,7 +1,9 @@
 """Declarative settings remain editable without starting a plugin."""
+import asyncio
 import inspect
 import json
 import re
+import uuid
 from urllib.parse import urlsplit
 
 import httpx
@@ -150,6 +152,12 @@ async def probe(spec, values):
         raise ValueError('接口返回格式不匹配，配置未保存') from None
 
 
+async def apply_callback(callback):
+    result = callback()
+    if inspect.isawaitable(result):
+        await result
+
+
 async def save(runtime, identifier, values):
     spec = declaration(runtime, identifier)
     if spec is None:
@@ -186,18 +194,39 @@ async def save(runtime, identifier, values):
     latest, _, _ = configuration(runtime, identifier, spec)
     if latest != current:
         raise ValueError('设置已发生变化，请重新打开后保存')
-    runtime.config.atomic(path, json.dumps(candidate, ensure_ascii=False, indent=2))
+    callback = spec.get('on_saved')
+    previous_file = path.read_text() if callable(callback) and path.exists() else None
     config = getattr(plugin, '_configuration', None)
+    previous_config = dict(config) if config is not None else None
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    runtime.config.atomic(path, json.dumps(candidate, ensure_ascii=False, indent=2))
     if config is not None:
         config.clear()
         config.update(candidate)
-    callback = spec.get('on_saved')
     if callable(callback):
         try:
-            result = callback()
-            if inspect.isawaitable(result):
-                await result
-        except Exception as exc:
+            await apply_callback(callback)
+        except (Exception, asyncio.CancelledError) as exc:
             runtime.store.log('error', identifier, 'settings.callback.failed', data={'error': type(exc).__name__})
-    runtime.registry.revision = __import__('uuid').uuid4().hex
+            rollback_failed = False
+            try:
+                if previous_file is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    runtime.config.atomic(path, previous_file)
+                if config is not None:
+                    config.clear()
+                    config.update(previous_config)
+                await apply_callback(callback)
+            except Exception as rollback_error:
+                rollback_failed = True
+                runtime.store.log('error', identifier, 'settings.rollback.failed',
+                                  data={'error': type(rollback_error).__name__})
+            runtime.registry.revision = uuid.uuid4().hex
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            if rollback_failed:
+                raise RuntimeError('插件设置生效失败，旧设置未能完整恢复') from None
+            raise RuntimeError('插件设置生效失败，已恢复旧设置') from None
+    runtime.registry.revision = uuid.uuid4().hex
     return public(runtime, identifier)

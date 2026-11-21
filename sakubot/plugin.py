@@ -612,6 +612,8 @@ class Registry:
             for cache in root.rglob('__pycache__'):
                 if cache.is_dir() and not cache.is_symlink():
                     rmtree(cache)
+        elif (source := root.with_suffix('.py')).is_file():
+            Path(importlib.util.cache_from_source(str(source))).unlink(missing_ok=True)
         importlib.invalidate_caches()
         await self.enable(identifier, start=self.runtime.sources_started)
 

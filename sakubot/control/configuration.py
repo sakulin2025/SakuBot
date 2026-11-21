@@ -30,25 +30,35 @@ class Configuration:
             raise ValueError('配置字段、类型或引用无效') from None
         self.runtime.personas.get(settings.main_persona_id)
         before, after = set(previous.plugins), set(settings.plugins)
-        enabled, disabled = [], []
+        enabling, disabling = sorted(after - before), sorted(before - after)
+        loaded_before = {name: self.runtime.registry.loaded(name) for name in enabling + disabling}
         try:
-            for name in before - after:
+            for name in disabling:
                 await self.control.plugins.idle(name)
             self.runtime.config.save(settings)
             self.runtime.model.settings = settings
-            for name in sorted(after - before):
+            for name in enabling:
                 await self.runtime.registry.enable(name, start=self.runtime.sources_started)
-                enabled.append(name)
-            for name in sorted(before - after):
+            for name in disabling:
                 await self.runtime.registry.disable(name)
-                disabled.append(name)
         except BaseException as exc:
             self.runtime.config.save(previous)
             self.runtime.model.settings = previous
-            for name in enabled:
-                await self.runtime.registry.disable(name)
-            for name in disabled:
-                await self.runtime.registry.enable(name, start=self.runtime.sources_started)
+            failed = []
+            for name, was_loaded in loaded_before.items():
+                if self.runtime.registry.loaded(name) == was_loaded:
+                    continue
+                try:
+                    if was_loaded:
+                        await self.runtime.registry.enable(name, start=self.runtime.sources_started)
+                    else:
+                        await self.runtime.registry.disable(name)
+                except Exception as rollback_error:
+                    failed.append(name)
+                    self.runtime.store.log('error', name, 'config.rollback.failed',
+                                           data={'error': type(rollback_error).__name__})
+            if failed and not isinstance(exc, asyncio.CancelledError):
+                raise RuntimeError('配置已恢复，但插件运行状态未完全恢复：' + '、'.join(failed)) from None
             if isinstance(exc,(asyncio.CancelledError,ValueError,RuntimeError)):
                 raise
             raise ValueError('插件配置未能应用（'+type(exc).__name__+'），已恢复原配置') from None
