@@ -24,8 +24,8 @@ def select_model(settings, requested, current):
 
 
 def local_image(path):
-    if not path.is_file() or path.stat().st_size > 20 * 1024 * 1024:
-        raise ValueError('图片不存在或超过20 MiB')
+    if not path.is_file():
+        raise ValueError('图片不存在')
     try:
         with Image.open(path) as source:
             source.thumbnail((2048, 2048))
@@ -40,8 +40,8 @@ def local_image(path):
 async def describe(plugin, invocation, args):
     source = args['image'].strip()
     prompt = args.get('prompt', DEFAULT_PROMPT).strip()
-    if not source or len(source) > 8000000:
-        raise ValueError('图片地址不能为空且不能超过8百万字符')
+    if not source:
+        raise ValueError('图片不能为空')
     if not prompt or len(prompt) > 16000:
         raise ValueError('描述提示词应为1到16000字符')
     settings = plugin.runtime.config.settings

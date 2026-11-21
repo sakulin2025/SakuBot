@@ -4,7 +4,6 @@ import time
 from pathlib import Path
 
 from sakubot.plugin import Plugin, object_schema, text
-from sakubot.prompt_text import fields
 from sakubot.store import encode
 from pydantic import ValidationError
 from .config import Settings
@@ -127,11 +126,6 @@ class Extension(MainSources, ExternalReplies, Plugin):
             boundary = self.runtime.chat.boundary()
             self.runtime.store.kv_set('agent:main-summary', {'cutoff': boundary['cutoff'], 'text': ''})
             self.runtime.store.log('info', self.id, 'context.archives.isolated', data={'records': changed})
-
-    def wake_context(self, invocation):
-        identity = fields([('主人 QQ', self.settings.owner_id), ('机器人 QQ', self.client.self_id)])
-        if identity:
-            invocation.inject_context('【QQ 账号资料】\n' + identity, source=self.id, category='data', role='user')
 
     @staticmethod
     def accepts_target(target):

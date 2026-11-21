@@ -55,6 +55,7 @@ const script = reactive({
 const binding = reactive({
   target_kind: "script",
   prompt: "",
+  wake_details: "",
   id: "",
   name: "",
   script_id: "",
@@ -247,6 +248,7 @@ async function editBinding(row?: any, sourceId?: string) {
   Object.assign(binding, {
     target_kind: row?.target_kind || "wake",
     prompt: row?.prompt || "",
+    wake_details: row?.wake_details || "",
     id: row?.id || "",
     name: row?.name || "",
     script_id: row?.script_id || catalog.value.scripts[0]?.id || "",
@@ -652,8 +654,12 @@ onUnmounted(() => clearInterval(timer));
           </SSelect>
         </div>
         <div v-if="binding.target_kind === 'wake'" class="field">
-          <label>唤醒提示词</label>
+          <label>消息正文</label>
           <STextarea v-model="binding.prompt" required maxlength="50000" rows="6" placeholder="触发后需要主智能体处理的事项" />
+        </div>
+        <div v-if="binding.target_kind === 'wake'" class="field">
+          <label>附加资料</label>
+          <STextarea v-model="binding.wake_details" maxlength="30000" rows="3" />
         </div>
         <div v-if="binding.target_kind === 'script'" class="field">
           <label>脚本</label

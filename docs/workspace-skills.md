@@ -25,7 +25,7 @@ data/
 
 页面在左侧“插件 / 工作空间”。支持目录、搜索和分页、创建目录或文本文件、UTF-8 文本编辑、上传下载、移动重命名、删除。上传重名文件先显示覆盖确认。符号链接显示为不可操作条目。
 
-文本编辑上限 1 MiB，超过上限和二进制文件可以下载；单次上传上限 20 MiB。页面没有自动保存，只有显式保存。弹窗不因点击遮罩或 Esc 关闭。
+工作空间上传按块写入临时文件，完成后用版本检查提交。二进制文件可下载。页面没有自动保存，只有显式保存。弹窗不因点击遮罩或 Esc 关闭。
 
 文件工具：workspace_list、workspace_read、workspace_write、workspace_edit、workspace_patch、workspace_mkdir、workspace_move、workspace_remove。所有路径相对于工作空间，禁止绝对路径、路径穿越和符号链接。默认删除仅处理空目录；recursive=true 才递归删除。
 

@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from urllib.parse import urlsplit
-from .prompt_templates import MAIN_DEFAULT, validate_template
+from .prompt_templates import LEGACY_MAIN_DEFAULT, MAIN_DEFAULT, OLD_DEFAULT, validate_template
 from sakubot.main_message_tools import rename_delivery_tools
 
 
@@ -70,7 +70,8 @@ class Settings(BaseModel):
     @field_validator('external_prompt')
     @classmethod
     def prompt(cls, value):
-        return validate_template(rename_delivery_tools(value))
+        value = rename_delivery_tools(value)
+        return validate_template(MAIN_DEFAULT if value in (OLD_DEFAULT, LEGACY_MAIN_DEFAULT) else value)
 
     @model_validator(mode='after')
     def intervals(self):

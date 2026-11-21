@@ -24,13 +24,11 @@ class Extension(GalleryPolling,Plugin):
         metadata=json.loads((Path(__file__).parent/'plugin.json').read_text())
         self.fields=metadata['settings']['fields']
         defaults={row['key']:row.get('default','') for row in self.fields}
-        saved_path=self.data_dir/'config.json'
-        saved=json.loads(saved_path.read_text()) if saved_path.is_file() else {}
-        if 'max_bytes' in saved and 'download_limit_mib' not in saved:
-            defaults['download_limit_mib']=saved['max_bytes']
         self.config=self.configure(defaults,secrets=('password',))
-        if 'max_bytes' in self.config:
-            self.config.pop('max_bytes')
+        obsolete = self.config.keys() & {'max_bytes', 'download_limit_mib', 'transfer_limit_mib'}
+        if obsolete:
+            for key in obsolete:
+                self.config.pop(key)
             self.config.save()
         self.client=GalleryClient(self.config)
         self.lock=asyncio.Lock()
@@ -79,8 +77,8 @@ class Extension(GalleryPolling,Plugin):
         base_url(values['external_url'],optional=True)
         if values['interval_min_minutes']>values['interval_max_minutes']:raise ValueError('最短间隔不能大于最长间隔')
         if values['count_min']>values['count_max']:raise ValueError('最少张数不能大于最多张数')
-        for key in ('count_min','count_max','timeout','download_limit_mib','transfer_limit_mib','delay_minutes'):
-            if type(values[key]) is not int:raise ValueError('张数、超时、大小及延迟须为整数')
+        for key in ('count_min','count_max','timeout','delay_minutes'):
+            if type(values[key]) is not int:raise ValueError('张数、超时及延迟须为整数')
         try:
             ZoneInfo(values['timezone'])
             for key in ('quiet_start','quiet_end'):
@@ -109,10 +107,8 @@ class Extension(GalleryPolling,Plugin):
     def download_directory(self):
         return self.workspace.path('tmp/gallery-downloads')
 
-    async def get(self,path,allow_oversize=False,query=None):
-        status,headers,content=await self.client.request('GET',path,query=query,
-            max_bytes=self.config['download_limit_mib']*1024*1024,allow_oversize=allow_oversize,
-            download_dir=self.download_directory())
+    async def get(self,path,query=None):
+        status,headers,content=await self.client.request('GET',path,query=query,download_dir=self.download_directory())
         if status!=200:
             if isinstance(content,Path):content.unlink(missing_ok=True)
             raise ValueError('图库HTTP '+str(status))
@@ -147,28 +143,26 @@ class Extension(GalleryPolling,Plugin):
                 with target.open('xb') as output:
                     created=True
                     with temporary.open('rb') as source:shutil.copyfileobj(source,output,65536)
-            limit=max(self.config['download_limit_mib'],self.config['transfer_limit_mib'])*1024*1024
-            return {**self.artifact(target,max_bytes=limit),'path':target.relative_to(self.workspace.root).as_posix()}
+            return {**self.artifact(target),'path':target.relative_to(self.workspace.root).as_posix()}
         except BaseException:
             if created and target:target.unlink(missing_ok=True)
             raise
         finally:temporary.unlink(missing_ok=True)
 
     async def fetch(self,orientation:str='',image_id:str=''):
-        """随机获取审核通过图片，或按实际image_id取图，返回id、工作空间path、框架附件url。orientation为horizontal/vertical或空，仅随机模式使用。过大的原图会尝试预览。主智能体用gallery_send发送；不得将本地路径当成外部链接，外部推广用gallery_image_link。指定ID取图不等于已确认适合公开分享。"""
+        """随机获取审核通过图片，或按实际image_id取图，返回id、工作空间path、框架附件url。orientation为horizontal/vertical或空，仅随机模式使用。主智能体用gallery_send发送；不得将本地路径当成外部链接，外部推广用gallery_image_link。指定ID取图不等于已确认适合公开分享。"""
         orientation={'横':'horizontal','竖':'vertical'}.get(orientation,orientation)
         if orientation not in ('','horizontal','vertical'):raise ValueError('orientation为horizontal/vertical或空')
         async with self.lock:
             recent=self.state.get('recent',[])
             for _ in range(1 if image_id else 4):
                 path='/api/images/'+quote(image_id,safe='') if image_id else '/api/images/random'
-                headers,content=await self.get(path,allow_oversize=True,
+                headers,content=await self.get(path,
                     query={'aspect_ratio':orientation} if not image_id and orientation else None)
                 identifier=headers.get('x-image-id','') or image_id
                 if not identifier or (not image_id and any(row['id']==identifier for row in recent[-20:])):
                     if isinstance(content,Path):content.unlink(missing_ok=True)
                     continue
-                if content is None:headers,content=await self.get('/api/images/'+quote(identifier,safe='')+'/preview')
                 mime=headers.get('content-type','').split(';')[0]
                 if mime not in ('image/jpeg','image/png','image/gif','image/webp','image/bmp'):
                     if isinstance(content,Path):content.unlink(missing_ok=True)
@@ -205,11 +199,11 @@ class Extension(GalleryPolling,Plugin):
             upload=None
             if upload_path:
                 local=self.workspace.path(upload_path,allow_root=False)
-                if not local.is_file() or local.stat().st_size>self.config['transfer_limit_mib']*1024*1024:
-                    raise ValueError('上传文件不存在或超过API文件传输上限')
+                if not local.is_file():
+                    raise ValueError('上传文件不存在')
                 handle=local.open('rb')
                 upload=(local.name,handle,mimetypes.guess_type(local.name)[0] or 'application/octet-stream')
-            status,headers,content=await self.client.request(method,path,query=params,body=body,form=form,upload=upload,admin=True,max_bytes=self.config['transfer_limit_mib']*1024*1024,
+            status,headers,content=await self.client.request(method,path,query=params,body=body,form=form,upload=upload,admin=True,
                 download_dir=self.download_directory(),download_response=bool(download_path))
         finally:
             if handle:handle.close()
@@ -226,7 +220,6 @@ class Extension(GalleryPolling,Plugin):
 
     async def send(self,invocation,path:str):
         """向当前主对话发送工作空间中的图库图片，path为fetch_anime_image或gallery_api返回的相对路径。"""
-        artifact=await asyncio.to_thread(self.artifact,self.workspace.path(path,allow_root=False),
-            max_bytes=max(self.config['download_limit_mib'],self.config['transfer_limit_mib'])*1024*1024)
+        artifact=await asyncio.to_thread(self.artifact,self.workspace.path(path,allow_root=False))
         await self.respond_main([{'type':'image',**artifact}],invocation=invocation)
         return {'sent':True,**artifact}

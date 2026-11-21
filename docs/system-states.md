@@ -18,7 +18,7 @@ Read/list returns ordinary dicts: id, owner, name, type, values, access, minimum
 
 `system_state(action='list'|'get'|'set',id='',value=None,expected_version=None)` lists/reads/writes. Agent and console cannot bypass readonly. The built-in System States page lists live values and allows editing readwrite properties. Authenticated HTTP: GET `/api/system-states`, PATCH `/api/system-states/{id}` with `{value,expected_version?}`.
 
-`states.changed.<owner>.<name>` payload is a dict: id, previous, value, previous_status, status, at, version, by. Value/validity changes enter a persistent outbox, then the existing automation bus. Repeated identical renewals do not emit. Outbox delivery is at least once; binding+event UID deduplication remains the automation runner's responsibility. Expiry transitions are reconciled about once per second. Declarations are soft, so bindings may refer to currently unavailable properties.
+`states.changed.<owner>.<name>` payload is a dict: id, previous, value, previous_status, status, at, version, by. Runtime value and validity changes enter a persistent outbox, then the existing automation bus. Worker startup establishes the initial baseline while change publication is paused. Worker shutdown invalidates providers while publication is paused. Both phases still record values, validity and history, and existing outbox entries remain queued. Plugin enablement and reload during normal operation use the live change rules. Outbox delivery is at least once. Binding and event UID deduplication remains the automation runner's responsibility. Expiry transitions are reconciled about once per second. Declarations are soft, so bindings may refer to currently unavailable properties.
 
 ## Conditions
 

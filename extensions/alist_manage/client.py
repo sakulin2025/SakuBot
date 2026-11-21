@@ -1,5 +1,6 @@
 """AList API boundary. Every file operation is checked against first-level rules."""
 import posixpath
+from tempfile import TemporaryFile
 from urllib.parse import quote, unquote, urlsplit
 
 import requests
@@ -181,20 +182,19 @@ class AList:
             self.request("POST", f"/api/fs/{action}", json={"src_dir": parent, "dst_dir": target, "names": [name]})
         elif action == "upload":
             self.ensure_absent(path)
-            limit = max(1, min(int(self.config.get("max_upload_mb", 100)), 1024)) * 1024 * 1024
             try:
-                with requests.get(http_url(source_url), stream=True, timeout=30) as response:
-                    if response.status_code != 200:
-                        raise PluginError(f"下载上传来源失败（HTTP {response.status_code}）")
-                    content = bytearray()
-                    for chunk in response.iter_content(65536):
-                        content.extend(chunk)
-                        if len(content) > limit:
-                            raise PluginError("上传来源超过插件的体积限制")
-                self.request("PUT", "/api/fs/put", data=bytes(content), headers={
-                    "File-Path": quote(path, safe=""), "Content-Type": "application/octet-stream",
-                    "Content-Length": str(len(content)), "As-Task": "false",
-                })
+                with TemporaryFile() as content:
+                    with requests.get(http_url(source_url), stream=True, timeout=30) as response:
+                        if response.status_code != 200:
+                            raise PluginError(f"下载上传来源失败（HTTP {response.status_code}）")
+                        for chunk in response.iter_content(65536):
+                            content.write(chunk)
+                    size = content.tell()
+                    content.seek(0)
+                    self.request("PUT", "/api/fs/put", data=content if size else b"", headers={
+                        "File-Path": quote(path, safe=""), "Content-Type": "application/octet-stream",
+                        "Content-Length": str(size), "As-Task": "false",
+                    })
             except requests.RequestException:
                 raise PluginError("读取上传来源失败") from None
         return {"success": True, "action": action, "path": path, "target": target}

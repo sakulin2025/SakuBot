@@ -13,9 +13,12 @@ class Extension(Plugin):
     name = 'alist_manage'
 
     def setup(self):
-        self.config=self.configure({'base_url':'','token':'','username':'','password':'','path_password':'','public_url':'','timeout':30,'max_upload_mb':20,'folder_rules':[]},secrets=('token','password','path_password'))
+        self.config=self.configure({'base_url':'','token':'','username':'','password':'','path_password':'','public_url':'','timeout':30,'folder_rules':[]},secrets=('token','password','path_password'))
+        if 'max_upload_mb' in self.config:
+            self.config.pop('max_upload_mb')
+            self.config.save()
         self.client=AList(self.config);self.lock=asyncio.Lock();self.previews={}
-        self.fields=[field('base_url','URL',required=True),field('token','Token','secret'),field('username','用户名'),field('password','密码','secret'),field('path_password','目录密码','secret'),field('public_url','公开 URL'),field('timeout','超时 · 秒','number',min=1,max=300),field('max_upload_mb','上传上限 · MiB','number',min=1,max=100)]
+        self.fields=[field('base_url','URL',required=True),field('token','Token','secret'),field('username','用户名'),field('password','密码','secret'),field('path_password','目录密码','secret'),field('public_url','公开 URL'),field('timeout','超时 · 秒','number',min=1,max=300)]
         self.function(self.scan,name='alist_scan_folders');self.function(self.browse,name='alist_browse');self.function(self.write,name='alist_write')
         self.management('AList',[collection('folders','目录',[field('path','第一层目录',readonly=True),field('ignore','忽略','boolean'),field('download','下载','boolean'),field('add','添加','boolean'),field('delete','删除','boolean')],key='path',create=False,remove=False,commands=[{'id':'scan','label':'扫描目录'}]),settings_section(self.fields)],self.view,self.manage,group_id='network')
     def availability(self):

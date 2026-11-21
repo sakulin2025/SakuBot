@@ -8,6 +8,6 @@
 
 脚本触发源：audio_terminal.wake.*、button.*、playback.*、connection.*，可按 device_id 过滤。事件含 id、device_id、event、received_at、timestamp_ms、data。设备 VAD、训练候选只进入事件列表。最近400条事件保存在内存，最近200条定期保存到插件 KV，重启恢复；断线事件不补传。
 
-管理页位于“网络与设备 / 音频终端”，显示设备状态、控制和事件。只读设备发现每5秒刷新，状态约10秒更新；页面每2.5秒读取缓存。控制及播放不自动重试。WAV 要求 16kHz、单声道、PCM16，最长120秒。
+管理页位于“网络与设备 / 音频终端”，显示设备状态、控制和事件。只读设备发现每5秒刷新，状态约10秒更新；页面每2.5秒读取缓存。控制及播放不自动重试。WAV 要求 16kHz、单声道、PCM16。插件将 WAV 文件分块传给音频终端服务。
 
 从 sakubot 根目录构建页面：node frontend/build-plugins.mjs extensions。将完整目录发布到运行数据目录 plugins/audio_terminal，通过插件管理启用或重载。外部依赖复用 httpx、websockets。

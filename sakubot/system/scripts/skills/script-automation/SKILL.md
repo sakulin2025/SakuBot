@@ -25,7 +25,7 @@ async def main(ctx, event, tools):
 
 # 运行方法
 
-- await tools["script_wake"](content, data=None, send_result_to_source=True)：唤醒主智能体。
+- await tools["script_wake"](content, data=None, wake_details="", send_result_to_source=True)：唤醒主智能体。content 是消息正文。data 可用 wake_event_info 按需查询。只有需要直接展示的附加资料才写入 wake_details，使用自然语言。
 - await tools["script_notify"](content, send_result_to_source=True, include_context=False)：固定通知。
 - tools["script_log"](message, **data)：同步写执行日志，也可 print。
 - tools["script_state_get"](key, default=None)：同步读取该脚本持久状态。
@@ -46,7 +46,7 @@ async def main(ctx, event, tools):
 
 主智能体等待短期事件时，可调用event_listen，无需创建永久脚本或绑定。每次先用script_binding(action="sources", source=...)重新查阅事件ID、字段与订阅参数，再创建监听。source支持具体ID和*；prompt为命中后的任务；once默认true，false持续监听；expires_in默认3600秒；block_scripts默认false，true仅阻止该匹配事件新启动自动化脚本，不取消旧任务，不屏蔽永久wake绑定或其他临时监听。创建工具只登记，不执行测试。
 
-示例：event_listen(action="create", source="mattermost.webhook.<实际入口ID>", prompt="收到用户选择后，读取body并继续处理；按需要向原频道回应。", once=True, expires_in=600, block_scripts=True)。source_params使用来源定义的订阅/过滤字段，默认{}；不是嵌套JSON查询语言。send_result_to_source默认继承创建时本轮的设置，可显式指定；命中后向主智能体排队wake，网页始终可见，事件数据只注入临时上下文，不改变主会话源。
+示例：event_listen(action="create", source="mattermost.webhook.<实际入口ID>", prompt="收到用户选择后，读取body并继续处理；按需要向原频道回应。", once=True, expires_in=600, block_scripts=True)。source_params使用来源定义的订阅/过滤字段，默认{}；不是嵌套JSON查询语言。send_result_to_source默认继承创建时本轮的设置，可显式指定；命中后向主智能体排队wake，网页始终可见，可用 wake_event_info 查询触发事件的数据。主会话源保持原样。
 
 list/get查询状态，update更新并创建新的监听代次；已消费的一次监听需enabled=true重新启用。delete取消后续监听，不撤回已排队唤醒。状态为active/triggered/expired/disabled，重启保留监听与绝对过期时间，过期静默失效。插件停用期间不补发遗漏事件。任何监听都不能撤销已执行的脚本副作用。
 

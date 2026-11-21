@@ -249,7 +249,7 @@ async def emit_event(request: Request):
         actor="owner", label="管理页面",
         target=runtime.main_target(), include_context=bool(data.get("include_context")),
         send_result_to_source=data.get("send_result_to_source", True) if data.get("kind", "context") != "context" else True,
-        temporary_context=data.get("temporary_context", ""), priority=100)
+        temporary_context=data.get("temporary_context", ""), wake_details=data.get("wake_details"), priority=100)
 
 
 @app.post("/api/events/{identifier}/cancel", dependencies=[Depends(authorize)])

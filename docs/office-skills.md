@@ -16,7 +16,7 @@
 
 镜像包含 python-docx、openpyxl、reportlab、pdfplumber、pypdf、Pillow 及其锁定依赖。系统增加 LibreOffice Writer/Calc、Poppler、Liberation、Noto CJK 和文泉驿字体。没有从原 Codex 依赖目录复制二进制或 Node 专用库。
 
-源文件位于工作空间，基础工具保留原件并要求新输出名。成品默认 output/pdf、output/documents、output/spreadsheets；预览位于 output/previews。附件沿用框架20 MiB上限，大文件返回本地路径供后续处理。工具结果限制在消息预算内，读取过大时要求缩小范围。
+源文件位于工作空间，基础工具保留原件并要求新输出名。成品默认 output/pdf、output/documents、output/spreadsheets；预览位于 output/previews。输出返回工作空间路径和附件地址。工具结果限制在消息预算内，读取过大时要求缩小范围。
 
 LibreOffice 每次转换使用独立临时 profile，最多并行两个进程，禁用宏与外链更新；超时/取消终止进程组。转换结果通过完整临时文件写完后再发布，避免半文件和覆盖已有文件。
 

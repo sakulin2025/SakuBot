@@ -1,7 +1,7 @@
 {
   "name": "alist_manage",
   "label": "AList",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "settings": {
     "fields": [
       {
@@ -57,16 +57,6 @@
         "min": 1,
         "max": 300,
         "default": 30,
-        "required": true
-      },
-      {
-        "key": "max_upload_mb",
-        "label": "上传上限 · MiB",
-        "type": "number",
-        "placeholder": "请输入 1～100 的整数",
-        "min": 1,
-        "max": 100,
-        "default": 20,
         "required": true
       }
     ],

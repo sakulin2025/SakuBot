@@ -95,7 +95,7 @@ class Messages:
         url = raw_url
         if url.startswith("base64://"):
             url = "data:image/jpeg;base64," + url[9:]
-        if not isinstance(url, str) or not url.startswith(("https://", "http://", "data:image/")) or len(url) > 8000000:
+        if not url.startswith(("https://", "http://", "data:image/")):
             return describe('图片无法读取'), "unavailable"
         try:
             result, usage = await self.runtime.model.complete_task(
@@ -116,7 +116,7 @@ class Messages:
         old = self.runtime.store.one('SELECT data FROM processed_messages WHERE uid=?', (record['uid'],))
         if old:
             return json.loads(old['data'])
-        fields = {'uid', 'at', 'session_id', 'message_id', 'sender_id', 'sender_name', 'sender_role', 'text',
+        fields = {'uid', 'at', 'sent_at', 'session_id', 'message_id', 'sender_id', 'sender_name', 'sender_role', 'text',
             'mentions', 'reply_to', 'parts', 'is_self', 'source', 'is_owner', 'is_main_source', 'mentions_self', 'identity'}
         record = copy.deepcopy({key: value for key, value in record.items() if key in fields})
         record['parts'] = [{key: part[key] for key in ('type', 'text', 'id', 'status') if key in part} for part in record.get('parts', [])]

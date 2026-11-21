@@ -7,6 +7,8 @@ import tempfile
 from urllib.parse import unquote, urlsplit
 import httpx
 
+INLINE_RESPONSE_LIMIT = 512 * 1024
+
 
 def base_url(value, optional=False):
     value=str(value or '').strip().rstrip('/')
@@ -57,7 +59,7 @@ class GalleryClient:
         if response.status_code!=200:raise ValueError('图库登录失败（HTTP '+str(response.status_code)+'）')
         self.authenticated=True
 
-    async def request(self,method,path,*,query=None,body=None,form=None,upload=None,admin=False,max_bytes=524288,allow_oversize=False,download_dir=None,download_response=False):
+    async def request(self,method,path,*,query=None,body=None,form=None,upload=None,admin=False,download_dir=None,download_response=False):
         method=method.upper()
         if method not in ('GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'):raise ValueError('HTTP方法无效')
         path=api_path(path)
@@ -79,8 +81,10 @@ class GalleryClient:
                         else:
                             mime=response.headers.get('content-type','').split(';')[0]
                             binary=not mime.startswith('text/') and mime!='application/json' and not mime.endswith('+json')
-                            spool=download_dir is not None and 200<=response.status_code<300 and response.status_code not in (204,205) and method!='HEAD' and (download_response or binary)
-                            limit=max_bytes if spool else min(max_bytes,524288)
+                            disposition = response.headers.get('content-disposition', '').split(';')[0].strip().lower()
+                            spool = (download_dir is not None and 200 <= response.status_code < 300
+                                     and response.status_code not in (204, 205) and method != 'HEAD'
+                                     and (download_response or binary or disposition == 'attachment'))
                             temporary=None
                             output=None
                             handed_off=False
@@ -91,14 +95,13 @@ class GalleryClient:
                                     temporary=Path(name)
                                     output=os.fdopen(fd,'wb')
                                 content=bytearray()
-                                size=0
                                 async for part in response.aiter_bytes(chunk_size=65536):
-                                    size+=len(part)
-                                    if size>limit:
-                                        if allow_oversize:return response.status_code,dict(response.headers),None
-                                        raise ValueError('图库响应超过大小上限，请调整文件上限或分页查询')
-                                    if output:output.write(part)
-                                    else:content.extend(part)
+                                    if output:
+                                        output.write(part)
+                                    else:
+                                        content.extend(part)
+                                        if len(content) > INLINE_RESPONSE_LIMIT:
+                                            raise ValueError('图库内联响应超过 512 KiB，请分页查询或将响应保存为文件')
                                 if output:
                                     output.close()
                                     output=None

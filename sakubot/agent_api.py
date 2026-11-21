@@ -98,8 +98,11 @@ def register_agent_api(app, authorize, config, store, runtime, config_lock):
         timeout = data.get('timeout', 600)
         if not isinstance(temporary, str) or not isinstance(timeout, int) or not 30 <= timeout <= 3600:
             raise ValueError('唤醒参数无效')
+        from .wake_content import details_text
+        extra = details_text(data.get('wake_details', ''))
         run_id = 'agent:' + uuid.uuid4().hex
-        runtime.agents.get(identifier, 'console').wake(goal, run_id=run_id, temporary_context=temporary, timeout=timeout)
+        runtime.agents.get(identifier, 'console').wake(goal, run_id=run_id, temporary_context=temporary,
+                                                     wake_details=extra, timeout=timeout)
         return {'run_id': run_id, 'agent_id': identifier}
 
     @app.post("/api/agents/{identifier}/clear-context", dependencies=auth)

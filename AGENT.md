@@ -19,7 +19,7 @@ The owner explicitly requires direct deployment without testing.
 
 - Do not run unit, integration, end-to-end, smoke, load, or simulated Agent tests.
 - Do not call model providers, fetch gallery pushes, send messages, click callback buttons, operate devices, or upload/download real files to test a change.
-- Do not add a post-deployment verification phase or run health/API probes by default.
+- Do not add a post-deployment verification phase or run health/API probes by default. If the owner specifically requests a container health check after deployment, run only that check and skip functional tests.
 - Source inspection and the production builds needed to ship a change are allowed. Do not quietly bundle linting/type-checking/test commands into a build when they are not needed to generate the deliverable.
 - Necessary investigation of a reported incident is allowed: inspect existing logs, configuration, deployment metadata, and relevant stored records. Do not turn diagnosis into unrelated functional testing.
 - Report build/deployment completion accurately. A successful container start command does not prove all application features work. Never claim tests or validation passed when they were not performed.
@@ -126,6 +126,7 @@ If the repository root contains `.codegraph/`, use CodeGraph before grep, find, 
 - Temporary listeners support one-shot/continuous modes, expiry, and optional blocking of newly triggered automation scripts. They participate in subscription demand even without a permanent script binding. Do not cancel already-running scripts as a side effect of listener blocking.
 - Plugins should use the shared trigger-consumer API when deciding whether to subscribe/poll. Looking only at persistent script bindings breaks temporary listeners.
 - Skills load on demand from metadata, then full text and references. Plugin-owned skills follow the plugin lifecycle and persona visibility; their management UI is read-only.
+- **Mandatory file policy:** Plugins must never introduce their own maximum file size for uploads, downloads, received media, outgoing attachments, storage, or file transformations. This rule applies to built-in, preinstalled, community, and Agent-generated plugins, both in the backend and in the management UI. Do not reject files based on byte length, Content-Length, encoded length, or estimated size. Stream file data to disk or its destination, remove partial files after errors, and propagate the upstream service's actual rejection. Pagination, presentation output budgets, format validation, protocol control-message checks, and framework package-processing controls apply to their own operations.
 - Workspace files are shared and persistent across Agent resets. Preserve atomic writes, conflict handling, path handling, streaming, and cleanup. Shell runs in the SakuBot container, not implicitly on the host.
 - Long-term memory requires an enabled, healthy Embedding model from the framework. Do not restore keyword fallback. Keep semantic recall temporary to the wake, support explicit memory/retrieval, automatic extraction, and document ingestion. Warn before switching models and rebuilding indexes.
 

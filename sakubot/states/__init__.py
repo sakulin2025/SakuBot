@@ -11,6 +11,7 @@ from sakubot.store import encode
 class States:
     def __init__(self,runtime):
         self.runtime=runtime;self.db=runtime.store.db;self.declarations={};self.computes={}
+        self._events_enabled = True
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS system_states(id TEXT PRIMARY KEY,owner TEXT NOT NULL,spec TEXT NOT NULL,value TEXT NOT NULL DEFAULT 'null',quality TEXT NOT NULL DEFAULT 'unknown',updated REAL NOT NULL DEFAULT 0,expires REAL NOT NULL DEFAULT 0,version INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 0,observed TEXT NOT NULL DEFAULT 'unavailable',metadata TEXT NOT NULL DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS system_state_history(seq INTEGER PRIMARY KEY,id TEXT NOT NULL,old_value TEXT NOT NULL,value TEXT NOT NULL,status TEXT NOT NULL,at REAL NOT NULL,by TEXT NOT NULL,metadata TEXT NOT NULL);
@@ -20,6 +21,23 @@ class States:
         with self.db:self.db.execute('UPDATE system_states SET active=0')
         from .migration import migrate
         migrate(self)
+
+    def pause_events(self):
+        self._events_enabled = False
+
+    def establish_baseline(self):
+        """Sample initial values and validity before publishing runtime changes."""
+        self.refresh_computed()
+        self.reconcile()
+        self._events_enabled = True
+
+    def refresh_computed(self):
+        for identifier, compute in list(self.computes.items()):
+            row = self.read(identifier)
+            try:
+                self.update(identifier, compute(), by=row['owner'])
+            except Exception:
+                self.update(identifier, row['value'], by=row['owner'], status='unknown')
 
     def declare(self,owner,key,name,*,type='string',values=None,access='readonly',minimum=None,maximum=None,description='',compute=None):
         identifier=owner+'.'+key
@@ -79,7 +97,8 @@ class States:
                 if legacy:payload.update(state_id=legacy['id'],calendar_id=legacy['calendar_id'])
                 self.db.execute('UPDATE system_states SET observed=? WHERE id=?',(row['status'],row['id']))
                 self.db.execute('INSERT INTO system_state_history(id,old_value,value,status,at,by,metadata) VALUES (?,?,?,?,?,?,?)',(row['id'],encode(payload['previous']),encode(row['value']),row['status'],payload['at'],by,encode(row['metadata'])))
-                self.db.execute('INSERT INTO system_state_outbox VALUES (?,?,?)',(uuid.uuid4().hex,row['id'],encode(payload)))
+                if self._events_enabled:
+                    self.db.execute('INSERT INTO system_state_outbox VALUES (?,?,?)',(uuid.uuid4().hex,row['id'],encode(payload)))
 
     def remove_owner(self,owner):
         self.declarations={k:v for k,v in self.declarations.items() if not k.startswith(owner+'.')}
@@ -99,16 +118,14 @@ class States:
 
     async def loop(self,plugin):
         while True:
-            for identifier,compute in list(self.computes.items()):
-                try:self.update(identifier,compute(),by=self.read(identifier)['owner'])
-                except Exception:
-                    row=self.read(identifier)
-                    self.update(identifier,row['value'],by=row['owner'],status='unknown')
-            self.reconcile()
-            for row in self.db.execute('SELECT * FROM system_state_outbox LIMIT 100').fetchall():
-                if self.runtime.scripts.stopping:break
-                await plugin.emit_trigger('changed.'+row['id'],json.loads(row['data']),uid=row['uid'])
-                with self.db:self.db.execute('DELETE FROM system_state_outbox WHERE uid=?',(row['uid'],))
+            if self._events_enabled:
+                self.refresh_computed()
+                self.reconcile()
+                for row in self.db.execute('SELECT * FROM system_state_outbox LIMIT 100').fetchall():
+                    if not self._events_enabled or self.runtime.scripts.stopping:
+                        break
+                    await plugin.emit_trigger('changed.'+row['id'],json.loads(row['data']),uid=row['uid'])
+                    with self.db:self.db.execute('DELETE FROM system_state_outbox WHERE uid=?',(row['uid'],))
             await asyncio.sleep(1)
 
 class StateHandle:

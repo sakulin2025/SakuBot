@@ -255,10 +255,6 @@ async function selectedUpload(event: Event) {
   const file = input.files?.[0];
   input.value = "";
   if (!file) return;
-  if (file.size > 20 * 1024 * 1024) {
-    error.value = "文件超过 20 MiB";
-    return;
-  }
   const path = join(file.name);
   busy.value = true;
   error.value = "";
@@ -270,7 +266,7 @@ async function selectedUpload(event: Event) {
     if (exc instanceof ApiError && exc.status === 409) {
       try {
         const current = await host.api<Document>(
-          "file?path=" + encodeURIComponent(path),
+          "file?metadata_only=true&path=" + encodeURIComponent(path),
         );
         replacing.value = { file, path, version: current.version };
       } catch (inner) {

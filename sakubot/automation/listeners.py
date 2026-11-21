@@ -35,7 +35,7 @@ class Listeners:
             '临时监听事件并唤醒主智能体。create/list/get/update/delete；source支持具体ID和*通配，允许尚未声明的来源；'
             'once=true默认命中一次后失效，false持续到期。expires_in默认3600秒。source_params使用来源文档的筛选/订阅参数。'
             'block_scripts=true仅阻止匹配事件启动自动化脚本，不阻止其他wake绑定、其他监听或已经运行的脚本。'
-            '命中后排队唤醒主智能体，事件数据只进临时上下文，不切换主会话源；无需建立永久绑定。',
+            '命中后排队唤醒主智能体，事件数据可用 wake_event_info 按需读取，不切换主会话源；无需建立永久绑定。',
             {'type':'object','properties':{
                 'action':{'type':'string','enum':['create','list','get','update','delete']},
                 'id':{'type':'string','description':'本工具返回的监听ID；get/update/delete必填'},

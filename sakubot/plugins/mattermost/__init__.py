@@ -4,9 +4,10 @@ import hashlib
 import io
 import json
 import mimetypes
-import os
 import re
+import tempfile
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -24,7 +25,6 @@ from .threads import Threads
 from .reactions import Reactions
 from .webhooks import Webhooks
 
-MAX_FILE = 20 * 1024 * 1024
 IDENTIFIER = re.compile(r'^[a-z0-9]{26}$')
 
 
@@ -309,40 +309,27 @@ class Extension(Reactions, Threads, ChannelSources, MattermostTools, Plugin):
             try:
                 attachments.append(await self.save_attachment(post_id, file_id))
             except (httpx.HTTPError, ValueError, RuntimeError, OSError):
-                attachments.append('附件 ' + file_id + ' 下载失败')
+                attachments.append('附件下载失败')
         if attachments:
-            content += '\n' + '\n'.join(attachments)
+            content = '\n'.join(part for part in [content, *attachments] if part)
         if content.strip():
-            name, sender, prompt = await self.sender_context(post)
+            name, sender, details = await self.sender_context(post)
+            reply_context = await self.incoming_reply_context(post, sender)
+            if reply_context.get('root_id'):
+                details += '\n\n' + self.root_message_details(reply_context.get('root_message'))
             await self.receive_main(self.source_id(channel), content, actor=post['user_id'], label=name, uid=post_id,
                 meta={'source_label': 'Mattermost', 'post_id': post_id, 'channel_id': channel,
-                    'sender': sender, 'temporary_context': prompt,
-                    'root_id': post.get('root_id') or '', 'reply_context': await self.incoming_reply_context(post,sender)})
+                    'sender': sender, 'wake_details': details, 'create_at': timestamp,
+                    'root_id': post.get('root_id') or '', 'reply_context': reply_context})
             self.runtime.store.log('info', self.id, 'mattermost.message.received', data={'post_id': post_id, 'files': len(post.get('file_ids') or [])})
         self.state.set(cursor_key, max(int(self.state.get(cursor_key, 0)), timestamp))
 
     async def save_attachment(self, post_id, file_id):
         info = await self.mattermost_api('GET', 'api/v4/files/' + file_id + '/info')
-        if int(info.get('size', 0)) > MAX_FILE:
-            return '附件过大（超过 20 MiB）：' + str(info.get('name', file_id))[:150]
         name = re.sub(r'[^\w.\-\u4e00-\u9fff]', '_', Path(str(info.get('name') or file_id)).name)[:150].strip('.') or file_id
         relative = 'inbox/mattermost/' + post_id + '/' + file_id + '-' + name
         path = self.workspace.path(relative, allow_root=False)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(path.name + '.part')
-        try:
-            async with self.http.stream('GET', 'api/v4/files/' + file_id) as response:
-                response.raise_for_status()
-                length = 0
-                with temp.open('wb') as out:
-                    async for chunk in response.aiter_bytes():
-                        length += len(chunk)
-                        if length > MAX_FILE:
-                            raise ValueError('附件过大')
-                        out.write(chunk)
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
+        await self.download_file(file_id, path, replace=True)
         mime = str(info.get('mime_type') or mimetypes.guess_type(name)[0] or '')
         if mime.startswith('image/'):
             url = self.config['base_url'].rstrip('/') + '/api/v4/files/' + file_id
@@ -375,7 +362,8 @@ class Extension(Reactions, Threads, ChannelSources, MattermostTools, Plugin):
             self.runtime.store.log('warning', self.id, 'mattermost.image.failed', data={'error': type(exc).__name__})
             return '图片解读失败'
 
-    async def bytes_for_part(self, packet):
+    @asynccontextmanager
+    async def file_for_part(self, packet):
         url = packet.get('url', '')
         match = re.fullmatch(r'/api/artifacts/([0-9a-f]{64})', url)
         if match:
@@ -383,23 +371,22 @@ class Extension(Reactions, Threads, ChannelSources, MattermostTools, Plugin):
             meta = json.loads((folder / 'metadata.json').read_text())
             if meta.get('expires', 0) < time.time():
                 raise ValueError('附件已过期')
-            path = folder / 'content'
-            if path.stat().st_size > MAX_FILE:
-                raise ValueError('附件超过 20 MiB')
-            return path.read_bytes(), packet.get('name') or meta.get('name') or 'attachment'
+            with (folder / 'content').open('rb') as stream:
+                yield stream, packet.get('name') or meta.get('name') or 'attachment'
+            return
         parsed = urlsplit(url)
         if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError('附件地址无效')
-        async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as client:
-            async with client.stream('GET', url) as response:
-                response.raise_for_status()
-                chunks, size = [], 0
-                async for chunk in response.aiter_bytes():
-                    size += len(chunk)
-                    if size > MAX_FILE:
-                        raise ValueError('附件超过 20 MiB')
-                    chunks.append(chunk)
-        return b''.join(chunks), packet.get('name') or Path(parsed.path).name or 'attachment'
+        # Spool remote downloads to disk so multipart upload can stream a
+        # seekable file, including an accurate Content-Length.
+        with tempfile.TemporaryFile(dir=self.data_dir) as stream:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as client:
+                async with client.stream('GET', url) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes(chunk_size=65536):
+                        stream.write(chunk)
+            stream.seek(0)
+            yield stream, packet.get('name') or Path(parsed.path).name or 'attachment'
 
     async def deliver(self, packet, *, channel_id):
         try:
@@ -417,13 +404,10 @@ class Extension(Reactions, Threads, ChannelSources, MattermostTools, Plugin):
         if packet['type'] == 'text':
             await self.sender.send(channel_id, packet.get('text', ''), root_id=self.thread_resolver(packet,channel_id))
             return
-        content, name = await self.bytes_for_part(packet)
-        uploaded = await self.mattermost_api('POST', 'api/v4/files', data={'channel_id': channel_id},
-            files={'files': (Path(name).name, content, packet.get('mime') or 'application/octet-stream')})
-        items = uploaded.get('file_infos') or []
-        if not items or not IDENTIFIER.fullmatch(str(items[0].get('id', ''))):
-            raise RuntimeError('文件上传结果无效')
-        await self.sender.send(channel_id, '', file_ids=[items[0]['id']], root_id=self.thread_resolver(packet,channel_id))
+        async with self.file_for_part(packet) as (stream, name):
+            uploaded = await self.upload_stream(channel_id, stream, Path(name).name,
+                                                packet.get('mime') or 'application/octet-stream')
+        await self.sender.send(channel_id, '', file_ids=[uploaded['id']], root_id=self.thread_resolver(packet,channel_id))
 
     async def tool_event(self, packet, *, channel_id):
         if packet.get('event') == 'tool.started':

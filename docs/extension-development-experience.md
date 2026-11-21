@@ -30,7 +30,7 @@ Compose 通过宿主机数值 UID/GID 运行，UID 不一定存在于镜像 pass
 
 MC 轮询复用既有状态查询、连续失败确认、人数阈值跨越与基线算法，只把 AstrBot 的私有 cron 唤醒替换为公开 emit('wake')。main 采用主对话设置；显式私聊/群聊经 reply_target 固定投递，仍只有一份主上下文。定时、轮询和后台任务完成事件不会伪装成用户新消息。
 
-程序、配置、业务数据、依赖、工作空间产物分别位于 data/plugins、data/plugin_data、框架插件 KV、data/plugin_dependencies、data/workspace。附件副本位于 data/artifacts，7天后过期并由框架定期清理；随机能力 URL 相当于临时下载凭据，插件静态资源不含这些地址或密钥。附件每个最多20MiB。
+程序、配置、业务数据、依赖、工作空间产物分别位于 data/plugins、data/plugin_data、框架插件 KV、data/plugin_dependencies、data/workspace。附件副本位于 data/artifacts，7天后过期并由框架定期清理；随机能力 URL 相当于临时下载凭据，插件静态资源不含这些地址或密钥。插件按流处理完整文件，平台拒绝时报告实际错误。
 
 ## 仍有的局限
 

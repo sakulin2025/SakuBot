@@ -1,4 +1,8 @@
 {
+  "wake_event_info": {
+    "returns": "返回对象。events 为本轮唤醒事件列表，含 event_id 数字、time 北京时间、timezone、type、source、sender_id、sender_name、target、body、details 与 metadata。已吸收的消息也在此列表。无持久事件的直接运行使用 direct_wakes，条目含 body、time、timezone、details 与 metadata。技术资料仅在调用此工具时返回。",
+    "errors": "指定 event_id 必须属于本次运行。"
+  },
   "time_info": {
     "returns": "返回 object，以下键始终存在：timezone:string，输入或默认的 IANA 时区；iso:string，指定时区精确到秒的 ISO8601；date:string，YYYY-MM-DD；weekday:string，星期一到星期日；unix_seconds:number，Unix秒；utc:string，UTC ISO8601。",
     "errors": "参数无效、资源不存在、连接失败等通过异常报告；不会返回冒充成功对象的错误字符串。",

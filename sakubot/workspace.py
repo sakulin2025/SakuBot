@@ -6,10 +6,6 @@ import tempfile
 import threading
 from pathlib import Path, PurePosixPath
 
-MAX_FILE = 20 * 1024 * 1024
-MAX_EDITOR = 1024 * 1024
-
-
 def safe_path(root, value, *, allow_root=True):
     if not isinstance(value, str) or len(value) > 2048 or '\x00' in value or '\\' in value:
         raise ValueError('文件路径无效')
@@ -40,29 +36,37 @@ def text_page(path, offset=0, limit=200):
         raise ValueError('分页参数无效')
     if not path.is_file():
         raise ValueError('文件不存在')
-    if path.stat().st_size > MAX_FILE:
-        raise ValueError('文件超过 20 MiB')
     before = file_version(path)
-    raw = path.read_bytes()
+    size = path.stat().st_size
+    selected = []
+    characters = total = 0
+    page_full = False
+    binary = False
+    try:
+        with path.open(encoding='utf-8-sig', newline='') as stream:
+            for line in stream:
+                if '\x00' in line:
+                    binary = True
+                    break
+                total += 1
+                if total <= offset or len(selected) >= limit or page_full:
+                    continue
+                if characters + len(line) > 60000:
+                    page_full = True
+                    continue
+                characters += len(line)
+                selected.append(line)
+    except UnicodeError:
+        binary = True
     if file_version(path) != before:
         raise RuntimeError('文件已变化，请重新读取')
-    try:
-        if b'\x00' in raw:
-            raise UnicodeError()
-        content = raw.decode('utf-8-sig')
-    except UnicodeError:
-        return {'version': before, 'size': len(raw), 'binary': True, 'content': '', 'has_more': False}
-    lines = content.splitlines(keepends=True)
-    selected, count = '', 0
-    for line in lines[offset:offset + limit]:
-        if len(selected) + len(line) > 60000:
-            if not count:
-                raise ValueError('单行内容过长，请下载文件')
-            break
-        selected += line
-        count += 1
-    return {'version': before, 'size': len(raw), 'binary': False, 'content': selected,
-        'offset': offset, 'next_offset': offset + count, 'total_lines': len(lines), 'has_more': offset + count < len(lines)}
+    if binary:
+        return {'version': before, 'size': size, 'binary': True, 'content': '', 'has_more': False}
+    if page_full and not selected:
+        raise ValueError('单行内容过长，请下载文件')
+    next_offset = offset + len(selected)
+    return {'version': before, 'size': size, 'binary': False, 'content': ''.join(selected),
+        'offset': offset, 'next_offset': next_offset, 'total_lines': total, 'has_more': next_offset < total}
 
 
 class Workspace:
@@ -121,24 +125,28 @@ class Workspace:
                 for index, line in enumerate(result['content'].splitlines()))
             return {'path': path, 'numbered_content': result['numbered_content'], **result}
 
-    def document(self, path):
+    def document(self, path, *, include_content=True):
         with self.lock:
             target = self.path(path, allow_root=False)
             if not target.is_file():
                 raise ValueError('文件不存在')
             result = self._entry(target)
             result.update(editable=False, binary=False, content='')
-            if target.stat().st_size > MAX_EDITOR:
+            if not include_content:
                 return result
-            raw = target.read_bytes()
-            if file_version(target) != result['version']:
-                raise RuntimeError('文件已变化，请重新读取')
             try:
-                if b'\x00' in raw:
-                    raise UnicodeError()
-                result.update(content=raw.decode('utf-8'), editable=True)
+                with target.open(encoding='utf-8', newline='') as stream:
+                    head = stream.read(8192)
+                    if '\x00' in head:
+                        raise UnicodeError()
+                    content = head + stream.read()
+                    if '\x00' in content:
+                        raise UnicodeError()
+                result.update(content=content, editable=True)
             except UnicodeError:
                 result['binary'] = True
+            if file_version(target) != result['version']:
+                raise RuntimeError('文件已变化，请重新读取')
             return result
 
     @staticmethod
@@ -161,8 +169,8 @@ class Workspace:
             raise RuntimeError('文件已变化，请重新读取后重试')
 
     def write_bytes(self, path, content, version=''):
-        if not isinstance(content, bytes) or len(content) > MAX_FILE:
-            raise ValueError('文件超过 20 MiB')
+        if not isinstance(content, bytes):
+            raise ValueError('上传内容必须为字节')
         with self.lock:
             target = self.path(path, allow_root=False)
             if target.exists() and not target.is_file():
@@ -172,6 +180,30 @@ class Workspace:
             self._atomic(target, content)
             self._record('written', target)
             return self._entry(target)
+
+    async def write_stream(self, path, chunks, version=''):
+        with self.lock:
+            target = self.path(path, allow_root=False)
+            if target.exists() and not target.is_file():
+                raise ValueError('目标不是文件')
+            self._check(target, version)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, name = tempfile.mkstemp(prefix='.sakubot-upload-', dir=target.parent)
+        staging = Path(name)
+        try:
+            with os.fdopen(descriptor, 'wb') as stream:
+                async for chunk in chunks:
+                    stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+            with self.lock:
+                target = self.path(path, allow_root=False)
+                self._check(target, version)
+                os.replace(staging, target)
+                self._record('written', target)
+                return self._entry(target)
+        finally:
+            staging.unlink(missing_ok=True)
 
     def write(self, path, content, version='', base_content=None):
         if not isinstance(content, str):

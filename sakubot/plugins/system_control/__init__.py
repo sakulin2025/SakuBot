@@ -25,14 +25,14 @@ class Extension(Plugin):
             {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'create', 'checkout', 'inspect', 'read', 'write', 'check', 'build', 'publish', 'versions', 'rollback', 'sdk'], 'description': '本工具要执行的动作；仅接受枚举列出的操作'}, 'id': {'type': 'string', 'description': '第三方插件 ID，不能与内置能力重名'}, 'label': {'type': 'string', 'description': '显示名称或标签'}, 'with_page': {'type': 'boolean', 'description': '创建插件项目时是否包含管理页面'}, 'path': {'type': 'string', 'description': '项目内相对路径'}, 'content': {'type': 'string', 'description': '写入开发项目文件的完整 UTF-8 正文'}, 'file_version': {'type': 'string', 'description': '读取文件时返回的内容版本哈希；修改时必须原样提供'}, 'version': {'type': 'string', 'description': 'check 返回的项目版本'}, 'revision': {'type': 'string', 'description': 'versions 返回的历史版本'}, 'enable': {'type': 'boolean', 'description': '发布完成后是否启用插件'}, 'force': {'type': 'boolean', 'description': '仅在已明确允许中断运行任务时为true；不能当作绕过业务校验的通用开关'}}, 'required': ['action'], 'additionalProperties': False},self.projects_tool,audience='main')
         self.tool('system_operations','查询或取消持久化的系统管理操作。取消仅对未执行的操作有效。本轮提交的操作要等本轮结束才执行，不要循环查询等待。',
             {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'get', 'cancel'], 'description': '本工具要执行的动作；仅接受枚举列出的操作'}, 'id': {'type': 'string', 'description': '持久系统操作 ID，使用提交操作返回的 operation_id'}}, 'required': ['action'], 'additionalProperties': False},self.operations_tool,audience='main')
-        self.tool('system_restart','安排本轮结束后重启 SakuBot 工作进程。若要由宿主机重启 Docker 容器且需要续办，先调用 system_startup_wake 的 schedule，确认预约成功后再重启容器。内部重启提供 resume 则重启后提交一次全新的主智能体唤醒，结合 progress 继续目标；不会恢复旧工具调用。不要在同一轮等待重启结果。send_result_to_source 默认继承当前轮，网页始终可见。',
+        self.tool('system_restart','安排本轮结束后重启 SakuBot 工作进程。若要由宿主机重启 Docker 容器且需要续办，先调用 system_startup_wake 的 schedule，确认预约成功后再重启容器。内部重启提供 resume 则重启后提交一次全新的主智能体唤醒，结合 progress 继续目标；不会恢复旧工具调用。不要在同一轮等待重启结果。续办唤醒恢复提交时的主会话源。send_result_to_source 默认继承当前轮，网页始终可见。',
             {'type': 'object', 'properties': {'reason': {'type': 'string', 'description': '本次受监督重启的原因'}, 'progress': {'type': 'string', 'description': '已完成动作、结果未知的动作、待处理事项'}, 'resume': {'type': 'string', 'description': '重启后继续的明确目标；留空不唤醒'}, 'send_result_to_source': {'type': 'boolean', 'description': '是否把本次唤醒结果或通知投递到当前主会话源；网页始终同步'}}, 'required': ['reason'], 'additionalProperties': False},self.restart_tool,audience='main')
 
         self.tool('system_startup_wake',
             '持久预约下一次 SakuBot 启动后唤醒主智能体一次。此工具只预约。'
             '如果任务需要在 Docker、Compose 或宿主机重启后继续，先调用本工具 action=schedule，'
             '填写 prompt，确认预约成功并记住预约 ID，然后才执行宿主机上的重启命令。'
-            'status 查看预约状态和 ID，cancel 取消尚未投递的预约。已有预约时不要重复提交。'
+            '预约保存当前主会话源及投递开关，恢复唤醒时同步两者。status 查看预约，cancel 取消尚未投递的预约。已有预约时不要重复提交。'
             '恢复唤醒时先核实实际状态，勿为同一次重启重复预约或重复执行结果未知的命令。',
             object_schema({
                 'action': {'type': 'string', 'enum': ['schedule', 'status', 'cancel']},

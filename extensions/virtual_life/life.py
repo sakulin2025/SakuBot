@@ -10,12 +10,14 @@ from sakubot.source_trust import metadata
 from .routine import ZONE, delay_seconds, routine
 
 WAKE_TIMEOUT = 600
+PRIVATE_AFFECT = (
+    '【内在状态保密】精力、孤独感和情绪等分数是你自己的主观感受，只供自己理解状态、参考与决策。'
+    '不得在任何面向他人的回复、消息、报告或附件中透露这些分数，包括向主人。可以自然表达感受，不引用数值。'
+)
 REFLECTION_GOAL = (
     '睡前反思时间到了。简单回顾今天实际发生的事，选择明早适合带入的一个情绪。'
     '用 virtual_life_reflect 记录情绪名称、0–100 的心情分和可选原因。'
 )
-ACTIVITY_GOAL = '现在是可以主动活动的时间。由你决定是否行动。'
-LONELINESS_HINT = '你现在觉得很孤独，很想找主人聊聊。'
 
 
 class LifeCore:
@@ -29,12 +31,24 @@ class LifeCore:
                 'mood': {'name': '平静', 'intensity': 68}, 'next_mood': None, 'contacts': [],
                 'reflection_day': '', 'last_reflection': 0, 'next_activity_at': 0,
             })
-        self.affect.declare('vl_energy', '精力', compute=lambda: self.state.get('routine')['energy'])
+        self.affect.declare('vl_energy', '精力', compute=lambda: round(self.energy()))
         self.affect.declare('vl_loneliness', '孤独感', compute=lambda: self.loneliness())
         self.affect.declare('vl_mood', '情绪', compute=lambda: self.state.get('routine')['mood']['intensity'])
         self.states.declare('activity', '虚拟人生活动', type='string', access='readonly')
         self.states.declare('asleep', '虚拟人生睡眠中', type='boolean', access='readonly')
         self.sync_routine(datetime.now(ZONE))
+
+    def energy(self, now=None, data=None):
+        now = datetime.now(ZONE) if now is None else now
+        data = self.state.get('routine') if data is None else data
+        wake, _, sleep = routine(now, self.config)
+        if data['day'] != wake.date().isoformat():
+            return 100
+        since = data.get('energy_recovery_since')
+        if since is None:
+            return data['energy']
+        seconds = max(0, min(now, sleep).timestamp() - max(since, wake.timestamp()))
+        return min(100, data['energy'] + seconds * self.config['energy_recovery_per_hour'] / 3600)
 
     def loneliness(self, now=None):
         anchor = self.state.get('routine')['loneliness']
@@ -58,7 +72,10 @@ class LifeCore:
         changed = data['day'] != day
         if changed:
             data.update(day=day, energy=100)
-            data['next_activity_at'] = now.timestamp() + self.activity_interval(data)
+            data['next_activity_at'] = now.timestamp() + self.activity_interval(100)
+        if changed or 'energy_recovery_since' not in data:
+            data['energy_recovery_since'] = None if self.state.get('pending') else now.timestamp()
+            changed = True
         pending_mood = data['next_mood']
         if pending_mood and pending_mood['day'] <= day:
             data.update(mood={'name': pending_mood['name'], 'intensity': pending_mood['intensity']},
@@ -67,21 +84,20 @@ class LifeCore:
         if changed:
             self.state.set('routine', data)
             new_mood = data['mood']['intensity']
-            if (old_mood < 50) != (new_mood < 50):
+            if self.runtime.sources_started and (old_mood < 50) != (new_mood < 50):
                 self.publish_trigger('mood.notable', {'previous': old_mood, 'value': new_mood, 'at': now.timestamp()})
         asleep = now >= sleep
         self.set_state('asleep', asleep)
         affect = {'affect_kind': 'computed', 'by': self.id}
-        self.set_state('affect_vl_energy', data['energy'], note='睡眠中，起床后恢复精力' if asleep else '', **affect)
+        self.set_state('affect_vl_energy', round(self.energy(now, data)), note='睡眠中，起床后恢复精力' if asleep else '', **affect)
         loneliness = self.loneliness(now.timestamp())
-        note = LONELINESS_HINT if loneliness > self.config['loneliness_threshold'] else ''
+        note = self.config['loneliness_prompt'].strip() if loneliness > self.config['loneliness_threshold'] else ''
         self.set_state('affect_vl_loneliness', loneliness, note=note, **affect)
         self.set_state('affect_vl_mood', data['mood']['intensity'], note=data['mood']['name'], **affect)
         return data
 
-    def activity_interval(self, data):
-        return delay_seconds(self.config['interval_min_minutes'], self.config['interval_max_minutes'],
-                             data['energy'])
+    def activity_interval(self, energy):
+        return delay_seconds(self.config['interval_min_minutes'], self.config['interval_max_minutes'], energy)
 
     def on_main_source_wakes(self, invocation, events):
         now = datetime.now(ZONE)
@@ -98,10 +114,10 @@ class LifeCore:
         owner_messages = {row['id'] for row in invocation.metadata.get('wake_events', [])
                           if metadata(row).get('message', {}).get('is_owner', True) is not False}
         owner_contact = any(event['trusted'] and event['id'] in owner_messages for event in events)
-        if owner_contact and invocation.metadata.pop('_life_plan_injected', False):
+        if owner_contact and invocation.metadata.pop('_life_wake_active', False):
             invocation.inject_context(
-                '已收到新的主会话消息。暂停本轮自主规划，先处理主人的最新要求。',
-                source=self.id, category='guidance', role='user',
+                '已收到新的主会话消息。暂停本轮虚拟人生活动，优先处理主人的最新消息。',
+                source=self.id, category='requirement', role='user',
             )
         asleep = self.states.read(self.id + '.asleep')['value']
         if asleep and owner_contact and not invocation.metadata.get('_life_sleep_affect'):
@@ -142,19 +158,18 @@ class LifeCore:
         if now >= sleep:
             return False
         data = self.state.get('routine')
+        energy = self.energy(now, data)
         plan = None
         mode = self.config['wake_mode']
-        guidance = ''
         if kind == 'reflection':
             goal = REFLECTION_GOAL
         elif not goal:
-            plan = self.select_plan(now, energy=data['energy'], loneliness=self.loneliness(now.timestamp()))
-            guidance = plan['guidance'] if plan else self.config['default_prompt']
-            goal = ACTIVITY_GOAL
+            plan = self.select_plan(now, energy=round(energy), loneliness=self.loneliness(now.timestamp()))
+            goal = plan['guidance'] if plan else self.config['default_prompt'].strip()
+            goal = goal or '按你自己的兴趣决定此刻要不要做点什么。'
         uid = 'vl:' + uuid.uuid4().hex
         pending = {'uid': uid, 'day': wake.date().isoformat(), 'mode': mode, 'kind': kind, 'source': source,
-                   'started': now.timestamp(), 'expires': sleep.timestamp(), 'plan': plan,
-                   'guidance': guidance}
+                   'started': now.timestamp(), 'expires': sleep.timestamp(), 'plan': plan}
         self.state.set('pending', pending)
         self.set_state('activity', 'active')
         try:
@@ -167,13 +182,14 @@ class LifeCore:
         except BaseException:
             self.finish(pending, 'failed')
             raise
+        data.update(energy=energy, energy_recovery_since=None)
         if kind == 'reflection':
             data['reflection_day'] = pending['day']
         else:
-            data['energy'] = max(0, data['energy'] - self.config['energy_cost'])
+            data['energy'] = max(0, energy - self.config['energy_cost'])
             if source == 'autonomous':
                 self.state.set('day:' + pending['day'], self.state.get('day:' + pending['day'], 0) + 1)
-            data['next_activity_at'] = now.timestamp() + self.activity_interval(data)
+            data['next_activity_at'] = now.timestamp() + self.activity_interval(data['energy'])
         self.state.set('routine', data)
         self.sync_routine(now)
         return True
@@ -212,8 +228,11 @@ class LifeCore:
         rows = self.state.get('activities', [])
         self.state.set('activities', (rows + [row])[-200:])
         self.state.set('pending', None)
-        if self.states.read(self.id + '.activity')['status'] != 'unavailable':
-            self.set_state('activity', 'idle')
+        data = self.state.get('routine')
+        data['energy_recovery_since'] = row['at']
+        self.state.set('routine', data)
+        self.set_state('activity', 'idle')
+        if self.runtime.sources_started and self.states.read(self.id + '.activity')['status'] != 'unavailable':
             self.publish_trigger('activity.completed', row)
 
     def resolve_pending(self):
@@ -277,16 +296,12 @@ class LifeCore:
     def wake_context(self, invocation):
         if self.runtime.agents.is_main(invocation.agent_id):
             self.sync_routine(datetime.now(ZONE))
+            invocation.inject_context(PRIVATE_AFFECT, source=self.id, category='requirement', role='user')
         pending = self.state.get('pending')
-        if not self.activity_matches(invocation, pending) or not pending.get('guidance', '').strip():
+        if not self.activity_matches(invocation, pending):
             return
-        invocation.inject_context(
-            '【自主活动参考】仅供本轮选题。主人当前的要求优先，由你决定是否采纳。\n' + pending['guidance'],
-            source=self.id, category='guidance', role='user',
-        )
-        invocation.metadata['_life_plan_injected'] = True
-        if pending.get('plan'):
-            self.consume_plan(pending['plan'])
+        invocation.metadata['_life_wake_active'] = True
+        self.consume_plan(pending.get('plan'))
 
     async def reflect(self, invocation, args):
         pending = self.state.get('pending')

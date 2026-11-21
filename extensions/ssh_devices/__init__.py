@@ -44,7 +44,7 @@ class Extension(Plugin):
             return await self.client.session_action(action,device=device,session_id=key,details=value if action in ('open','update') else {})
         raise ValueError('操作无效')
     async def file_tool(self, invocation, session_id:str, action:str, path:str='.', content:str='', target:str='', local_path:str='') :
-        """通过 SSH 会话 SFTP 操作远端文件。list/stat/read/write/mkdir/rename/remove/download/upload。上传提供工作空间内 local_path，下载保存到共享 artifacts/ssh 并返回框架附件 URL 和相对路径，主 Agent 可用 workspace_publish 发送；不依赖 QQ 当前消息附件。单文件最多10MB；不自动重放失败写操作。"""
+        """通过 SSH 会话 SFTP 操作远端文件。list/stat/read/write/mkdir/rename/remove/download/upload。上传提供工作空间内 local_path，下载保存到共享 artifacts/ssh 并返回框架附件 URL 和相对路径，主 Agent 可用 workspace_publish 发送；不依赖 QQ 当前消息附件。传输按块进行。失败写操作需要核实实际结果。"""
         local=None
         if action=='upload':local=str(self.workspace.path(local_path,allow_root=False))
         elif action=='download':

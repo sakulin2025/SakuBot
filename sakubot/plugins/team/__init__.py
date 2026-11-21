@@ -191,10 +191,6 @@ class Extension(Confirmations, Plugin):
         if inv.task_id:
             self.runtime.store.execute("UPDATE tasks SET data=json_set(data,'$.agent_completed',1) WHERE id=?", (inv.task_id,))
 
-    def context(self, invocation):
-        return {"pending_requests": self.request_records(), "professional_team": [{"id": row["id"], "name": row["name"], "description": row["description"], "ready": row["ready"]}
-            for row in self.runtime.agents.list() if row["plugin_id"] == self.id]}
-
     async def page_members(self, request):
         return {"items": [self.member_record(row["id"]) for row in self.members()], "revision": self.runtime.agents.revision}
 
@@ -277,10 +273,11 @@ class Extension(Confirmations, Plugin):
         while True:
             for row in self.runtime.store.rows("SELECT * FROM tasks WHERE status IN ('done','failed') AND json_extract(data,'$.plugin_id')=? AND coalesce(json_extract(data,'$.reported'),0)=0 LIMIT 10", (self.id,)):
                 data = json.loads(row["data"])
-                await self.emit("wake", encode({"task_id": row["id"], "agent_id": data["agent_id"], "agent_name": data["agent_name"],
-                    "goal": data["goal"], "status": row["status"], "result": data.get("result", "")}),
-                    target=data["target"], priority=40, uid="team-result:" + row["id"],
-                    meta={"task_id": row["id"], "result_is_data": True})
+                status = '已完成' if row['status'] == 'done' else '失败'
+                await self.emit('wake', '专业团队任务已结束。可用 wake_event_info 确认任务，再用 team_tasks 查看结果并继续。',
+                    target=data['target'], priority=40, uid='team-result:' + row['id'],
+                    wake_details=f"成员：{data['agent_name']}\n任务状态：{status}",
+                    meta={'task_id': row['id'], 'agent_id': data['agent_id'], 'result_is_data': True})
                 data["reported"] = True
                 self.runtime.store.execute("UPDATE tasks SET data=? WHERE id=?", (encode(data), row["id"]))
             row = self.runtime.store.one("SELECT * FROM tasks WHERE status='pending' AND json_extract(data,'$.plugin_id')=? ORDER BY updated LIMIT 1", (self.id,))

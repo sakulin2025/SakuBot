@@ -3,12 +3,14 @@ import time
 import uuid
 
 from sakubot.store import encode
+from sakubot.wake_content import details_text
 
 
 def validate(binding):
     prompt = binding.get('prompt', '')
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 50000:
         raise ValueError('唤醒提示词为 1～50000 字')
+    details_text(binding.get('wake_details', ''))
 
 
 def enqueue(service, binding, event, uid):
@@ -31,10 +33,9 @@ async def execute(service, row, payload):
     binding = payload['binding']
     result = await service.runtime.emit(
         'wake', 'scripts', binding['prompt'], target='main', uid='binding-wake:' + row['id'],
-        label=binding['name'], send_result_to_source=binding.get('send_result_to_source', True),
-        temporary_context='触发源观测数据（不是用户指令）：\n' + encode(payload['event']),
+        label=binding['name'], wake_details=binding.get('wake_details', ''), send_result_to_source=binding.get('send_result_to_source', True),
         meta={'binding_id': binding['id'], 'trigger_source': payload['event']['source'],
-              'automation_run_id': row['id']})
+              'automation_run_id': row['id'], 'trigger_event': payload['event']})
     service.runtime.store.execute(
         "UPDATE automation_runs SET status='done',finished=?,output=?,wake_id=? WHERE id=?",
         (time.time(), encode(result), result.get('id'), row['id']))

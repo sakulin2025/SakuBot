@@ -19,10 +19,12 @@ const dirty = computed(() => configDirty.value || conditionsDirty.value)
 function editable(config: LifeConfig) {
   const { wake_mode, autonomous_enabled, interval_min_minutes, interval_max_minutes, daily_limit,
     sleep_start, sleep_end, reflection_time, default_prompt,
-    loneliness_rate, loneliness_relief, loneliness_threshold, energy_cost } = config
+    loneliness_rate, loneliness_relief, loneliness_threshold, loneliness_prompt,
+    energy_cost, energy_recovery_per_hour } = config
   return { wake_mode, autonomous_enabled, interval_min_minutes, interval_max_minutes, daily_limit,
     sleep_start, sleep_end, reflection_time, default_prompt,
-    loneliness_rate, loneliness_relief, loneliness_threshold, energy_cost }
+    loneliness_rate, loneliness_relief, loneliness_threshold, loneliness_prompt,
+    energy_cost, energy_recovery_per_hour }
 }
 
 watch(() => JSON.stringify(editable(props.config)), (next) => {
@@ -125,12 +127,17 @@ async function save() {
         </div>
       </SCard>
 
-      <SCard v-if="draft.energy_cost != null || draft.loneliness_rate != null || draft.loneliness_relief != null || draft.loneliness_threshold != null">
+      <SCard v-if="draft.energy_cost != null || draft.energy_recovery_per_hour != null || draft.loneliness_rate != null ||
+        draft.loneliness_relief != null || draft.loneliness_threshold != null || draft.loneliness_prompt != null">
         <template #header><strong>状态变化</strong></template>
         <div class="fields">
           <label v-if="draft.energy_cost != null">
             <span>每次活动精力消耗</span>
             <SInput v-model.number="draft.energy_cost" type="number" min="0" max="100" step="any" required />
+          </label>
+          <label v-if="draft.energy_recovery_per_hour != null">
+            <span>每小时空闲恢复精力</span>
+            <SInput v-model.number="draft.energy_recovery_per_hour" type="number" min="0" max="100" step="1" required />
           </label>
           <label v-if="draft.loneliness_rate != null">
             <span>孤独感每小时增长</span>
@@ -143,6 +150,10 @@ async function save() {
           <label v-if="draft.loneliness_threshold != null">
             <span>孤独感提示阈值</span>
             <SInput v-model.number="draft.loneliness_threshold" type="number" min="0" max="100" step="1" required />
+          </label>
+          <label v-if="draft.loneliness_prompt != null" class="wide">
+            <span>孤独感提示词</span>
+            <STextarea v-model="draft.loneliness_prompt" :rows="3" maxlength="2000" placeholder="留空关闭提示" />
           </label>
         </div>
       </SCard>

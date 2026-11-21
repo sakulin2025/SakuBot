@@ -8,13 +8,14 @@ import contextlib
 import json
 import time
 from pathlib import Path
+from tempfile import TemporaryFile
 from uuid import uuid4
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 from sakubot.plugin import Plugin, object_schema, text
 
-from .client import Client, MAX_WAV, base_url, control_params, device_id
+from .client import Client, base_url, control_params, device_id
 
 
 class Extension(Plugin):
@@ -298,7 +299,7 @@ class Extension(Plugin):
             return {'ok': True, 'result': result}
 
     async def play_file(self, device: str, path: str) :
-        """播放共享工作空间中的 16kHz、单声道 PCM16 WAV，最长120秒。会替换设备原有播放；返回接受不代表播放完成，完成事件见 audio_terminal_events。
+        """播放共享工作空间中的 16kHz、单声道 PCM16 WAV。会替换设备原有播放；返回接受不代表播放完成，完成事件见 audio_terminal_events。
 
         Args:
             device(string): 设备列表中的完整 device_id。
@@ -306,19 +307,16 @@ class Extension(Plugin):
         """
         self.resolve(device)
         target = self.workspace.path(path, allow_root=False)
-        def read():
-            with target.open('rb') as source:
-                return source.read(MAX_WAV + 1)
         try:
-            data = await asyncio.to_thread(read)
+            with target.open('rb') as source:
+                return await self.play_stream(device, source)
         except OSError:
             raise ValueError('无法读取工作空间中的音频文件') from None
-        return await self.play_data(device, data)
 
-    async def play_data(self, identity, data):
+    async def play_stream(self, identity, source):
         identity = self.resolve(identity)
         async with self.command_locks.setdefault(identity, asyncio.Lock()):
-            result = await self.client.play(identity, data)
+            result = await self.client.play(identity, source)
             await self.record(identity, 'control.playback_accepted',
                               {'playback_id': result['playback_id'], 'duration_seconds': result['duration_seconds']}, publish=False)
             with contextlib.suppress(ValueError):
@@ -361,9 +359,7 @@ class Extension(Plugin):
 
     async def api_play(self, request):
         identity = self.resolve(request.path_params['device'])
-        data = bytearray()
-        async for chunk in request.stream():
-            data.extend(chunk)
-            if len(data) > MAX_WAV:
-                raise ValueError('WAV 文件过大，最长120秒')
-        return await self.play_data(identity, bytes(data))
+        with TemporaryFile() as source:
+            async for chunk in request.stream():
+                source.write(chunk)
+            return await self.play_stream(identity, source)

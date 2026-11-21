@@ -6,7 +6,7 @@
 
 参数：method:string（默认GET）、path:string（默认/api/stats）、query:dict|null、body:dict|list|null、form:dict|null、upload_path:string、download_path:string。body不能与form/上传同时提供。query数组变为逗号连接；form数组作为重复的表单字段。
 
-统一响应：ok:boolean（2xx）、status:integer、content_type:string、data:JSON|null。非2xx保留响应，不冒充成功。有X-Image-ID时额外返回image_id:string。二进制成功响应保存为file:{path:string,url:string,name:string,mime:string,expires:number}，path是工作空间相对路径，url是框架附件地址，不是图库公开永久地址。download_path是可选目标，不覆盖已有文件。默认二进制路径artifacts/gallery。上传与二进制下载受“API 文件传输上限 · MiB”共同控制，允许1～500，新安装默认100。普通取图使用独立“取图下载上限 · MiB”，允许1～500，旧配置迁移保留。下载采用64KiB分块写入临时文件，超限、失败或取消清理未完成文件，完成后才发布附件。上传使用文件流，不整文件读入内存。普通JSON响应仍限512KiB，超出需分页；文本最多返回30000字符。显式download_path会将成功响应（包括JSON/text）作为文件流保存，而不是返回完整data。
+统一响应：ok:boolean（2xx）、status:integer、content_type:string、data:JSON|null。非2xx保留响应，不冒充成功。有X-Image-ID时额外返回image_id:string。二进制成功响应保存为file:{path:string,url:string,name:string,mime:string,expires:number}，path是工作空间相对路径，url是框架附件地址，不是图库公开永久地址。download_path是可选目标，不覆盖已有文件。默认二进制路径artifacts/gallery。下载采用64KiB分块写入临时文件，失败或取消时清理未完成文件，完成后才发布附件。上传使用文件流。普通JSON响应仍限512KiB，超出需分页；文本最多返回30000字符。显式download_path会将成功响应（包括JSON/text）作为文件流保存，而不是返回完整data。
 
 配置密码后自动登录，401时最多重新登录一次；网络失败不自动重发写请求。登录、退出由插件管理，通常不用手动操作/api/auth/*。
 

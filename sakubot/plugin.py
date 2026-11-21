@@ -111,9 +111,9 @@ class Plugin:
         from .plugin_support import PluginState
         return PluginState(self)
 
-    def artifact(self, path, name=None, *, max_bytes=20 * 1024 * 1024):
+    def artifact(self, path, name=None, *, max_bytes=None):
         from .artifacts import publish
-        return publish(self, path, name, max_bytes=max_bytes)
+        return publish(self, path, name)
 
     def preview_images(self, invocation, paths, *, note='页面预览'):
         from .artifacts import preview_images
@@ -194,13 +194,14 @@ class Plugin:
     async def emit(self, kind, content, **kwargs):
         return await self.runtime.emit(kind, self.name, content, **kwargs)
 
-    async def virtual_wake(self, goal, *, agent='main', temporary_context='', timeout=600, visible=False, metadata=None):
+    async def virtual_wake(self, goal, *, agent='main', temporary_context='', wake_details=None, timeout=600, visible=False, metadata=None):
         """唤醒目标 Agent（默认主 Agent）的一次性临时副本：上下文快照与权限和原身一致，
         运行结束即销毁，结果不自动投递到会话。返回与 handle.wake 相同的运行结果。"""
         handle = self.runtime.agents.fork(agent, self.id, visible=visible)
         identifier = handle.id
         try:
-            return await handle.wake(goal, temporary_context=temporary_context, timeout=timeout, metadata=metadata)
+            return await handle.wake(goal, temporary_context=temporary_context, wake_details=wake_details,
+                                     timeout=timeout, metadata=metadata)
         finally:
             self.runtime.agents.remove_fork(identifier)
 

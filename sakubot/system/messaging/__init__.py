@@ -64,8 +64,8 @@ class Extension(Plugin):
                 raise ValueError('媒体需要提供 path 或 url，二选一')
             if item.get('path'):
                 path = self.workspace.path(item['path'], allow_root=False)
-                if not path.is_file() or path.stat().st_size > 20 * 1024 * 1024:
-                    raise ValueError('文件不存在或超过20 MiB')
+                if not path.is_file():
+                    raise ValueError('文件不存在')
                 prepared.append({'type': kind, '_path': path, 'name': Path(item.get('name') or path.name).name})
             else:
                 url = item['url']

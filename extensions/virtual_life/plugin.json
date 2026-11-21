@@ -1,7 +1,7 @@
 {
   "name": "virtual_life",
   "label": "虚拟人生",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "icon": "persona",
   "settings": {
     "fields": [
@@ -84,6 +84,14 @@
         "max": 100
       },
       {
+        "key": "energy_recovery_per_hour",
+        "label": "每小时空闲恢复精力",
+        "type": "number",
+        "default": 4,
+        "min": 0,
+        "max": 100
+      },
+      {
         "key": "loneliness_rate",
         "label": "每小时孤独感增长",
         "type": "number",
@@ -106,6 +114,13 @@
         "default": 80,
         "min": 0,
         "max": 100
+      },
+      {
+        "key": "loneliness_prompt",
+        "label": "孤独感提示词",
+        "type": "text",
+        "default": "你现在觉得很孤独，很想找主人聊聊。",
+        "max_length": 2000
       },
       {
         "key": "default_prompt",

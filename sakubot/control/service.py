@@ -71,7 +71,11 @@ class Control:
             if payload.get('resume') and not isinstance(payload['resume'], str):
                 raise ValueError('重启后目标须为文本')
             payload = {**payload, 'send_result_to_source':payload.get('send_result_to_source', invocation.send_result_to_source if invocation else True)}
-        operation = self.operations.create(action, payload, invocation.run_id if invocation else '', requester, context={'notify': invocation is not None and action != 'system.restart', 'send_result_to_source':invocation.send_result_to_source if invocation else False})
+        context = {'notify': invocation is not None and action != 'system.restart',
+                   'send_result_to_source': invocation.send_result_to_source if invocation else False}
+        if action == 'system.restart' and payload.get('resume'):
+            context['resume_conversation_source'] = self.runtime.conversation.current_source()
+        operation = self.operations.create(action, payload, invocation.run_id if invocation else '', requester, context=context)
         self.runtime.store.log('info','control','management.queued',run_id=invocation.run_id if invocation else '',
             data={'operation_id':operation['id'],'action':action})
         return {'operation_id':operation['id'],'status':'queued','execution':'after_current_wake' if invocation else 'queued'}
@@ -110,9 +114,10 @@ class Control:
             op=self.operations.get(row['id'])
             if self.runtime.registry.loaded('system_control'):
                 await self.runtime.emit('wake','system_control',
-                    '管理操作已结束。操作：'+op['action']+'；状态：'+op['status']+'；操作 ID：'+op['id']+
-                    ('。错误：'+op['error'] if op['error'] else '')+'。按需使用 system_operations 查询详情并继续任务。',
-                    uid='management-result:'+op['id'], meta={'management_operation':op['id']},
+                    '系统管理操作已结束。用 wake_event_info 确认操作，再按需使用 system_operations 查看结果。',
+                    uid='management-result:' + op['id'],
+                    wake_details='操作状态：' + {'done': '完成', 'failed': '失败', 'interrupted': '中断'}[op['status']],
+                    meta={'management_operation': op['id']},
                     send_result_to_source=op['context'].get('send_result_to_source',False))
             self.runtime.store.execute("UPDATE system_operations SET context=json_set(context,'$.notify',json('false')) WHERE id=?",(op['id'],))
 

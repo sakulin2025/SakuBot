@@ -71,6 +71,7 @@ class Runtime:
         self.request_prefix = RequestPrefixDiagnostics()
 
     async def start(self, strict=False):
+        self.states.pause_events()
         self.agents.reset()
         self.agent_slots = asyncio.Semaphore(self.config.settings.agent_concurrency)
         self.registry = Registry()
@@ -81,6 +82,7 @@ class Runtime:
             bootstrap(self.config, self.store)
             await self.registry.load(self)
             await self.registry.start()
+            self.states.establish_baseline()
             self.sources_started = True
             self.scripts.start()
             from .artifacts import cleanup_loop
@@ -89,6 +91,7 @@ class Runtime:
             self.error = ""
             self.store.log("info", "runtime", "runtime.started", data={"enabled": self.config.settings.enabled})
         except Exception as exc:
+            self.states.pause_events()
             await self.registry.stop()
             self.error = "插件加载失败（" + type(exc).__name__ + "），Agent 已暂停，可在设置页修复"
             self.store.log("error", "runtime", "runtime.failed", data={"error": type(exc).__name__})
@@ -175,6 +178,7 @@ class Runtime:
             await asyncio.gather(self.main_job, return_exceptions=True)
             self.main_job = None
         self.sources_started = False
+        self.states.pause_events()
         for task in self.jobs:
             task.cancel()
         await asyncio.gather(*self.jobs, return_exceptions=True)
@@ -202,7 +206,7 @@ class Runtime:
         return target
 
     async def emit(self, kind, source, content, *, actor="", label="", target="", meta=None,
-                   uid=None, priority=20, expires=0, include_context=False, temporary_context="", send_result_to_source=True, insertion='queue'):
+                   uid=None, priority=20, expires=0, include_context=False, temporary_context="", send_result_to_source=True, insertion='queue', wake_details=None):
         if kind not in ("context", "wake", "notify"):
             raise ValueError("事件类型仅支持 context / wake / notify")
         if not isinstance(content, str) or len(content) > 200000:
@@ -213,6 +217,16 @@ class Runtime:
             raise ValueError('结果投递设置仅支持 wake / notify 布尔值')
         if insertion not in ('queue', 'next_boundary', 'same_source_boundary') or (kind != 'wake' and insertion != 'queue'):
             raise ValueError('唤醒插入模式无效')
+        if wake_details is not None and kind != 'wake':
+            raise ValueError('附加资料仅用于 wake')
+        if kind == 'wake':
+            from .wake_content import details_text
+            meta = dict(meta or {})
+            extra = details_text(meta.pop('wake_details', '') if wake_details is None else wake_details)
+            if extra:
+                meta['wake_details'] = extra
+            else:
+                meta.pop('wake_details', None)
         uid = uid or uuid.uuid4().hex
         if kind == 'notify':
             if not content.strip():
@@ -297,11 +311,7 @@ class Runtime:
     async def collect_wake_context(self, inv):
         if inv.instance and not inv.instance.plugin_context_enabled:
             return
-        from .prompt_text import records
         visible = self.registry.visible_plugin_ids(inv)
-        legacy_sections = []
-        budget = min(12000, self.config.settings.context_chars // 4)
-        is_main = self.agents.is_main(inv.agent_id)
         for plugin in self.registry.plugins:
             if plugin.id not in visible:
                 continue
@@ -319,49 +329,24 @@ class Runtime:
                         value = await value
                     if value:
                         inv.inject_context(value, source=plugin.id, category='environment', role='user')
-                legacy = getattr(plugin, 'context', None) if is_main else None
-                if legacy and budget > 0:
-                    value = legacy(inv)
-                    if inspect.isawaitable(value):
-                        value = await value
-                    if value:
-                        section = (f'【{plugin.id}】\n' + records(value))[:budget]
-                        legacy_sections.append(section)
-                        budget -= len(section)
             except Exception as exc:
                 self.store.log('warning', plugin.id, 'plugin.wake_context.failed', run_id=inv.run_id, data={'error': type(exc).__name__})
-        if legacy_sections:
-            inv.inject_context('插件状态资料，供本轮参考。\n' + '\n'.join(legacy_sections),
-                               source='framework', category='data', role='user')
 
     @staticmethod
     def main_event_message(row):
-        metadata = json.loads(row['meta'])
-        item = {key: row[key] for key in ('id', 'at', 'source', 'actor', 'label', 'target')}
-        item['text'] = row['text']
-        item['metadata'] = {key: value for key, value in metadata.items() if key not in ('segments', 'raw', 'packet', 'reply_context', 'temporary_context', 'send_result_to_source', 'injected_context', 'history_context', 'prompt_text', 'source_risk_warning', 'source_trusted_at_receive', 'source_change_notice', 'insertion_run_id', 'absorbed_run_id', 'absorbed_at', 'insertion_mode', 'wake_submitted', 'wake_request_id', 'wake_run_id', 'retry_from_run', 'retry_count', 'retry_of', 'retry_event_id')}
-        if isinstance(metadata.get('prompt_text'), str):
-            return {'role': 'user', 'content': metadata['prompt_text'], '_event_id': row['id']}
-        from .prompt_text import fields, records
-        role = 'assistant' if metadata.get('role') == 'assistant' else 'user'
-        header = fields([('事件 ID', item['id']), ('时间', item['at']), ('来源', item['source']),
-                         ('发送者', item['label']), ('发送者 ID', item['actor']), ('目标', item['target'])])
-        details = records(item['metadata'])
-        sections = ['【消息资料】\n' + header]
-        if details:
-            sections.append('【附加资料】\n' + details)
-        sections.append('【消息正文】\n' + item['text'])
-        return {'role': role, 'content': '\n\n'.join(sections), '_event_id': row['id']}
+        from .wake_content import event_message
+        return event_message(row)
 
     def wake_messages(self, event, *, initial=False):
         metadata = json.loads(event['meta'])
         from .wake_routing import notice_message
+        from .wake_content import legacy_automation_observation
         notice = notice_message(event)
         result = [notice] if notice else []
         for item in [*metadata.get('history_context', []), *metadata.get('injected_context', [])]:
             if isinstance(item, dict) and item.get('role') in ('user', 'assistant') and isinstance(item.get('content'), str):
                 result.append({'role': item['role'], 'content': item['content'], '_temporary': bool(item.get('_temporary'))})
-        if metadata.get('temporary_context'):
+        if metadata.get('temporary_context') and legacy_automation_observation(metadata) is None:
             result.append(temporary_requirement(metadata['temporary_context'], event['source'],
                                                 f"关联事件 {event['id']} 的本轮任务要求"))
         if metadata.get('source_risk_warning'):
@@ -423,7 +408,7 @@ class Runtime:
             queries = []
             for row in batch:
                 metadata = json.loads(row['meta'])
-                parts = [row['text']] + [item['content'] for item in metadata.get('injected_context', []) if isinstance(item, dict) and isinstance(item.get('content'), str)]
+                parts = [row['text'], metadata.get('wake_details') or ''] + [item['content'] for item in metadata.get('injected_context', []) if isinstance(item, dict) and isinstance(item.get('content'), str)]
                 queries.append(('\n'.join(parts))[:budget])
             inv.metadata['_recall_event_ids'] = [row['id'] for row in batch]
             try:
@@ -483,7 +468,14 @@ class Runtime:
             for value in (data.get('temporary_context'), data.get('instructions')):
                 if value:
                     messages.append(temporary_requirement(value, row['owner']))
-            messages.append({'role': 'user', 'content': data['goal']})
+            from .wake_content import friendly_time, render
+            when = row['created']
+            inv.metadata.setdefault('direct_wakes', []).append({
+                'goal': data['goal'], 'wake_details': data.get('wake_details', ''),
+                'metadata': data.get('metadata', {}), 'at': when,
+            })
+            messages.append({'role': 'user', 'content': render(data['goal'], when=friendly_time(when),
+                                                              details=data.get('wake_details', ''))})
             self.store.log('info', row['owner'], 'agent.wake.absorbed', run_id=inv.run_id,
                 data={'agent_id': inv.agent_id, 'insertion_id': row['id']})
         return len(rows)
@@ -706,13 +698,13 @@ class Runtime:
             from .main_message_tools import install as install_message_tools
             install_message_tools(self, inv)
             inv.metadata['reply_target'] = reply_target
-            self.conversation.process("run.started", run_id=run_id, event_id=event["id"], agent_id="main")
             self.store.log("info", "agent", "agent.started", run_id=run_id, data={"event_id": event["id"], "agent_id": "main"})
             retry_deferred = False
             try:
                 from .wake_routing import activate
                 event = activate(self, event, inv)
                 inv.metadata['wake_events'][0] = copy.deepcopy(event)
+                self.conversation.process("run.started", run_id=run_id, event_id=event["id"], agent_id="main")
                 self.prepare_agent(inv)
                 await inv.instance.dispatch("started", {"run_id": run_id, "invocation": inv})
                 messages = self.prompt(event, inv)

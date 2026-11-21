@@ -44,7 +44,7 @@ const runResult = computed(() => {
   const last = trace.value.messages.at(-1)
   return last?.role === 'assistant' && !last.tool_calls?.length && typeof last.content === 'string' ? last.content : null
 })
-const draft = reactive({ kind: 'wake', text: '', send_result_to_source: true, include_context: false })
+const draft = reactive({ kind: 'wake', text: '', wake_details: '', send_result_to_source: true, include_context: false })
 const visible = computed(() =>
   events.value.filter((event) => kind.value === 'all' || event.kind === kind.value),
 )
@@ -80,6 +80,7 @@ function create() {
   Object.assign(draft, {
     kind: 'wake',
     text: '',
+    wake_details: '',
     send_result_to_source: true,
     include_context: false,
   })
@@ -88,7 +89,8 @@ function create() {
 async function submit() {
   submitting.value = true
   try {
-    await api('events', { body: draft })
+    const { wake_details, ...event } = draft
+    await api('events', { body: event.kind === 'wake' ? { ...event, wake_details } : event })
     creating.value = false
     search()
     store.toast('已创建')
@@ -248,8 +250,12 @@ onMounted(load)
         </SSelect>
       </div>
       <div class="field">
-        <label for="event-text">内容</label>
+        <label for="event-text">消息正文</label>
         <STextarea id="event-text" v-model="draft.text" rows="6" required></STextarea>
+      </div>
+      <div v-if="draft.kind === 'wake'" class="field">
+        <label for="wake-details">附加资料</label>
+        <STextarea id="wake-details" v-model="draft.wake_details" rows="3" maxlength="30000" />
       </div>
       <label v-if="draft.kind !== 'context'" class="checkbox-field">
         <SCheckbox v-model="draft.send_result_to_source" />发送到主对话源

@@ -85,9 +85,13 @@ class Confirmations:
         payload = {"request_id": identifier, "agent_id": invocation.agent_id, "task_id": invocation.task_id,
             "kind": args["kind"], "question": question, "context": context, "options": args.get("options", [])}
         try:
-            await self.emit("wake", "团队成员等待你的答复。可以根据已有信息直接判断；需要用户信息时先向主人提问。获得答复后调用 team_resolve，恢复对应成员；不要重复派发任务。\n" + encode(payload),
-                target=self.runtime.main_target(), priority=80, uid="team-request:" + identifier,
-                meta={"team_request_id": identifier})
+            member = self.runtime.agents.profile(invocation.agent_id)['name']
+            kind = '操作确认' if args['kind'] == 'confirmation' else '问题'
+            details = f'团队成员：{member}\n类型：{kind}'
+            await self.emit('wake', question, target=self.runtime.main_target(), priority=80,
+                uid='team-request:' + identifier, wake_details=details,
+                temporary_context='这是专业团队成员的待答复请求。用 team_requests 查看背景与选项。需要用户信息时先向主人提问，获得答复后调用 team_resolve。不要重复派发任务。',
+                meta={'team_request_id': identifier})
             store.log("info", self.id, "team.request.waiting", run_id=invocation.run_id, data=payload)
             result = await self.get_agent(invocation.agent_id).wait_for(future, invocation=invocation)
             store.execute("UPDATE tasks SET status='running',data=json_remove(data,'$.waiting_request'),updated=? WHERE id=? AND status='waiting'", (time.time(), invocation.task_id))

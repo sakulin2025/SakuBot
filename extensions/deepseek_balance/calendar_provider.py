@@ -46,15 +46,25 @@ def register(plugin):
     plugin.function(current,name='deepseek_pricing_period')
 
 
-async def pricing_loop(plugin):
-    import asyncio,time
+def refresh_pricing(plugin):
+    now = datetime.now(ZONE)
+    result = evaluate({'data': {'params': {}}}, now)
+    if result is None:
+        plugin.states.update('pricing_period', None, status='unknown', metadata=coverage())
+        return 60
+    next_change = result.get('next_change')
+    boundary = dt(next_change, ZONE).timestamp() if next_change else now.timestamp() + 60
+    plugin.states.update('pricing_period', result['value'],
+                         expires_at=min(boundary, now.timestamp() + 120),
+                         metadata={**coverage(), 'next_change': next_change})
+    return max(1, min(60, boundary - datetime.now(ZONE).timestamp()))
+
+
+async def pricing_loop(plugin, delay):
+    import asyncio
     while True:
-        now=datetime.now(ZONE);result=evaluate({'data':{'params':{}}},now)
-        if result:
-            boundary=dt(result['next_change'],ZONE).timestamp() if result.get('next_change') else now.timestamp()+60
-            plugin.states.update('pricing_period',result['value'],expires_at=min(boundary,now.timestamp()+120),metadata={**coverage(),'next_change':result.get('next_change')})
-        else:plugin.states.update('pricing_period',None,status='unknown',metadata=coverage())
-        await asyncio.sleep(max(1,min(60,(boundary-time.time()) if result else 60)))
+        await asyncio.sleep(delay)
+        delay = refresh_pricing(plugin)
 
 
 async def current(at:str='',holiday_policy:str='statutory'):

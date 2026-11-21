@@ -3,6 +3,7 @@ import json
 import time
 
 from .store import encode
+from .wake_content import normalize_legacy_message
 
 
 def next_position(store):
@@ -64,7 +65,7 @@ def load(runtime, exclude_event_id=0):
         ORDER BY t.position
     """, (memo.get('position', 0), memo['cutoff'], exclude_event_id))
     messages = [
-        {**row, '_event_id': entry['event_id'], '_history_position': entry['position']}
+        {**normalize_legacy_message(row), '_event_id': row.get('_event_id', entry['event_id']), '_history_position': entry['position']}
         for entry in rows for row in json.loads(entry['messages']).get('active', [])
     ]
     return memo, messages
@@ -78,7 +79,7 @@ def turn_messages(messages, invocation):
     # Before the wake marker, only pending persistent injections belong to this
     # turn. Earlier prompt rows already have their own positions.
     return [
-        {key: value for key, value in row.items() if not key.startswith('_') or key == '_summary'}
+        {key: value for key, value in row.items() if not key.startswith('_') or key in ('_event_id', '_summary')}
         for row in [*pending, *messages[active:]]
         if row.get('role') in ('user', 'assistant', 'tool') and not row.get('_temporary')
     ]

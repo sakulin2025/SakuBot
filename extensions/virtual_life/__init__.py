@@ -55,7 +55,7 @@ class Extension(LifeCore, LifePlans, Plugin):
                                     'description': '次日心情分，50 中性，越高越愉悦'},
                       'note': text('可选，简短记录缘由'),
                   }, required=('mood', 'intensity')), self.reflect, audience='main')
-        self.tool('virtual_life_status', '查看作息、当前精力、孤独感、情绪、待生效情绪与活动状态。',
+        self.tool('virtual_life_status', '查看作息、当前精力、孤独感、情绪、待生效情绪与活动状态。情绪分数属于个人内在参考，不向任何人透露，包括主人。',
                   object_schema(), self.status_tool, audience='main')
         self.tool('virtual_life_diary', '读取以前保存在虚拟人生日历中的日记。',
                   object_schema({
@@ -96,6 +96,7 @@ class Extension(LifeCore, LifePlans, Plugin):
 
     async def start(self):
         self._activity_job = None
+        self.resolve_pending()
         self.background(self.life_loop())
 
     async def stop(self):
@@ -113,7 +114,7 @@ class Extension(LifeCore, LifePlans, Plugin):
         if asleep or next_at >= reflection.timestamp() or not self.config['autonomous_enabled']:
             next_at = None
         return {
-            'asleep': asleep, 'energy': data['energy'], 'loneliness': self.loneliness(now.timestamp()),
+            'asleep': asleep, 'energy': round(self.energy(now, data)), 'loneliness': self.loneliness(now.timestamp()),
             'mood': data['mood'], 'next_mood': data['next_mood'], 'last_reflection': data['last_reflection'],
             'pending': bool(self.state.get('pending')), 'next_activity_at': next_at,
             'today': self.state.get('day:' + data['day'], 0), 'conditions_met': self.conditions_ok(),
@@ -135,7 +136,9 @@ class Extension(LifeCore, LifePlans, Plugin):
         validate_config(config)
         previous = dict(self.config)
         now = datetime.now(ZONE)
+        data = self.sync_routine(now)
         loneliness = self.loneliness(now.timestamp())
+        energy = self.energy(now, data)
         self.config.update(payload)
         try:
             self.config.save()
@@ -143,13 +146,16 @@ class Extension(LifeCore, LifePlans, Plugin):
             self.config.clear()
             self.config.update(previous)
             raise
-        data = self.sync_routine(now)
+        changed_schedule = any(config[key] != previous[key] for key in ('sleep_start', 'sleep_end', 'reflection_time'))
+        if changed_schedule or config['energy_recovery_per_hour'] != previous['energy_recovery_per_hour']:
+            data.update(energy=energy, energy_recovery_since=None if self.state.get('pending') else now.timestamp())
         if config['loneliness_rate'] != previous['loneliness_rate']:
             data['loneliness'] = {'value': loneliness, 'at': now.timestamp()}
         if any(config[key] != previous[key] for key in ('interval_min_minutes', 'interval_max_minutes')):
-            data['next_activity_at'] = now.timestamp() + self.activity_interval(data)
+            data['next_activity_at'] = now.timestamp() + self.activity_interval(energy)
         self.state.set('routine', data)
-        if any(config[key] != previous[key] for key in ('sleep_start', 'sleep_end', 'reflection_time')):
+        self.sync_routine(now)
+        if changed_schedule:
             pending = self.state.get('pending')
             if pending and pending['mode'] == 'normal':
                 self.cancel_wake(pending['uid'])

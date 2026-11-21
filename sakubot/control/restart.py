@@ -58,10 +58,11 @@ class Restart:
             if not resume or not self.runtime.config.settings.ready():
                 continue
             await self.runtime.emit('wake','system_control',
-                '系统已重启。请先检查实际状态，再继续以下目标，不要重放结果不确定的操作。\n'
-                + '重启原因：'+data.get('reason','')+'\n重启前进度：'+data.get('progress','')+'\n后续目标：'+resume,
-                uid='system-restart-resume:'+op['id'],
-                meta={'management_operation':op['id'],'resumed_after_restart':True},
+                resume, uid='system-restart-resume:' + op['id'],
+                wake_details='系统已重启。请先检查实际状态，再继续目标。结果不确定的操作需要核实。',
+                meta={'management_operation': op['id'], 'resumed_after_restart': True,
+                      'restart_reason': data.get('reason', ''), 'restart_progress': data.get('progress', ''),
+                      'resume_conversation_source': op['context'].get('resume_conversation_source', '')},
                 send_result_to_source=data.get('send_result_to_source',True))
             self.runtime.store.execute("UPDATE system_operations SET context=json_set(context,'$.resume_pending',json('false')) WHERE id=?",(op['id'],))
             self.control.operations.update(op['id'],'done',result={'restarted':True,'resumed':True,'resume_pending':False,'boot_id':self.control.boot_id})

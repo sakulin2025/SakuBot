@@ -36,6 +36,7 @@ class StartupWake:
             'scheduled_at': reservation['scheduled_at'],
             'boot_id': reservation['boot_id'],
             'send_result_to_source': reservation['send_result_to_source'],
+            **({'conversation_source': reservation['conversation_source']} if 'conversation_source' in reservation else {}),
             **({'event_id': event['id']} if event else {}),
         }
 
@@ -51,6 +52,7 @@ class StartupWake:
             raise ValueError('已有下次启动唤醒预约，请先取消')
         reservation = {'id': uuid.uuid4().hex, 'boot_id': self.control.boot_id,
                        'scheduled_at': time.time(), 'prompt': prompt.strip(),
+                       'conversation_source': self.runtime.conversation.current_source(),
                        'send_result_to_source': send_result_to_source}
         self.store.kv_set(KEY, reservation)
         return self._describe(reservation)
@@ -75,10 +77,11 @@ class StartupWake:
             return
         await self.runtime.emit(
             'wake', 'system_control',
-            'SakuBot 已进入新的启动。请先检查当前实际状态，再处理预约任务。'
-            '不要自动再次预约启动唤醒，也不要重做结果不明的操作。\n\n' + reservation['prompt'],
+            reservation['prompt'],
             uid=self._uid(reservation),
-            meta={'startup_wake': True, 'startup_wake_reservation_id': reservation['id']},
+            wake_details='SakuBot 已启动，本次是预约任务。请先检查当前实际状态。结果不明确的操作需要核实，且无需重新预约。',
+            meta={'startup_wake': True, 'startup_wake_reservation_id': reservation['id'],
+                  'resume_conversation_source': reservation.get('conversation_source', '')},
             send_result_to_source=reservation['send_result_to_source'],
         )
         self._clear(reservation)

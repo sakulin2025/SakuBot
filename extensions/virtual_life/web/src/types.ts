@@ -11,7 +11,9 @@ export interface LifeConfig {
   loneliness_rate?: number
   loneliness_relief?: number
   loneliness_threshold?: number
+  loneliness_prompt?: string
   energy_cost?: number
+  energy_recovery_per_hour?: number
   state_conditions: StateCondition[]
   condition_mode: 'all' | 'any'
   unknown_state_policy: 'allow' | 'block'

@@ -158,7 +158,7 @@
     "returns": "返回值: object\n返回值.operation_id: string（可省略）；排队管理操作 ID\n返回值.id: string（可省略）；操作 ID\n返回值.status: string；管理操作状态\n返回值.execution: string（可省略）；after_current_wake 表示本轮结束后执行\n返回值.action: string（可省略）；管理动作\n返回值.payload: object（可省略）；操作请求\n返回值.payload 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值.result（分支1）: object（可省略）\n返回值.result（分支1） 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值.result（分支2）: array（可省略）\n返回值.result（分支2）[]: 任意JSON\n返回值.result（分支3）: string（可省略）\n返回值.result（分支4）: integer（可省略）\n返回值.result（分支5）: number（可省略）\n返回值.result（分支6）: boolean（可省略）\n返回值.result（分支7）: null（可省略）\n返回值.error: string（可省略）；失败说明"
   },
   "system_startup_wake": {
-    "returns": "dict。pending:bool；state:string（none / waiting_for_boot / waiting_for_agent / queued）。有预约时包含 reservation_id:string、scheduled_at:number（Unix 秒）、boot_id:string、send_result_to_source:bool，已投递时可包含 event_id:int。cancel 额外返回 cancelled:bool。",
+    "returns": "dict。pending:bool；state:string（none / waiting_for_boot / waiting_for_agent / queued）。有预约时包含 reservation_id:string、scheduled_at:number（Unix 秒）、boot_id:string、conversation_source:string（预约时的主会话源，空表示仅网页）、send_result_to_source:bool，已投递时可包含 event_id:int。cancel 额外返回 cancelled:bool。",
     "errors": "schedule 的 prompt 为空、超过 20000 字或已有待投递预约时拒绝。仅主智能体可用。此工具只预约或管理预约，宿主机重启由外部单独发起。",
     "example": {
       "call": {

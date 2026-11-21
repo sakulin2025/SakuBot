@@ -60,28 +60,59 @@ class FailedRequests:
         messages=copy.deepcopy(trace.get('messages',[]))
         if not messages:raise ValueError('原失败请求没有可恢复上下文')
         from .prompt_policy import header_message
-        messages = [header_message(inv.metadata["_prompt_header"]),
-                    *(item for item in messages[1:] if not item.get('_capabilities'))]
+        from .wake_content import LEGACY_AUTOMATION_PREFIXES, normalize_legacy_message
+
+        regenerated = {'framework.wake_prompt', 'framework.reply_location', 'framework.affect'}
+
+        def obsolete(item):
+            content = item.get('content')
+            source = item.get('_injection', {}).get('source')
+            return (source in regenerated or (isinstance(content, str) and (
+                content.startswith(('【QQ 账号资料】', '插件状态资料，供本轮参考。'))
+                or (item.get('_temporary') and any(prefix in content for prefix in LEGACY_AUTOMATION_PREFIXES))
+            )))
+
+        restored = [header_message(inv.metadata["_prompt_header"])]
+        active = False
+        for item in messages[1:]:
+            active = active or bool(item.get('_active_event'))
+            if item.get('_capabilities') or obsolete(item):
+                continue
+            item = normalize_legacy_message(item)
+            if active:
+                item = {**item, '_active_event': True}
+                active = False
+            restored.append(item)
+        messages = restored
         checkpoint=trace.get('retry_checkpoint') or {}
         for key,value in checkpoint.get('metadata',{}).items():inv.metadata[key]=copy.deepcopy(value)
+        inv.metadata.get('_prompt_state', {}).pop('environment', None)
         inv.metadata['_main_event_id']=event['id']
         inv.metadata['_wake_unprepared']=[]
         inv.metadata['_resume_usage']=copy.deepcopy(trace.get('usage',[]))
         inv.metadata['resumed_from_run']=previous
         if checkpoint:
-            inv.temporary_context=copy.deepcopy(checkpoint.get('temporary_context',[]))
-            inv.temporary_next=copy.deepcopy(checkpoint.get('one_shot',[]))
+            contexts = checkpoint.get('temporary_context', [])
+            state = inv.metadata.get('_prompt_state')
+            if state and 'cursor' in state:
+                state['cursor'] = sum(not obsolete(item) for item in contexts[:state['cursor']])
+            inv.temporary_context = [copy.deepcopy(item) for item in contexts if not obsolete(item)]
+            inv.temporary_next = [copy.deepcopy(item) for item in checkpoint.get('one_shot', []) if not obsolete(item)]
             inv.send_result_to_source=checkpoint.get('send_result_to_source',inv.send_result_to_source)
         else:
             # Legacy records: reuse original temporary requirements, excluding
             # environment blocks which are generated for the new request.
             contexts=(trace.get('temporary_contexts') or [{}])[-1].get('messages',[])
             inv.temporary_context=[copy.deepcopy(item) for item in contexts if item.get('content') and
-                item.get('_injection',{}).get('source') not in ('framework.wake_prompt','framework.reply_location','framework.affect')]
+                not obsolete(item)]
             inv.metadata['absorbed_events']=[item['_event_id'] for item in messages if item.get('_event_id') and item['_event_id']!=event['id'] and item.get('_wake_body')]
+        known = {item['id'] for item in inv.metadata.get('wake_events', [])}
         for event_id in inv.metadata.get('absorbed_events',[]):
             self.runtime.store.execute("UPDATE events SET status='running',error='',meta=json_set(json_remove(meta,'$.wake_submitted','$.wake_request_id'),'$.wake_run_id',?,'$.absorbed_run_id',?) WHERE id=? AND status='failed'",(inv.run_id,inv.run_id,event_id))
             source=self.runtime.store.one('SELECT * FROM events WHERE id=?',(event_id,))
-            if source:self.runtime.chat.event(source)
+            if source:
+                if event_id not in known:
+                    inv.metadata.setdefault('wake_events', []).append(source)
+                self.runtime.chat.event(source)
         if self.runtime.current_run:self.runtime.current_run['send_result_to_source']=inv.send_result_to_source
         return messages

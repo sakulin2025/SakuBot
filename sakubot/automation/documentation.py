@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 HELPERS = {
-    'script_wake': 'await tools["script_wake"](content, data=None, send_result_to_source=True)：唤醒主智能体。',
+    'script_wake': 'await tools["script_wake"](content, data=None, wake_details="", send_result_to_source=True)：唤醒主智能体；data可按需查询，wake_details仅写必要的自然语言附加资料。',
     'script_notify': 'await tools["script_notify"](content, send_result_to_source=True, include_context=False)：发送固定通知。',
     'script_log': 'tools["script_log"](message, **data)：同步写执行日志。',
     'script_state_get': 'tools["script_state_get"](key, default=None)：同步读取该脚本的持久状态。',

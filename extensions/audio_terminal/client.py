@@ -1,7 +1,7 @@
 """Authenticated Audio Terminal v1 client. Commands are never retried."""
-import io
 import json
 import math
+import os
 import re
 import wave
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -9,7 +9,6 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import httpx
 
 DEVICE = re.compile(r'^[A-Za-z0-9:_-]{1,64}$')
-MAX_WAV = 3_840_044
 
 
 def device_id(value):
@@ -32,19 +31,23 @@ def base_url(value):
     return value.rstrip('/')
 
 
-def validate_wav(data):
-    if len(data) > MAX_WAV:
-        raise ValueError('音频不能超过 120 秒')
+def validate_wav(stream):
+    stream.seek(0)
     try:
-        with wave.open(io.BytesIO(data), 'rb') as source:
+        with wave.open(stream, 'rb') as source:
             if (source.getnchannels(), source.getsampwidth(), source.getframerate(), source.getcomptype()) != (1, 2, 16000, 'NONE'):
                 raise ValueError('请选择 16kHz、单声道、PCM16 WAV')
             frames = source.getnframes()
-            if not 0 < frames <= 1_920_000 or len(source.readframes(frames)) != frames * 2:
-                raise ValueError('WAV 为空、被截断或超过 120 秒')
+            if frames <= 0:
+                raise ValueError('WAV 不含音频帧')
+            source.setpos(frames - 1)
+            if len(source.readframes(1)) != 2:
+                raise ValueError('WAV 已截断')
             return frames / 16000
     except (wave.Error, EOFError):
         raise ValueError('无法读取 WAV 文件') from None
+    finally:
+        stream.seek(0)
 
 
 def control_params(action, values, current=None):
@@ -109,10 +112,10 @@ class Client:
         url = urlsplit(base_url(self.config.get('base_url', '')) + self.path(identity, '/events'))
         return urlunsplit(('wss' if url.scheme == 'https' else 'ws', url.netloc, url.path, '', ''))
 
-    async def request(self, method, path, **kwargs):
+    async def request(self, method, path, *, headers=None, **kwargs):
         try:
             async with self.http.stream(method, base_url(self.config.get('base_url', '')) + path,
-                                        headers=self.headers(), **kwargs) as response:
+                                        headers={**self.headers(), **(headers or {})}, **kwargs) as response:
                 if response.status_code in (401, 403):
                     raise ValueError('音频终端认证失败，请检查 API_TOKEN')
                 if response.status_code == 404:
@@ -157,9 +160,15 @@ class Client:
         result = value.get('result', {})
         return result if isinstance(result, dict) else {}
 
-    async def play(self, identity, data):
-        duration = validate_wav(data)
-        value = await self.request('POST', self.path(identity, '/playback'), content=data,
+    async def play(self, identity, source):
+        duration = validate_wav(source)
+
+        async def audio_chunks():
+            while chunk := source.read(65536):
+                yield chunk
+
+        value = await self.request('POST', self.path(identity, '/playback'), content=audio_chunks(),
+                                   headers={'Content-Length': str(os.fstat(source.fileno()).st_size)},
                                    timeout=10)
         if value.get('ok') is not True or type(value.get('playback_id')) is not int:
             raise ValueError('设备未接受播放')

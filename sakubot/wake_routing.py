@@ -12,9 +12,20 @@ def identity(event):
     data = metadata(event)
     if isinstance(data.get('conversation_source'), str) and data['conversation_source']:
         return 'conversation:' + data['conversation_source']
+    restored = resume_source(event, data)
+    if restored:
+        return 'conversation:' + restored
     if event.get('source') == 'web-chat':
         return 'web-chat'
     return 'event:' + str(event.get('source', '')) + ':' + str(event.get('target', 'main'))
+
+
+def resume_source(event, data):
+    if (event.get('source') == 'system_control'
+            and (data.get('startup_wake') is True or data.get('resumed_after_restart') is True)):
+        saved = data.get('resume_conversation_source')
+        return saved if isinstance(saved, str) else ''
+    return None
 
 
 def insertion_metadata(runtime, source, target, data, insertion):
@@ -68,13 +79,13 @@ def notice_message(event):
     return {**entry, '_event_id': event['id']} if entry else None
 
 
-def change_source(runtime, key, invocation, *, explicit=False):
+def change_source(runtime, key, invocation, *, explicit=False, restoring=False):
     """Switch immediately, returning a notice for insertion at a valid boundary."""
     from .wake_prompt import CHANGE_DEFAULT, context, render
     conversation = runtime.conversation
-    if key not in conversation.sources:
+    if not restoring and key not in conversation.sources:
         raise ValueError('对话源未声明，请先调用 message_sources 获取有效 ID')
-    previous = runtime.store.kv_get('conversation.current', '')
+    previous = conversation.current_source()
     if explicit or key != previous:
         from .reply_location import clear
         clear(runtime, invocation, key)
@@ -83,9 +94,9 @@ def change_source(runtime, key, invocation, *, explicit=False):
     catalog = {item['id']: item for item in conversation.catalog()['items']}
     def descriptor(identifier):
         item = catalog.get(identifier, {})
-        return {'id': identifier, 'name': item.get('name') or identifier or '未选择', 'available': item.get('available', False), 'trusted': item.get('trusted', False)}
+        return {'id': identifier, 'name': item.get('name') or ('未就绪的会话源' if identifier else '未选择'), 'available': item.get('available', False), 'trusted': item.get('trusted', False)}
     previous_source, current_source = descriptor(previous), descriptor(key)
-    conversation.select(key)
+    conversation.select(key, restoring=restoring)
     if runtime.current_run and runtime.current_run['id'] == invocation.run_id:
         runtime.current_run['wake_source'] = 'conversation:' + key
     settings = runtime.config.settings.conversation
@@ -122,10 +133,14 @@ def activate(runtime, event, invocation):
     """Called only when a wake starts or is claimed at a safe boundary."""
     from .source_trust import attach_warning
     data = metadata(event)
-    key = data.get('conversation_source', '')
-    key = key if isinstance(key, str) else ''
-    if key and key in runtime.conversation.sources:
-        changed, notice = change_source(runtime, key, invocation)
+    saved = resume_source(event, data)
+    restoring = saved is not None
+    active = runtime.current_run
+    if restoring and active and active['id'] == invocation.run_id:
+        active['restored_conversation'] = True
+    key = saved if restoring else data.get('conversation_source', '')
+    if restoring or (isinstance(key, str) and key and key in runtime.conversation.sources):
+        changed, notice = change_source(runtime, key, invocation, restoring=restoring)
         if changed and notice:
             data['source_change_notice'] = notice
             runtime.store.execute('UPDATE events SET meta=? WHERE id=?', (json.dumps(data, ensure_ascii=False), event['id']))

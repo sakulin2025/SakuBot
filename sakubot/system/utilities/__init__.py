@@ -11,6 +11,10 @@ class Extension(Plugin):
     name = 'utilities'
 
     def setup(self):
+        self.tool('wake_event_info', '查询本轮唤醒的详细资料，包括来源、发送者、正文和事件参数。'
+                  '省略事件 ID 列出本轮事件与已吸收的消息；按事件 ID 查看指定消息。日期使用北京时间。',
+                  object_schema({'event_id': {'type': 'integer', 'minimum': 1, 'description': '消息资料中的事件 ID'}}),
+                  self.wake_event_info)
         self.tool('context_archive', '查找当前智能体已压缩历史的独立归档和原文。摘要遗漏或有疑问时先查原文，不靠摘要猜测。list/search返回摘要目录；read按归档id分页返回原始消息，保留事件ID、来源和工具结果。只读，不唤醒、不修改记忆。',
             object_schema({'action': {'type':'string','enum':['list','search','read']}, 'id':text('read的归档ID'),
                 'query':text('匹配摘要和原文的关键词，不是向量检索'), 'offset':{'type':'integer','minimum':0},
@@ -32,10 +36,9 @@ class Extension(Plugin):
     def prompt_context(self, invocation):
         return '其他时区和日期计算可用 time_info、time_difference；数值计算使用 calculate。'
 
-    def wake_context(self, invocation):
-        if self.runtime.agents.is_main(invocation.agent_id):
-            return ''  # Main environment is rendered centrally.
-        return '本轮唤醒时间（Asia/Shanghai）：' + datetime.now(ZoneInfo('Asia/Shanghai')).isoformat(timespec='seconds') + '。需要当前精确时间时使用 time_info。'
+    async def wake_event_info(self, invocation, args):
+        from sakubot.wake_content import inspect_invocation
+        return inspect_invocation(invocation, args.get('event_id'))
 
     @staticmethod
     def zone(name):

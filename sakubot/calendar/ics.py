@@ -1,15 +1,36 @@
 """Basic, explicit ICS import. Unsupported recurrence rules fail rather than drift."""
 from datetime import datetime,timedelta
+from io import StringIO, TextIOWrapper
 import re
+from tempfile import TemporaryFile
 
 DAYS={'MO':0,'TU':1,'WE':2,'TH':3,'FR':4,'SA':5,'SU':6}
 
 
+def unfold(lines):
+    parts = []
+    for raw in lines:
+        line = raw.rstrip('\r\n')
+        if parts and line.startswith((' ', '\t')):
+            parts.append(line[1:])
+            continue
+        if parts:
+            yield ''.join(parts)
+        parts = [line]
+    if parts:
+        yield ''.join(parts)
+
+
 def parse(content):
-    lines=re.sub(r'\r?\n[ \t]','',content).splitlines()
-    if not isinstance(content,str) or len(content.encode())>5*1024*1024:raise ValueError('ICS内容须为不超过5MiB的文本')
+    if not isinstance(content, str):
+        raise ValueError('ICS内容须为文本')
+    with StringIO(content, newline=None) as source:
+        return parse_lines(source)
+
+
+def parse_lines(lines):
     rows=[];event=None;nested=0
-    for line in lines:
+    for line in unfold(lines):
         if line=='BEGIN:VEVENT':event={};nested=0;continue
         if event is not None and line.startswith('BEGIN:'):
             nested+=1;continue
@@ -63,11 +84,17 @@ async def generate(subscription,begin,end):
     url=subscription['data'].get('params',{}).get('url','')
     parsed=urlsplit(url)
     if parsed.scheme not in ('http','https') or not parsed.hostname or parsed.username or parsed.password:raise ValueError('请提供HTTP/HTTPS订阅URL')
-    content=bytearray()
-    async with httpx.AsyncClient(timeout=30,trust_env=False,follow_redirects=False) as client:
-        async with client.stream('GET',url) as response:
-            if response.status_code!=200:raise ValueError('ICS订阅HTTP '+str(response.status_code))
-            async for chunk in response.aiter_bytes():
-                content.extend(chunk)
-                if len(content)>5*1024*1024:raise ValueError('ICS订阅超过5MiB')
-    result=parse(content.decode('utf-8-sig'));result['source']=url;return result
+    with TemporaryFile() as content:
+        async with httpx.AsyncClient(timeout=30,trust_env=False,follow_redirects=False) as client:
+            async with client.stream('GET',url) as response:
+                if response.status_code!=200:raise ValueError('ICS订阅HTTP '+str(response.status_code))
+                async for chunk in response.aiter_bytes():
+                    content.write(chunk)
+        content.seek(0)
+        with TextIOWrapper(content, encoding='utf-8-sig') as source:
+            try:
+                result = parse_lines(source)
+            except UnicodeDecodeError:
+                raise ValueError('ICS订阅须使用UTF-8编码') from None
+    result['source'] = url
+    return result

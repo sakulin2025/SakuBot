@@ -195,7 +195,7 @@ self.remove_agent("writer")
 | `await agent.reset()` | 中断当前及排队运行并清空上下文 |
 | `await agent.wait_for(future, invocation=inv)` | 在当前协作运行中等待外部结果 |
 
-`wake()` 还支持 `persist=True`、`run_id`、`target`、`metadata`、`temporary_context=""`。框架将 `instructions` 作为靠近任务的本轮用户要求。固定的第一条系统消息由框架根据人格和职责组装。临时上下文只参与该次 wake 内的模型请求，留在本次追踪记录中，下一次 wake 的历史及压缩摘要不包含它。结果包含 `run_id`、`agent_id`、`instance_id`、`result`、`usage`、`data`。`metadata` 的副本成为 `invocation.metadata["data"]`，工具可更新它，结果通过 `data` 返回。
+`wake()` 还支持 `persist=True`、`run_id`、`target`、`metadata`、`temporary_context=""` 和 `wake_details=""`。框架将 `instructions` 作为靠近任务的本轮用户要求。固定的第一条系统消息由框架根据人格和职责组装。临时上下文只参与该次 wake 内的模型请求，留在本次追踪记录中，下一次 wake 的历史及压缩摘要不包含它。结果包含 `run_id`、`agent_id`、`instance_id`、`result`、`usage`、`data`。`metadata` 的副本成为 `invocation.metadata["data"]`，工具可更新它，结果通过 `data` 返回。
 
 `wake(..., insertion="queue")` 默认排队；主 Agent 使用 `insertion="next_boundary"` 时，待处理消息不再绑定某一次运行。空闲启动、每次模型请求前、压缩和请求回调后，以及最终答复前都会检查并按事件顺序批量吸收；旧运行结束后尚未投喂的消息继续由后续运行吸收。同一批没有附带上下文的普通消息会合并为一个 user 输入；有上下文的消息保留“注入内容、临时要求、正文”的角色及顺序，仍由同一次模型请求处理。整批工具调用执行完才到达模型安全位置，不会撤销或跳过已经返回的工具调用。
 
@@ -254,6 +254,18 @@ await agent.wake("分析", temporary_context="这次只检查变化，不操作�
 agent.on("tool_round", lambda event: event["invocation"].inject_temporary("判断是否需要更新进度"))
 ```
 
+### 唤醒正文与附加资料
+
+`goal` 或 `emit("wake", content)` 是消息正文。每条持久唤醒在正文后显示事件 ID 与北京时间，包含星期和时段。直接运行的 Agent 显示时间且使用真实可查的资料，无需制造事件 ID。
+
+`wake_details` 可选，填入对本轮有用的自然语言，例如消息来自哪个会话、谁发来的、引用了哪句话。省略或留空时不显示「附加资料」段。外部原始资源、观测载荷、内部定位 ID 等保存在 `metadata` 中，主智能体可通过 `wake_event_info` 查询本轮事件和已吸收消息。上下文和工具使用要求仍可通过 `temporary_context` 显式传递。正文、附加资料、上下文均应避免把程序结构直接序列化为模型提示词。
+
+```python
+await self.emit("wake", "请判断是否需要提醒主用户换电池。",
+    wake_details="实验室温度计提示电池电量不足。",
+    meta={"sensor_id": sensor_id})
+```
+
 ### 取消排队 wake
 
 ```python
@@ -264,7 +276,7 @@ state = self.cancel_wake(queued["id"])
 # state: {id, uid, cancelled, status}
 ```
 
-`cancel_wake` 只取消状态为 pending 的 wake；运行中、已完成或重复取消时返回 `cancelled=False` 及当前状态，不中断 Agent。不存在时 status=missing。取消后的事件不参与后续上下文。管理接口 `POST /api/events/{id}/cancel` 使用同一实现；`POST /api/events` 支持 temporary_context。
+`cancel_wake` 只取消状态为 pending 的 wake；运行中、已完成或重复取消时返回 `cancelled=False` 及当前状态，不中断 Agent。不存在时 status=missing。取消后的事件不参与后续上下文。管理接口 `POST /api/events/{id}/cancel` 使用同一实现；`POST /api/events` 的唤醒事件支持 `wake_details` 与 `temporary_context`。
 
 专业团队成员每轮工具后收到一次临时进度提示，由成员用 `team_update_progress` 决定性更新；`team_tasks` 与任务页面返回 progress、progress_at、tool_rounds。仅主 Agent 经工具查询到终态结果时取消相应 pending 完成通知，并标记已知；若通知尚未入队，后续也不会再排入。网页轮询和其他成员查询不改变主 Agent 的通知状态。
 - 暂停或恢复：`invocation`、`run_id`。
@@ -672,7 +684,7 @@ class Extension(Plugin):
 
 `management(title,sections,state_callback,action_callback)` 注册插件拥有的 manage API 和 web/dist 页面。`PluginWorkbench` 是可选的公共 Vue 组件，通过该协议渲染表格、配置表单、图片、业务文本和明确关闭的编辑/删除弹窗；不包含解释段落。字段及操作由插件声明，核心不会按插件ID判断页面。示例见 extensions 下各包。
 
-`artifact(path,name?)` 返回 {url,name,mime,expires}，将最多20MiB文件复制为7天有效的不可变附件；返回 URL 可用于 respond_main 的 image/file 等部分。能力 URL 不应公开写入静态页面，获得 URL 的人可以在有效期内下载。QQ容器访问默认 http://sakubot:6190，可通过 SAKUBOT_INTERNAL_URL 调整。后台定期清除过期附件副本，原工作空间文件不清理。
+`artifact(path,name?)` 返回 {url,name,mime,expires}，将文件复制为7天有效的不可变附件；返回 URL 可用于 respond_main 的 image/file 等部分。能力 URL 不应公开写入静态页面，获得 URL 的人可以在有效期内下载。QQ容器访问默认 http://sakubot:6190，可通过 SAKUBOT_INTERNAL_URL 调整。后台定期清除过期附件副本，原工作空间文件不清理。
 
 `event_status(uid)` 返回持久事件的 ID、状态、目的地和错误；emit 返回排队不等于 AI 完成。外部页面构建使用 `node frontend/build-plugins.mjs extensions`。依赖目录 data/plugin_dependencies 由运行 Python 读取，当前仍是受信任共享进程，不是 venv 或插件沙箱。
 
@@ -724,6 +736,8 @@ class Extension(Plugin):
 ## 长期记忆与语义召回
 
 先在模型管理中配置支持 OpenAI 兼容 `/embeddings` 接口的 Embedding 模型，再在记忆设置中选择。保存启用的 Embedding 模型时会检查接口并记录维度。未配置时语义记忆不可用，已有记忆保留；配置或更换模型后插件后台为已有记录建立对应索引。模型可使用 `memory_write` 保存事实、`memory_search` 语义检索；唤醒时插件将相关结果作为当前轮临时上下文注入，其他轮不会继承。主人网页或 QQ 主对话完成后，后台使用文本模型提取明确、稳定的事实，不采集密码等凭据。可关闭自动记忆。上传的 UTF-8 TXT、Markdown、可提取文字的 PDF 和 DOCX 会分块索引；扫描版 PDF 不含 OCR。
+
+文档上传使用 `PUT /api/extensions/memory/document?name=<编码后的文件名>`，请求体为原始文件字节（`application/octet-stream`）。UTF-8 文本支持 BOM。文件暂存到磁盘，提取后的文本分批向量化，所有片段成功后一次提交，返回 `{name, chunks}`。导入使用实际存储空间和向量供应商资源。
 
 ## 脚本自动化与触发源
 
@@ -809,7 +823,16 @@ trigger_source 的 parameters、event_schema、id_description 都是可选文档
 
 ### 附件发布大小
 
-`self.artifact(path, name=None, max_bytes=20*1024*1024)`默认20MiB；可信插件可以为特定功能显式指定不超过500MiB的上限。仅改变附件发布检查，不改变QQ/Mattermost等源的文件限制。大文件网络传输应分块读写，不用一次read全部内容；图库插件的client.py提供流式下载示例。
+`self.artifact(path, name=None)` 发布工作空间文件并返回附件地址。旧版调用中的 `max_bytes` 参数仅为兼容保留，框架不会用它检查附件大小，新插件不得使用该参数。
+
+### 文件大小规则（强制）
+
+所有内置、预装、第三方和 Agent 创建的插件都必须遵守：
+
+- 上传、下载、接收入站媒体、发送附件、存储和转换文件，插件不得自行设定最大文件大小。前端表单和后端接口都适用。
+- 文件未传完时写入临时文件，完成后再提交。流式读写并在失败时清理临时文件。不得依据文件字节数、Content-Length、编码后的长度或估算值提前拒绝。
+- 第三方平台、代理或存储系统拒绝请求时，报告实际错误。格式校验、响应分页与模型输出预算各自用于其对应功能。框架处理插件安装包的独立规则继续适用。
+
 
 
 ### 本轮子回复位置

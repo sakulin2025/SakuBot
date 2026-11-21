@@ -81,7 +81,7 @@ class OneBot:
                 settings = self.plugin.settings
                 headers = {"Authorization": "Bearer " + settings.connection_token} if settings.connection_token else {}
                 async with connect(settings.connection_ws, additional_headers=headers, proxy=None,
-                                   open_timeout=15, max_size=8 * 1024 * 1024) as ws:
+                                   open_timeout=15, max_size=None) as ws:
                     self.ws = ws
                     reader = asyncio.create_task(self.reader())
                     try:

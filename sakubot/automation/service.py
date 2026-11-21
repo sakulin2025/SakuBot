@@ -301,10 +301,14 @@ class Scripts:
         state['count'] = count
         try:
             if count >= binding.get('failure_threshold',1) and time.time() - state.get('last',0) >= binding.get('cooldown_seconds',3600):
-                content = '脚本执行失败：' + row['script_id'] + '\n执行 ID：' + row['id'] + '\n错误：' + error
-                await self.runtime.emit(binding['on_failure'],'scripts',content,target='main',uid='script-failure:'+row['id'],
-                    send_result_to_source=binding.get('send_result_to_source',True),
-                    meta={'script_id':row['script_id'],'script_run_id':row['id'],'script_chain':payload.get('chain',[])})
+                if binding['on_failure'] == 'notify':
+                    content = '脚本执行失败：' + row['script_id'] + '\n执行 ID：' + row['id'] + '\n错误：' + error
+                else:
+                    content = '自动化脚本执行失败。可用 wake_event_info 查看本次事件，再按需读取运行记录。'
+                await self.runtime.emit(binding['on_failure'], 'scripts', content, target='main',
+                    uid='script-failure:' + row['id'], send_result_to_source=binding.get('send_result_to_source', True),
+                    meta={'script_id': row['script_id'], 'script_run_id': row['id'],
+                          'script_chain': payload.get('chain', []), 'script_error': error})
                 state['last'] = time.time()
         finally:
             self.runtime.store.kv_set(state_key,state)

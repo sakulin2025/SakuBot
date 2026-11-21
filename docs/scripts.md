@@ -19,7 +19,7 @@ async def main(ctx, event, tools):
 
 ctx、event、tools 均为普通 dict，不支持属性命名空间。ctx 含 run_id、script_id、workspace、data_dir、params；event 含 id、source、at（Unix秒）、data（普通dict）；tools 按完整方法名索引可调用函数，无需插件 ID。插件工具为异步调用。
 
-运行器本地同步方法：script_log(message, **data)、script_state_get(key, default=None)、script_state_set(key, value)、script_state_delete(key)。异步方法：script_wake(content, data=None, send_result_to_source=True)、script_notify(content, send_result_to_source=True, include_context=False)。这些方法同样通过 tools 字典调用。
+运行器本地同步方法：script_log(message, **data)、script_state_get(key, default=None)、script_state_set(key, value)、script_state_delete(key)。异步方法：script_wake(content, data=None, wake_details="", send_result_to_source=True)、script_notify(content, send_result_to_source=True, include_context=False)。这些方法同样通过 tools 字典调用。script_wake 的 content 作为消息正文，data 由 wake_event_info 按需读取。wake_details 仅用于必须直接展示的自然语言资料。直接绑定 wake 的提示词仍是正文，完整触发事件可按需读取。
 
 保存只检查语法和 main(ctx,event,tools) 入口，无类型检查、SDK生成或强制保存。更新须携带 expected_version。工具失败抛异常；返回对象里的 error/success 仅为业务数据，不自动改判调用失败。
 

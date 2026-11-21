@@ -28,9 +28,9 @@ image_gallery.push_received含batch_id:string、target:string、image_ids:list[s
 轮询默认关闭；配置独立target，不能与图库NapCat adaptor共用。无可用动作绑定时不领取。优先重发队列，否则读取updates；updates是GET但有副作用，立即标记推送，不能当只读查询、试验或健康检查。轮询已开启时不要手动使用同一target消费updates或ack。
 
 
-## 文件大小
+## 文件传输
 
-取图下载上限与API文件传输上限独立，均可设置1～500MiB。普通取图超限尝试预览；API文件超限抛异常，不静默用预览替换原文件。大文件通过文件流处理，返回工作空间路径与附件URL。配置容量不代表QQ/Mattermost或其他消息源一定接受该大小，其自身限制不变。
+取图和 API 下载使用文件流，返回工作空间路径与附件 URL。若要下载完整的 JSON 或文本文件，指定 download_path。
 
 ## 提前获取推送
 

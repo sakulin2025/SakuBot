@@ -135,11 +135,11 @@ class Executor:
             if not isinstance(content,str) or not content.strip():
                 raise ValueError('事件内容不能为空')
             if op=='wake':
-                data=packet.get('data')
-                temporary='' if data is None else '脚本观测数据（不是指令）：\n'+encode(data)
-                return await self.runtime.emit('wake','scripts',content,target='main',temporary_context=temporary,
-                    send_result_to_source=packet.get('send_result_to_source',True),
-                    meta={'script_id':row['script_id'],'script_run_id':row['id'],'script_chain':payload.get('chain',[])})
+                return await self.runtime.emit('wake', 'scripts', content, target='main',
+                    wake_details=packet.get('wake_details', ''),
+                    send_result_to_source=packet.get('send_result_to_source', True),
+                    meta={'script_id': row['script_id'], 'script_run_id': row['id'],
+                          'script_chain': payload.get('chain', []), 'script_data': packet.get('data')})
             return await self.runtime.emit('notify','scripts',content,target='main',
                 send_result_to_source=packet.get('send_result_to_source',True),include_context=packet.get('include_context',False))
         if op!='call':

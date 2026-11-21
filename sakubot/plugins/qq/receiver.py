@@ -68,10 +68,13 @@ class Receiver:
                 parts.append({"type": "audio", "text": "[语音未识别]", "status": "unimplemented"})
             elif kind == "reply":
                 reply_to = str(data.get("id", ""))
-                parts.append({"type": "reply", "text": "[回复消息 " + reply_to + "]", "id": reply_to})
+                parts.append({"type": "reply", "text": "[回复消息]", "id": reply_to})
             else:
                 parts.append({"type": "attachment", "text": "[" + str(kind)[:40] + "]"})
-        record = {"uid": uid, "at": time.time(), "session_id": session, "message_id": str(mid or ""),
+        sent_at = packet.get('time')
+        if type(sent_at) not in (int, float) or not 0 < sent_at <= 253402300799:
+            sent_at = None
+        record = {"uid": uid, "at": time.time(), "sent_at": sent_at, "session_id": session, "message_id": str(mid or ""),
             "sender_id": actor, "sender_name": label, "text": "".join(row["text"] for row in parts)[:100000],
             "sender_role": sender.get('role') if group and sender.get('role') in ('owner', 'admin', 'member') else '',
             "mentions": mentions, "reply_to": reply_to, "parts": parts, "is_self": False}

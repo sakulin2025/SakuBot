@@ -76,7 +76,6 @@ class Connection:
 
 class SSHDevices:
     OUTPUT_LIMIT = 16000
-    FILE_LIMIT = 10 * 1024 * 1024
 
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir)
@@ -549,33 +548,42 @@ class SSHDevices:
             attrs = await sftp.stat(path)
             return {"path": path, "size": attrs.size, "mtime": attrs.mtime,
                     "directory": stat.S_ISDIR(attrs.permissions or 0), "permissions": attrs.permissions}
-        if action in ("read", "download"):
-            cap = self.OUTPUT_LIMIT if action == "read" else self.FILE_LIMIT
+        if action == "read":
+            cap = self.OUTPUT_LIMIT
             async with sftp.open(path, "rb") as remote:
                 data = await remote.read(cap + 1)
-            if action == "read":
-                if b"\x00" in data:
-                    raise PluginError("请使用 download 下载二进制文件。")
-                return {"path": path, "content": data[:cap].decode("utf-8", errors="replace"), "truncated": len(data) > cap}
-            if len(data) > cap:
-                raise PluginError("单文件传输上限为10MB。")
-            await asyncio.to_thread(Path(local_path).write_bytes, data)
-            return {"path": path, "bytes": len(data)}
-        if action in ("write", "upload"):
-            if action == "write":
-                if not isinstance(content, str):
-                    raise PluginError("write 的 content 必须是文本。")
-                data = content.encode("utf-8")
-            else:
-                if Path(local_path).stat().st_size > self.FILE_LIMIT:
-                    raise PluginError("单文件传输上限为10MB。")
-                with Path(local_path).open("rb") as source:
-                    data = source.read(self.FILE_LIMIT + 1)
-            if len(data) > self.FILE_LIMIT:
-                raise PluginError("单文件传输上限为10MB。")
+            if b"\x00" in data:
+                raise PluginError("请使用 download 下载二进制文件。")
+            return {"path": path, "content": data[:cap].decode("utf-8", errors="replace"), "truncated": len(data) > cap}
+        if action == "download":
+            target = Path(local_path)
+            temporary = target.with_suffix(".part")
+            size = 0
+            try:
+                async with sftp.open(path, "rb") as remote:
+                    with temporary.open("wb") as output:
+                        while chunk := await remote.read(65536):
+                            output.write(chunk)
+                            size += len(chunk)
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+            return {"path": path, "bytes": size}
+        if action == "write":
+            if not isinstance(content, str):
+                raise PluginError("write 的 content 必须是文本。")
+            data = content.encode("utf-8")
             async with sftp.open(path, "wb") as remote:
                 await remote.write(data)
             return {"path": path, "bytes": len(data)}
+        if action == "upload":
+            size = 0
+            with Path(local_path).open("rb") as source:
+                async with sftp.open(path, "wb") as remote:
+                    while chunk := source.read(65536):
+                        await remote.write(chunk)
+                        size += len(chunk)
+            return {"path": path, "bytes": size}
         if action == "mkdir":
             await sftp.makedirs(path, exist_ok=True)
         elif action == "rename":

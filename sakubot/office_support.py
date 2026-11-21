@@ -16,8 +16,6 @@ def source(plugin, path, suffixes):
     result = plugin.workspace.path(path, allow_root=False)
     if not result.is_file() or result.suffix.lower() not in suffixes:
         raise ValueError('文件不存在或格式不支持：' + ', '.join(sorted(suffixes)))
-    if result.stat().st_size > 50 * 1024 * 1024:
-        raise ValueError('文件超过50 MiB，请使用工作空间脚本分批处理')
     return result
 
 
@@ -40,10 +38,8 @@ def save_new(path, writer):
 
 
 def result(plugin, path):
-    data = {'path': path.relative_to(plugin.workspace.root).as_posix(), 'bytes': path.stat().st_size}
-    if path.stat().st_size <= 20 * 1024 * 1024:
-        data['artifact'] = plugin.artifact(path)
-    return data
+    return {'path': path.relative_to(plugin.workspace.root).as_posix(),
+            'bytes': path.stat().st_size, 'artifact': plugin.artifact(path)}
 
 
 def bounded(data, limit=18000):

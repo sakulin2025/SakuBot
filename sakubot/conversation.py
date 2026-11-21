@@ -68,8 +68,11 @@ class Conversation:
             data={'source_id': identifier, 'trusted': trusted, 'requester': requester})
         self.runtime.live.publish('conversation.trust', source_id=identifier, trusted=trusted)
 
-    def select(self, identifier):
-        if identifier not in self.sources:
+    def current_source(self):
+        return self.runtime.store.kv_get('conversation.current', '')
+
+    def select(self, identifier, *, restoring=False):
+        if not restoring and identifier not in self.sources:
             raise ValueError('对话源未声明')
         current=self.runtime.current_run
         position=current.get('_reply_location') if current else None
@@ -80,11 +83,10 @@ class Conversation:
         self.runtime.live.publish('conversation.source', current=identifier)
 
     def targets(self):
-        settings = self.runtime.config.settings.conversation
-        current = self.runtime.store.kv_get('conversation.current', '')
+        current = self.current_source()
         return [current] if current else []
 
-    async def receive(self, owner, identifier, content, *, actor='', label='', uid=None, meta=None):
+    async def receive(self, owner, identifier, content, *, actor='', label='', uid=None, meta=None, wake_details=None):
         key = owner + '.' + identifier
         if key not in self.sources:
             raise ValueError('对话源已卸载')
@@ -97,7 +99,7 @@ class Conversation:
             return old
         return await self.runtime.emit('wake', owner, content, target='main', actor=actor, label=label,
             uid=uid, priority=100, meta={**(meta or {}), 'conversation_source': key, 'source_trusted_at_receive': self.is_trusted(key), 'role': 'user'},
-            insertion=self.runtime.config.settings.conversation.wake_insertion)
+            wake_details=wake_details, insertion=self.runtime.config.settings.conversation.wake_insertion)
 
     def publish(self, kind, *, response_id, run_id='', exclude=(), **data):
         packet = {'type': kind, 'response_id': response_id, 'run_id': run_id, **data}
@@ -105,8 +107,12 @@ class Conversation:
         if '_reply_location' not in packet and current and current['id']==run_id and current.get('_reply_location') is not None:
             packet['_reply_location']=current['_reply_location']
         exclusions = set(exclude) | set(packet.pop('_exclude', []))
-        # Selection is checked again by each worker immediately before the external call.
-        for key in dict.fromkeys(self.targets()):
+        targets = self.targets()
+        if current and current['id'] == run_id and current.get('restored_conversation'):
+            # A later wake can select another source before this packet leaves the queue.
+            # Retain the destination selected when the resumed wake produced this packet.
+            packet['_fixed_route'] = True
+        for key in dict.fromkeys(targets):
             source = self.sources.get(key)
             if not key or key in exclusions:
                 continue
@@ -160,7 +166,7 @@ class Conversation:
             if self.sources.get(source['id']) is not source:
                 source['queue'].task_done()
                 return
-            if source['id'] not in self.targets():
+            if not packet.get('_fixed_route') and source['id'] not in self.targets():
                 if packet['type'] in PARTS:
                     self.publish(packet['type'], **{key: value for key, value in packet.items() if key != 'type'})
                 self.record(source, packet, 'superseded')

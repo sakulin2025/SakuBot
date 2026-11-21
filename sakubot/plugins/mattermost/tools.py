@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
@@ -169,19 +170,23 @@ class MattermostTools:
         path = self.workspace.path(relative, allow_root=False)
         if not path.is_file():
             raise ValueError('文件不存在或不是普通文件')
+        with path.open('rb') as stream:
+            return await self.upload_stream(channel, stream, path.name)
+
+    async def upload_stream(self, channel, stream, name, mime=None):
         if not self.online or not self.http:
             raise RuntimeError('Mattermost 未连接')
         try:
-            with path.open('rb') as stream:
-                response = await self.http.post('api/v4/files', data={'channel_id': channel}, files={'files': (path.name, stream)})
-            if response.status_code >= 400:
-                raise RuntimeError('文件上传失败（HTTP ' + str(response.status_code) + '）')
-            rows = response.json().get('file_infos') or []
-            if not rows or not ID.fullmatch(str(rows[0].get('id', ''))):
-                raise RuntimeError('文件上传返回无效')
-            return rows[0]
+            response = await self.http.post('api/v4/files', data={'channel_id': channel},
+                                            files={'files': (name, stream, mime)})
         except httpx.HTTPError as exc:
             raise RuntimeError('上传连接中断，远端结果可能未知，未自动重试') from exc
+        if response.status_code >= 400:
+            raise RuntimeError('文件上传失败（HTTP ' + str(response.status_code) + '）')
+        rows = response.json().get('file_infos') or []
+        if not rows or not ID.fullmatch(str(rows[0].get('id', ''))):
+            raise RuntimeError('文件上传返回无效')
+        return rows[0]
 
     async def file_action(self, inv, args) :
         action = args['action']
@@ -191,26 +196,31 @@ class MattermostTools:
         if action == 'info':
             return await self.request_json('GET', 'api/v4/files/' + file_id + '/info')
         path = self.workspace.path(args.get('path', ''), allow_root=False)
-        if path.exists():
+        size = await self.download_file(file_id, path)
+        return {'path': path.relative_to(self.workspace.root).as_posix(), 'file_id': file_id, 'size': size}
+
+    async def download_file(self, file_id, path, *, replace=False):
+        if not replace and path.exists():
             raise ValueError('目标文件已存在，请选择其他路径')
         if not self.online or not self.http:
             raise RuntimeError('Mattermost 未连接')
         path.parent.mkdir(parents=True, exist_ok=True)
-        import tempfile
         fd, temp = tempfile.mkstemp(prefix='.mattermost-', dir=path.parent)
         try:
             with os.fdopen(fd, 'wb') as output:
                 async with self.http.stream('GET', 'api/v4/files/' + file_id) as response:
                     if response.status_code >= 400:
                         raise RuntimeError('文件下载失败（HTTP ' + str(response.status_code) + '）')
-                    size = 0
                     async for chunk in response.aiter_bytes(chunk_size=65536):
-                        size += len(chunk)
                         output.write(chunk)
-            os.link(temp, path)
+                size = output.tell()
+            if replace:
+                os.replace(temp, path)
+            else:
+                os.link(temp, path)
+            return size
         finally:
             Path(temp).unlink(missing_ok=True)
-        return {'path': path.relative_to(self.workspace.root).as_posix(), 'file_id': file_id, 'size': size}
 
     async def raw_request(self, inv, args) :
         path = args['path']
