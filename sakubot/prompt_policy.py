@@ -57,13 +57,9 @@ def wake_context(messages, invocation, environment):
             if not opening:
                 row = {**row, 'content': '【本轮环境更新】以本条信息为准。\n' + row['content']}
             rows.append(row)
-    for source, label in (
-        ('framework.reply_location', '回复话题或引用位置'),
-        ('framework.affect', '内在状态'),
-    ):
-        if source in previous_environment and source not in current_environment:
-            rows.append(injection('【本轮环境更新】' + label + '已清空。', source=source,
-                                  category='environment', role='user'))
+    if 'framework.affect' in previous_environment and 'framework.affect' not in current_environment:
+        rows.append(injection('【本轮环境更新】内在状态已清空。', source='framework.affect',
+                              category='environment', role='user'))
     batch = [{**row, '_temporary': True} for row in ordered(rows)]
     if opening:
         index = next((i for i, row in enumerate(messages)
@@ -72,6 +68,16 @@ def wake_context(messages, invocation, environment):
     else:
         messages.extend(batch)
     return batch
+
+
+def retired_wake_note(row):
+    """Recognize automatic prompts removed from the wake pipeline."""
+    content = row.get('content')
+    source = row.get('_injection', {}).get('source')
+    return isinstance(content, str) and (
+        (source == 'workspace' and content.startswith('【工作空间约定】\n'))
+        or bool(source and content.startswith(f'【{source} 使用说明】\n'))
+    )
 
 
 def trace_context(invocation, batch, step):

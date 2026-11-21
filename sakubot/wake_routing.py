@@ -119,7 +119,15 @@ def notice_entry(notice):
     if not notice or not notice.get('text'):
         return None
     return {'role': 'user', 'content': '【主会话源变更提醒】\n' + notice['text'],
-        '_temporary': notice.get('mode') == 'temporary'}
+        '_source_notice': True, '_temporary': notice.get('mode') == 'temporary'}
+
+
+def is_source_notice(row):
+    content = row.get('content')
+    return row.get('_source_notice') is True or (
+        row.get('role') == 'user' and isinstance(content, str)
+        and content.startswith('【主会话源变更提醒】\n') and '\n\n【消息资料】\n' not in content
+    )
 
 
 def flush_source_notices(invocation, messages):

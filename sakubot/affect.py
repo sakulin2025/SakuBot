@@ -4,8 +4,13 @@ import time
 from sakubot.store import encode
 from sakubot.prompt_text import fields
 
+PRIVATE_NOTE = (
+    '这些分数只是你自己的主观感受，用于理解状态、参考与决策。'
+    '不要向任何人透露具体数值，包括主人；可以自然表达感受，但不引用数值。'
+)
+
 class AffectService:
-    def __init__(self,runtime):self.runtime=runtime;self.declarations={}
+    def __init__(self,runtime):self.runtime=runtime;self.declarations={};self.context_providers={}
     def _declare(self,owner,dimension,title,kind,minimum=None,maximum=None,description='',compute=None):
         import re
         if not re.fullmatch(r'[a-z][a-z0-9_]{0,63}',dimension):raise ValueError('维度ID无效')
@@ -27,7 +32,12 @@ class AffectService:
         return self._declare(owner,dimension,title,'computed' if compute else 'stored',minimum,maximum,description,compute)
     def declare_text(self,owner,dimension,title,*,description=''):
         return self._declare(owner,dimension,title,'text',description=description)
-    def remove_owner(self,owner):self.declarations={k:v for k,v in self.declarations.items() if v['owner']!=owner}
+    def remove_owner(self,owner):
+        self.declarations={k:v for k,v in self.declarations.items() if v['owner']!=owner}
+        self.context_providers.pop(owner,None)
+    def add_context_provider(self,owner,provider):
+        if not callable(provider):raise ValueError('状态上下文提供者必须是可调用对象')
+        self.context_providers[owner]=provider
     def read(self):
         s=self.runtime.states
         for decl in self.declarations.values():
@@ -80,7 +90,15 @@ class AffectService:
                 value = f"{value}。备注：{row['note']}"
             rows.append((row['title'], value))
         body = fields(rows)
-        return '【此刻的内在状态】\n' + body[:2000] if body else ''
+        parts = ['【此刻的内在状态】\n' + body[:2000] + '\n' + PRIVATE_NOTE] if body else []
+        for provider in list(self.context_providers.values()):
+            try:
+                text = provider()
+            except Exception:
+                continue
+            if isinstance(text, str) and text.strip():
+                parts.append(text.strip())
+        return '\n\n'.join(parts)
 
 
 class AffectHandle:
@@ -104,3 +122,6 @@ class AffectHandle:
 
     def history(self, dimension='', limit=50):
         return self.service.history(dimension, limit)
+
+    def context_provider(self, provider):
+        self.service.add_context_provider(self.plugin.id, provider)

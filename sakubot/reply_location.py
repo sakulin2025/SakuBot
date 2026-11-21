@@ -32,12 +32,3 @@ def follow(runtime, invocation, event):
 def resolve(value, source_id):
     return copy.deepcopy(value.get('context',{})) if value and value.get('source_id')==source_id else {}
 
-
-def describe(runtime, invocation):
-    value=cell(runtime,invocation)
-    source_id=runtime.store.kv_get('conversation.current','')
-    source=runtime.conversation.sources.get(source_id)
-    if not source:return ''
-    plugin=next((p for p in runtime.registry.plugins if p.id==source['plugin_id']),None)
-    callback=getattr(plugin,'reply_context_prompt',None)
-    return callback(resolve(value,source_id)) if callback else ''

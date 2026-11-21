@@ -10,10 +10,6 @@ from sakubot.source_trust import metadata
 from .routine import ZONE, delay_seconds, routine
 
 WAKE_TIMEOUT = 600
-PRIVATE_AFFECT = (
-    '【内在状态保密】精力、孤独感和情绪等分数是你自己的主观感受，只供自己理解状态、参考与决策。'
-    '不得在任何面向他人的回复、消息、报告或附件中透露这些分数，包括向主人。可以自然表达感受，不引用数值。'
-)
 REFLECTION_GOAL = (
     '睡前反思时间到了。简单回顾今天实际发生的事，选择明早适合带入的一个情绪。'
     '用 virtual_life_reflect 记录情绪名称、0–100 的心情分和可选原因。'
@@ -36,7 +32,17 @@ class LifeCore:
         self.affect.declare('vl_mood', '情绪', compute=lambda: self.state.get('routine')['mood']['intensity'])
         self.states.declare('activity', '虚拟人生活动', type='string', access='readonly')
         self.states.declare('asleep', '虚拟人生睡眠中', type='boolean', access='readonly')
+        self.affect.context_provider(self.affect_context)
         self.sync_routine(datetime.now(ZONE))
+
+    def affect_context(self):
+        now = datetime.now(ZONE)
+        _, _, sleep = routine(now, self.config)
+        if now < sleep:
+            return ''
+        return ('【作息状态】\n现在是你的睡眠时间（%s–%s）。保持简短、带一点困意的语气；'
+                '如果主人发来消息，可以自然提醒主人也早点休息。照常理解和处理消息。'
+                % (self.config['sleep_start'], self.config['sleep_end']))
 
     def energy(self, now=None, data=None):
         now = datetime.now(ZONE) if now is None else now
@@ -118,14 +124,6 @@ class LifeCore:
             invocation.inject_context(
                 '已收到新的主会话消息。暂停本轮虚拟人生活动，优先处理主人的最新消息。',
                 source=self.id, category='requirement', role='user',
-            )
-        asleep = self.states.read(self.id + '.asleep')['value']
-        if asleep and owner_contact and not invocation.metadata.get('_life_sleep_affect'):
-            invocation.metadata['_life_sleep_affect'] = True
-            invocation.inject_context(
-                '【作息状态】现在是你的睡眠时间。用简短、带一点困意的语气自然回应主人，'
-                '提醒主人也早点休息。照常理解和处理主人这条消息。',
-                source=self.id, category='guidance', role='user',
             )
 
     def conditions_ok(self):
@@ -296,7 +294,6 @@ class LifeCore:
     def wake_context(self, invocation):
         if self.runtime.agents.is_main(invocation.agent_id):
             self.sync_routine(datetime.now(ZONE))
-            invocation.inject_context(PRIVATE_AFFECT, source=self.id, category='requirement', role='user')
         pending = self.state.get('pending')
         if not self.activity_matches(invocation, pending):
             return

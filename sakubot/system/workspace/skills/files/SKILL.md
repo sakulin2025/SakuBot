@@ -42,3 +42,5 @@ workspace_read 同时提供 content 原文与 numbered_content 行号视图（�
 所有修改块相对于同一份文件；框架在当前文件唯一匹配每个 old，支持其他位置变化和行号漂移。验证所有修改块无冲突、无重叠后一次写入，返回 matched_line、shifted 和新版本。添加内容时把相邻原文包含在 old/new 中作为锚点；删除内容时 new 为空。多处匹配请扩大 old 的上下文，不根据过期行号猜测。
 
 附件交付：workspace_publish(path, kind="auto", send=true) 发布共享工作空间文件；主 Agent 默认同时发送到主对话，协作 Agent 返回附件元数据交给主 Agent，URL有效7天，不删除原文件。不要把容器本地路径当 NapCat 或浏览器可访问的 URL。
+
+处理工作空间文件时，可先用 workspace_read 读取根目录 AGENTS.md 中的约定。

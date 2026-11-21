@@ -26,7 +26,10 @@ self.affect.update('mood', 72, note='和主人聊得愉快')         # by = plug
 self.affect.set_text('thought', '想读完那篇关于潮汐的文章')
 self.affect.read()      # all dimensions merged with declarations
 self.affect.history('mood', limit=50)
+self.affect.context_provider(lambda: '【附加状态】\n当前状态说明')  # optional, see below
 ```
+
+`context_provider` registers a synchronous callable owned by the plugin. On every main-agent request the service calls it and appends its non-empty return value to the same transient message as the affect values; exceptions are ignored. The provider is withdrawn when the plugin unloads. It should return short plain text and must not perform I/O or model calls.
 
 `update`/`set_text` are no-ops when the content is unchanged. Each effective change emits `affect.changed.<dimension>`: numeric changes carry `{value, previous, note}`, text changes carry `{text, previous_text}`, plus `{dimension, title, by, at}`. Clearing emits the same event with the new value/text null.
 
@@ -36,7 +39,9 @@ System capability `affect` registers `affect_report` (audience: main only). Stat
 
 ## Wake environment
 
-The framework sends a transient user message titled `【此刻的内在状态】` immediately before the active turn. Numeric dimensions show values and ranges, and text slots and notes are labeled separately. The opening block stays fixed within the wake. When a value changes before a later model request, the framework appends an updated block after the completed tool batch. These blocks stay out of persistent chat history. Legacy environment templates that reference `affect.summary` still load, and the old field now renders empty. Customized templates are preserved.
+The framework sends one transient user message titled `【此刻的内在状态】` immediately before the active turn. Numeric dimensions show values and ranges, and text slots and notes are labeled separately. The same message ends with a fixed confidentiality line: the scores are the agent's own subjective state, must not be disclosed to anyone (including the owner), and may be expressed as feelings without quoting numbers.
+
+Plugin-provided sections, such as `【作息状态】` while the virtual-life schedule says the agent is asleep, are appended inside this same message rather than injected separately. The opening block stays fixed within the wake. When a value or provider text changes before a later model request, the framework appends an updated block after the completed tool batch. These blocks stay out of persistent chat history. Legacy environment templates that reference `affect.summary` still load, and the old field now renders empty. Customized templates are preserved.
 
 ## Console API and UI
 

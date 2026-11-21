@@ -4,6 +4,7 @@ import time
 
 from .store import encode
 from .wake_content import normalize_legacy_message
+from .wake_routing import is_source_notice, notice_message
 
 
 def next_position(store):
@@ -16,8 +17,7 @@ def recorded_messages(runtime, event):
         saved = {'after': saved}
     if 'active' in saved:
         return [*saved.get('before', []), *saved['active'], *saved.get('after', [])]
-    from .wake_routing import notice_message
-    notice = notice_message(event)
+    notice = notice_message(event) if runtime.config.settings.conversation.source_change_enabled else None
     notices = [notice] if notice and not notice.get('_temporary') else []
     return [*saved.get('before', []), *notices, runtime.main_event_message(event), *saved.get('after', [])]
 
@@ -64,9 +64,11 @@ def load(runtime, exclude_event_id=0):
           AND (e.kind!='wake' OR e.status NOT IN ('pending','running','cancelled','expired'))
         ORDER BY t.position
     """, (memo.get('position', 0), memo['cutoff'], exclude_event_id))
+    show_source_notices = runtime.config.settings.conversation.source_change_enabled
     messages = [
         {**normalize_legacy_message(row), '_event_id': row.get('_event_id', entry['event_id']), '_history_position': entry['position']}
         for entry in rows for row in json.loads(entry['messages']).get('active', [])
+        if show_source_notices or not is_source_notice(row)
     ]
     return memo, messages
 
@@ -79,7 +81,7 @@ def turn_messages(messages, invocation):
     # Before the wake marker, only pending persistent injections belong to this
     # turn. Earlier prompt rows already have their own positions.
     return [
-        {key: value for key, value in row.items() if not key.startswith('_') or key in ('_event_id', '_summary')}
+        {key: value for key, value in row.items() if not key.startswith('_') or key in ('_event_id', '_summary', '_source_notice')}
         for row in [*pending, *messages[active:]]
         if row.get('role') in ('user', 'assistant', 'tool') and not row.get('_temporary')
     ]

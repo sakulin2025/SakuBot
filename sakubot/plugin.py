@@ -98,6 +98,7 @@ class Plugin:
         return {"available": True, "reason": ""}
 
     def prompt_context(self, invocation):
+        """Legacy compatibility hook. The runtime does not collect it."""
         return ''
 
     def onboarding(self):

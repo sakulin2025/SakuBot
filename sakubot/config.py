@@ -89,7 +89,7 @@ class ConversationSettings(BaseModel):
     wake_insertion: Literal['queue', 'next_boundary', 'same_source_boundary'] = 'queue'
     same_source_priority: bool = False
     untrusted_source_template: str = RISK_DEFAULT
-    source_change_enabled: bool = True
+    source_change_enabled: bool = False
     source_change_mode: Literal['context', 'temporary'] = 'context'
     source_change_template: str = CHANGE_DEFAULT
 
@@ -168,10 +168,8 @@ class Settings(BaseModel):
     @field_validator("wake_prompt_template")
     @classmethod
     def wake_prompt_valid(cls, value):
-        from .wake_prompt import LEGACY_AFFECT_DEFAULT, rename_delivery_tools
-        if isinstance(value, str) and rename_delivery_tools(value) == LEGACY_AFFECT_DEFAULT:
-            value = DEFAULT_WAKE_PROMPT
-        return validate_template(value)
+        from .wake_prompt import validate_environment_template
+        return validate_environment_template(value)
 
     progress_reminder: ProgressReminderSettings = Field(default_factory=ProgressReminderSettings)
     request_retry: RequestRetrySettings = Field(default_factory=RequestRetrySettings)

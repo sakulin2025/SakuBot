@@ -322,7 +322,7 @@ def save_records(self, records):
 
 可选的同步 `context(self, invocation)` 能返回主 Agent 提示词中的插件上下文。它按人格可见插件筛选，整体有长度截断，应保持短小；不要返回协程或大列表。协作 Agent 的 `wake()` 不会自动调用此钩子，需要显式 `context=` 或 `inject()`。
 
-平台插件自行归档普通外部消息，不要额外 emit context。平台通知和过程状态保留在插件状态或日志，通过查询工具按需读取。`context()`、`prompt_context()` 不应自动请求远端、注入设备目录、天气观测或后台历史；只放简短能力提示及用户明确要求常驻的内容。`emit('context', ...)` 本身就是显式写入主上下文，不能用作普通日志；`wake` 只用于用户配置的触发条件或当前任务确需处理的结果、求助。通知默认 `include_context=False`。已标记 `exclude_main` 或 `exclude_context` 的历史记录不进入主模型提示词或压缩摘要，仍可通过查询工具主动检索。
+平台插件自行归档普通外部消息，不要额外 emit context。平台通知和过程状态保留在插件状态或日志，通过查询工具按需读取。`context()`、`prompt_context()` 不应自动请求远端、注入设备目录、天气观测或后台历史；工具用法放在函数描述、插件开发文档或技能里。`emit('context', ...)` 本身就是显式写入主上下文，不能用作普通日志；`wake` 只用于用户配置的触发条件或当前任务确需处理的结果、求助。通知默认 `include_context=False`。已标记 `exclude_main` 或 `exclude_context` 的历史记录不进入主模型提示词或压缩摘要，仍可通过查询工具主动检索。
 
 ## 10. 管理 API 与可视化页面
 
@@ -488,7 +488,7 @@ self.remove_skill("example")
 
 包插件 `skills/*/SKILL.md` 在加载时自动发现；显式注册优先。单文件插件可通过 self.skill 显式注册目录。插件卸载后自动撤销，重新加载会重新发现；运行中可显式增删声明。技能描述沿用人格对所属插件的可见性，独立 local 技能在 Skills 插件可见时可用。
 
-Skills 插件的工具让模型按需读取正文与参考文件。主 Agent 与协作 Agent 每次模型请求前刷新工作空间约定和技能索引；Skill 正文不会全部常驻上下文。管理页只提供查看，没有编辑或删除接口。
+Skills 插件的工具让模型按需读取正文与参考文件。工作空间约定、技能索引和 Skill 正文均按需读取。管理页只提供查看，没有编辑或删除接口。
 
 SDK 新增 `host.upload(path, file)`（PUT 原始文件）与 `host.download(path, filename)`，自动带宿主管理凭据。详见 [工作空间和 Skill](workspace-skills.md)。
 
@@ -624,7 +624,7 @@ agent.with_plugins(['workspace', 'skills'])
 
 平台连接、协议消息解析和配置文件由平台插件持有。`self.data_dir` 指向 `data/plugin_data/<plugin_id>`，可通过 `self.runtime.config.atomic(path, content)` 原子保存插件配置；核心 `/api/config` 不包含平台地址、账号或 token。
 
-`wake_context(invocation)` 支持同步或异步。在启用、可用且对该 Agent 可见时，本轮首次组装会收集插件资料。通过 `invocation.inject_context(..., role='user', category='data')` 提供账号、工作区约定或状态，供当前任务使用。钩子返回的文字作为用户角色的本轮环境，旧版 `prompt_context(invocation)` 返回的使用说明作为用户角色的本轮引导。技能目录通过 `skill_list` 按需检索。
+`wake_context(invocation)` 是同步或异步生命周期钩子，运行于该插件可见且可用的轮次。返回值不会被自动注入。确需模型知道与本轮事件直接相关的状态时，先判断事件来源、范围和必要条件，再通过 `invocation.inject_context(..., role="user", category="data")` 明确附加。通用用法、目录约定、全量设备目录和背景说明使用工具或技能按需读取。
 
 `onboarding()` 返回可选的主导览建议列表，条目字段为 key、title、icon、path、completed。path 应引用自己通过 `page()` 声明的页面；建议随插件卸载移除。主导览只显示模型和主会话；插件建议不作为初始化步骤。
 
@@ -690,7 +690,7 @@ class Extension(Plugin):
 
 本轮实践、修正和剩余限制：[外部插件开发体验](extension-development-experience.md)。
 
-`prompt_context(invocation)` 是与现有插件兼容的本轮资料钩子。新插件优先使用 `wake_context(invocation)`，将变化的时间、状态、账号和资料列在本轮用户消息中。两个钩子只为可见、可用插件执行，异常单独记录。耗时请求应由插件客户端设置超时。
+`prompt_context(invocation)` 为旧插件保留接口兼容，运行时不再调用。调用 `wake_context` 做生命周期处理时，遵循按需注入规则。
 
 ### 页面图像观察
 
@@ -754,9 +754,9 @@ class Extension(Plugin):
 
 ### 主智能体环境模板
 
-运行设置的 `wake_prompt_template` 负责主智能体的本轮环境用户消息。`time.now` 固定为该轮开始时间。响应源与 `response.send_result_to_source` 等状态变化时，框架追加新环境，已经提交的版本在本轮原位保留。环境由最新状态定义。渲染结果留在本次运行追踪的 `temporary_contexts` 中。
+运行设置的 `wake_prompt_template` 默认留空。显式填写后才渲染主智能体的本轮环境消息。渲染结果变化时追加更新并保留本轮追踪。会话路由与投递由框架执行，可用 `wake_event_info` 或 `message_sources` 按需查询。
 
-插件仍通过 `wake_context`、`inject_context` 和唤醒时的 `temporary_context` 提供专属要求或资料，不应将插件要求改为依赖全局模板。全局模板使用 `environment` 分类，专属 `requirement` 与 `reminder` 仍按原顺序注入。模板错误会记录 `wake_prompt.failed` 并回退默认模板，不中断对话。
+插件仍通过 `wake_context`、`inject_context` 和唤醒时的 `temporary_context` 提供专属要求或资料，不应将插件要求改为依赖全局模板。全局模板使用 `environment` 分类，专属 `requirement` 与 `reminder` 仍按原顺序注入。模板错误会记录 `wake_prompt.failed`，该次跳过模板注入。
 
 插件可在主会话消息的 `meta` 中提供通用身份字段：
 
@@ -780,7 +780,7 @@ QQ 的 `main_sessions` 为 `{type: "group" | "private", number: "数字号码"}`
 
 运行设置支持 `queue`、`next_boundary`、`same_source_boundary`。最后一种只用于主智能体：新消息先留在当前运行的候选队列，安全点须与当时正在处理的会话源相同才可吸收，异源保持排队。吸收按待处理消息到达顺序取连续前缀，不跳过排队消息或异源边界去抽取后面的同源消息。不同 QQ 群/私聊、Mattermost 频道和网页分别视为不同源。`next_boundary` 仍可接受其他来源，但一次吸收批次只包含相邻的同源消息，消息正文也不跨源合并。
 
-`conversation.source_change_enabled` 控制源变更提醒；`source_change_mode` 为 `context`（默认）或 `temporary`；`source_change_template` 为 Jinja 模板。除本轮环境变量外，提供 `previous_source.id/name/available` 与 `current_source.id/name/available`。只在实际变更时渲染，不另建 wake、不自动发送通知；上下文模式持久保留，临时模式仅本轮有效。提醒不会改变本轮 `send_result_to_source`。
+`conversation.source_change_enabled` 控制源变更提醒，默认关闭；`source_change_mode` 为 `context`（默认）或 `temporary`；`source_change_template` 为 Jinja 模板。除本轮环境变量外，提供 `previous_source.id/name/available` 与 `current_source.id/name/available`。只在实际变更时渲染，不另建 wake、不自动发送通知；上下文模式持久保留，临时模式仅本轮有效。提醒不会改变本轮 `send_result_to_source`。
 
 `conversation.same_source_priority` 默认关闭，仅在 `wake_insertion="same_source_boundary"` 时生效。开启后，可跳过异源队列项，吸收属于当前运行、同一会话源且已标记安全点插入的所有待处理消息，按到达顺序插入；异源事件保留原队列状态和顺序。普通显式排队消息及旧运行的插入请求不会被提升。关闭时仍只处理相邻同源前缀。
 

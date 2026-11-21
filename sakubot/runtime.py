@@ -316,19 +316,12 @@ class Runtime:
             if plugin.id not in visible:
                 continue
             callback = getattr(plugin, 'wake_context', None)
+            if not callback:
+                continue
             try:
-                capability = plugin.prompt_context(inv)
-                if inspect.isawaitable(capability):
-                    capability = await capability
-                if capability:
-                    inv.inject_context('【' + plugin.id + ' 使用说明】\n' + capability,
-                                       source=plugin.id, category='guidance', role='user')
-                if callback:
-                    value = callback(inv)
-                    if inspect.isawaitable(value):
-                        value = await value
-                    if value:
-                        inv.inject_context(value, source=plugin.id, category='environment', role='user')
+                result = callback(inv)
+                if inspect.isawaitable(result):
+                    await result
             except Exception as exc:
                 self.store.log('warning', plugin.id, 'plugin.wake_context.failed', run_id=inv.run_id, data={'error': type(exc).__name__})
 
@@ -341,7 +334,7 @@ class Runtime:
         metadata = json.loads(event['meta'])
         from .wake_routing import notice_message
         from .wake_content import legacy_automation_observation
-        notice = notice_message(event)
+        notice = notice_message(event) if self.config.settings.conversation.source_change_enabled else None
         result = [notice] if notice else []
         for item in [*metadata.get('history_context', []), *metadata.get('injected_context', [])]:
             if isinstance(item, dict) and item.get('role') in ('user', 'assistant') and isinstance(item.get('content'), str):
@@ -483,25 +476,19 @@ class Runtime:
     def prompt_environment(self, inv):
         if not self.agents.is_main(inv.agent_id):
             return []
-        from .reply_location import describe
-        from .wake_prompt import DEFAULT, context, render
-
-        variables = context(self, inv)
-        try:
-            rendered = render(inv.metadata["_model_settings"].wake_prompt_template, variables)
-        except ValueError as exc:
-            self.store.log('warning', 'framework', 'wake_prompt.failed', run_id=inv.run_id,
-                           data={'error': str(exc)[:500]})
-            rendered = render(DEFAULT, variables)
-        return [
-            injection(content, source=source, category=category, role='user')
-            for source, category, content in (
-                ('framework.affect', 'data', self.affect.prompt_data()),
-                ('framework.wake_prompt', 'environment', rendered),
-                ('framework.reply_location', 'environment', describe(self, inv)),
-            )
-            if content
-        ]
+        affect = self.affect.prompt_data()
+        rows = [injection(affect, source='framework.affect', category='data', role='user')] if affect else []
+        template = inv.metadata["_model_settings"].wake_prompt_template
+        if template:
+            from .wake_prompt import context, render
+            try:
+                rendered = render(template, context(self, inv))
+                if rendered:
+                    rows.append(injection(rendered, source='framework.wake_prompt', category='environment', role='user'))
+            except ValueError as exc:
+                self.store.log('warning', 'framework', 'wake_prompt.failed', run_id=inv.run_id,
+                               data={'error': str(exc)[:500]})
+        return rows
 
     async def agent_loop(self, messages, inv, *, lightweight=False, max_steps=None):
         self.prepare_agent(inv)

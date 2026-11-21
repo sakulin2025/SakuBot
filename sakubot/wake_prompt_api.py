@@ -1,7 +1,7 @@
 """Configuration metadata and side-effect-free wake environment preview."""
 from fastapi import Depends, Request
 
-from .wake_prompt import DEFAULT, VARIABLES, CHANGE_DEFAULT, CHANGE_VARIABLES, RISK_DEFAULT, preview_context, render
+from .wake_prompt import DEFAULT, VARIABLES, CHANGE_DEFAULT, CHANGE_VARIABLES, RISK_DEFAULT, preview_context, render, validate_environment_template
 
 
 def register_wake_prompt_api(app, authorize, runtime):
@@ -23,8 +23,13 @@ def register_wake_prompt_api(app, authorize, runtime):
         kind = data.get('kind', 'environment')
         if kind not in ('environment', 'source_change', 'source_risk'):
             raise ValueError('模板类型无效')
+        template = data['template']
+        if kind == 'environment':
+            template = validate_environment_template(template)
+            if not template:
+                return {'text': ''}
         variables = preview_context(runtime)
         if kind == 'source_change':
             current = variables['conversation']['current'] or {'id': '', 'name': '未选择', 'available': False, 'trusted': False}
             variables.update(previous_source={'id': '', 'name': '未选择', 'available': False, 'trusted': False}, current_source=current)
-        return {'text': render(data['template'], variables, source_change=kind == 'source_change')}
+        return {'text': render(template, variables, source_change=kind == 'source_change')}

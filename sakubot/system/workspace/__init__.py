@@ -45,16 +45,6 @@ class Extension(Plugin):
         self.api('upload', self.upload, methods=('PUT',))
         self.api('download', self.download)
 
-    def wake_context(self, invocation):
-        try:
-            guide = self.workspace.path('AGENTS.md')
-            with guide.open('r', encoding='utf-8') as stream:
-                content = stream.read(8000)
-        except (OSError, ValueError, UnicodeError):
-            return
-        if content.strip():
-            invocation.inject_context('【工作空间约定】\n' + content, source=self.id, category='data', role='user')
-
     async def publish_file(self, invocation, args) :
         artifact=self.artifact(self.workspace.path(args['path'],allow_root=False),args.get('name') or None)
         kind=args.get('kind','auto')

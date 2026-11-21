@@ -59,7 +59,8 @@ class FailedRequests:
         trace=json.loads(row['trace'])
         messages=copy.deepcopy(trace.get('messages',[]))
         if not messages:raise ValueError('原失败请求没有可恢复上下文')
-        from .prompt_policy import header_message
+        from .prompt_policy import header_message, retired_wake_note
+        from .wake_routing import is_source_notice
         from .wake_content import LEGACY_AUTOMATION_PREFIXES, normalize_legacy_message
 
         regenerated = {'framework.wake_prompt', 'framework.reply_location', 'framework.affect'}
@@ -67,7 +68,9 @@ class FailedRequests:
         def obsolete(item):
             content = item.get('content')
             source = item.get('_injection', {}).get('source')
-            return (source in regenerated or (isinstance(content, str) and (
+            return (source in regenerated or retired_wake_note(item)
+                    or (not self.runtime.config.settings.conversation.source_change_enabled and is_source_notice(item))
+                    or (isinstance(content, str) and (
                 content.startswith(('【QQ 账号资料】', '插件状态资料，供本轮参考。'))
                 or (item.get('_temporary') and any(prefix in content for prefix in LEGACY_AUTOMATION_PREFIXES))
             )))

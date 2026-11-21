@@ -58,7 +58,7 @@ const routing = reactive<{ mode: 'intelligent'; targets: string[]; tool_events: 
   wake_insertion: 'queue',
   same_source_priority: false,
   untrusted_source_template: '',
-  source_change_enabled: true,
+  source_change_enabled: false,
   source_change_mode: 'context',
   source_change_template: '',
 })

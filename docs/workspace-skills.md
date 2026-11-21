@@ -67,7 +67,7 @@ self.remove_skill("example")
 
 ## 模型加载
 
-每次模型请求前，框架为所有 Agent 刷新人格可见的工作空间约定和 Skill 索引。工作空间约定最多读取 AGENTS.md 前 8000 字符。技能索引最多约 16000 字符，描述各截取前 400 字符；数量较大时用 skill_list 搜索分页。
+工作空间约定按需读取。开始涉及工作空间文件的任务时，可用 `workspace_read(path="AGENTS.md")` 了解约定。通过 `skill_list` 发现所需技能，再用 `skill_read` 读取正文和引用资料。
 
 - skill_list(query?, offset=0, limit=50)：当前人格可见技能，最多 100 条一页。
 - skill_read(id)：完整 SKILL.md、元数据与附属文件索引（最多 500 项）。

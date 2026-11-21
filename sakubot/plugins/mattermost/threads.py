@@ -8,12 +8,6 @@ from .tools import identifier
 
 
 class Threads:
-    def reply_context_prompt(self, context):
-        if context.get('root_id'):
-            return ('当前回复位置是 Mattermost 话题。自动回复和未指定 thread_id 的 mattermost_send 会跟随当前话题。'
-                    '可用 wake_event_info 查询根消息 ID，将 thread_id 设为空字符串可单次发送到频道主消息流。')
-        return '当前回复位置是 Mattermost 频道主消息流。' if context.get('kind') == 'mattermost_channel' else ''
-
     @staticmethod
     def root_message_details(root):
         if not root or not root.get('available'):
