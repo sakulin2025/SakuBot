@@ -44,9 +44,11 @@ class Operations:
     def list(self, limit=100):
         return [self.get(row['id']) for row in self.store.rows('SELECT id FROM system_operations ORDER BY created DESC LIMIT ?', (limit,))]
 
-    def update(self, identifier, status, *, result=None, error=''):
-        self.store.execute('UPDATE system_operations SET status=?,updated=?,result=?,error=? WHERE id=?',
-            (status, time.time(), encode(result or {}), error[:1000], identifier))
+    def update(self, identifier, status, *, result=None, error='', context=None):
+        self.store.execute('''UPDATE system_operations
+            SET status=?,updated=?,result=?,error=?,context=coalesce(?,context) WHERE id=?''',
+            (status, time.time(), encode(result or {}), error[:1000],
+             encode(context) if context is not None else None, identifier))
 
     def log(self, identifier, message):
         self.store.execute('UPDATE system_operations SET logs=substr(logs || ?,-30000),updated=? WHERE id=?',

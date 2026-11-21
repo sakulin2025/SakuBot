@@ -44,25 +44,32 @@ class Restart:
 
     async def recover(self):
         accepted = os.environ.get('SAKUBOT_RESTART_OPERATION', '')
-        rows=self.runtime.store.rows("""SELECT id FROM system_operations WHERE action='system.restart' AND boot_id<>?
-            AND (status='restarting' OR (id=? AND status<>'done') OR json_extract(context,'$.resume_pending')=1)""",
-            (self.control.boot_id, accepted))
+        rows = self.runtime.store.rows('''SELECT id FROM system_operations
+            WHERE action='system.restart' AND boot_id<>? AND (
+                status='restarting' OR (id=? AND status<>'done')
+                OR json_extract(context,'$.resume_pending')=1
+                OR json_extract(result,'$.resume_pending')=1
+            )''', (self.control.boot_id, accepted))
         for row in rows:
-            op=self.control.operations.get(row['id'],private=True)
-            data=op['payload']
-            resume=data.get('resume')
-            if op['status']!='done':
-                self.control.operations.update(op['id'],'done',result={'restarted':True,'resumed':False,'resume_pending':bool(resume),'boot_id':self.control.boot_id})
-                self.runtime.store.execute("UPDATE system_operations SET context=json_set(context,'$.resume_pending',json(?)) WHERE id=?",('true' if resume else 'false',op['id']))
-                self.runtime.store.log('info','control','system.restart.completed',data={'operation_id':op['id']})
+            op = self.control.operations.get(row['id'], private=True)
+            data = op['payload']
+            resume = data.get('resume')
+            result = {'restarted': True, 'resumed': False,
+                      'resume_pending': bool(resume), 'boot_id': self.control.boot_id}
+            if op['status'] != 'done':
+                self.control.operations.update(op['id'], 'done', result=result,
+                    context={**op['context'], 'resume_pending': bool(resume)})
+                self.runtime.store.log('info', 'control', 'system.restart.completed', data={'operation_id': op['id']})
             if not resume or not self.runtime.config.settings.ready():
                 continue
-            await self.runtime.emit('wake','system_control',
-                resume, uid='system-restart-resume:' + op['id'],
+            # The stable UID makes replay safe if the wake was stored before recovery was interrupted.
+            await self.runtime.emit('wake', 'system_control', resume,
+                uid='system-restart-resume:' + op['id'],
                 wake_details='系统已重启。请先检查实际状态，再继续目标。结果不确定的操作需要核实。',
                 meta={'management_operation': op['id'], 'resumed_after_restart': True,
                       'restart_reason': data.get('reason', ''), 'restart_progress': data.get('progress', ''),
                       'resume_conversation_source': op['context'].get('resume_conversation_source', '')},
-                send_result_to_source=data.get('send_result_to_source',True))
-            self.runtime.store.execute("UPDATE system_operations SET context=json_set(context,'$.resume_pending',json('false')) WHERE id=?",(op['id'],))
-            self.control.operations.update(op['id'],'done',result={'restarted':True,'resumed':True,'resume_pending':False,'boot_id':self.control.boot_id})
+                send_result_to_source=data.get('send_result_to_source', True))
+            self.control.operations.update(op['id'], 'done',
+                result={**result, 'resumed': True, 'resume_pending': False},
+                context={**op['context'], 'resume_pending': False})
