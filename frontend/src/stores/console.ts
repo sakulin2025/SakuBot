@@ -30,6 +30,7 @@ export const useConsole = defineStore('console', () => {
   })
   const agentRevision = ref('')
   const revision = ref('')
+  let setupRevision: string | undefined
   const saving = ref(false)
   const notice = ref<{ text: string; error: boolean } | null>(null)
   let toastTimer: ReturnType<typeof setTimeout>
@@ -58,20 +59,30 @@ export const useConsole = defineStore('console', () => {
     clearTimeout(toastTimer)
     toastTimer = setTimeout(() => (notice.value = null), 3500)
   }
-  function refreshStatus() {
-    return single('status', async generation => {
+  async function refreshStatus(refreshCatalogs = false) {
+    const generation = epoch
+    await single('status', async generation => {
       const data = await api<Status>('status')
       if (generation !== epoch) return
       status.value = data
       if (config.value) config.value.enabled = data.enabled
       agents.value = agents.value.map(agent => ({ ...agent, ...data.agent_states?.[agent.id] }))
       plugins.value = plugins.value.map(plugin => ({ ...plugin, ...data.plugin_states?.[plugin.name] }))
-      const updates: Promise<unknown>[] = []
-      if (data.registry_revision !== revision.value) {
-        updates.push(refreshRegistry(), api<Setup>('setup').then(value => { if (generation === epoch) setup.value = value }))
-      }
-      if (data.agents_revision !== agentRevision.value) updates.push(refreshAgents())
-      await Promise.all(updates)
+    })
+    const data = status.value
+    if (generation !== epoch || !data) return
+    const updates: Promise<void>[] = []
+    if (refreshCatalogs || data.registry_revision !== revision.value) updates.push(refreshRegistry())
+    if (refreshCatalogs || data.registry_revision !== setupRevision) updates.push(refreshSetup(data.registry_revision))
+    if (refreshCatalogs || data.agents_revision !== agentRevision.value) updates.push(refreshAgents())
+    await Promise.all(updates)
+  }
+  function refreshSetup(registryRevision: string) {
+    return single('setup', async generation => {
+      const data = await api<Setup>('setup')
+      if (generation !== epoch) return
+      setup.value = data
+      setupRevision = registryRevision
     })
   }
   function refreshAgents() {
@@ -98,13 +109,11 @@ export const useConsole = defineStore('console', () => {
   }
   function refresh() {
     return single('refresh', async generation => {
-      const [, settings, onboarding, people] = await Promise.all([
-        refreshStatus(), api<Configuration>('config'), api<Setup>('setup'), api<Persona[]>('personas'),
-        refreshRegistry(), refreshAgents(),
+      const [, settings, people] = await Promise.all([
+        refreshStatus(true), api<Configuration>('config'), api<Persona[]>('personas'),
       ])
       if (generation !== epoch) return
       config.value = settings
-      setup.value = onboarding
       personas.value = people
     })
   }
@@ -143,6 +152,7 @@ export const useConsole = defineStore('console', () => {
     status.value = null
     config.value = null
     setup.value = null
+    setupRevision = undefined
     pages.value = []
     plugins.value = []
     personas.value = []

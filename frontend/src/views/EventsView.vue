@@ -27,6 +27,7 @@ const selectedRun = ref<{ trace: string; status: string } | null>(null)
 const detailBusy = ref(false)
 const requestView = ref<'visual' | 'json'>('visual')
 const modelInputOpen = ref(false)
+const openRequests = ref<Record<number, boolean>>({})
 let listRequest: AbortController | undefined
 let detailRequest: AbortController | undefined
 const asObject = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -144,12 +145,16 @@ async function inspect(event: EventRecord) {
   selected.value = event
   requestView.value = 'visual'
   modelInputOpen.value = false
+  openRequests.value = {}
   selectedRun.value = null
   detailBusy.value = !!event.run_id
   if (!event.run_id) return
   try {
     const result = await api<{ trace: string; status: string }>('runs/' + encodeURIComponent(event.run_id), { signal: request.signal })
-    if (detailRequest === request && !request.signal.aborted) selectedRun.value = result
+    if (detailRequest === request && !request.signal.aborted) {
+      selectedRun.value = result
+      if (requests.value.length) openRequests.value[requests.value.length - 1] = true
+    }
   } catch {
     if (!request.signal.aborted) store.toast('加载详情失败', true)
   } finally {
@@ -340,10 +345,10 @@ onBeforeUnmount(() => {
           <SButton class="tab" :class="{ active: requestView === 'visual' }" @click="requestView = 'visual'">可视化</SButton>
           <SButton class="tab" :class="{ active: requestView === 'json' }" @click="requestView = 'json'">JSON</SButton>
         </div>
-        <details v-for="(request, index) in requests" :key="index" class="request-detail" :open="index === requests.length - 1">
+        <details v-for="(request, index) in requests" :key="index" class="request-detail" :open="!!openRequests[index]" @toggle="openRequests[index] = ($event.target as HTMLDetailsElement).open">
           <summary>API 请求体 · 第 {{ request.step }} 轮{{ request.attempt ? ` · 重试 ${request.attempt}` : '' }}</summary>
-          <pre v-if="requestView === 'json'" class="json-block">{{ JSON.stringify(request.body, null, 2) }}</pre>
-          <div v-else class="request-visual">
+          <pre v-if="openRequests[index] && requestView === 'json'" class="json-block">{{ JSON.stringify(request.body, null, 2) }}</pre>
+          <div v-else-if="openRequests[index]" class="request-visual">
             <section v-if="request.prefix" class="request-section">
               <strong>请求前缀</strong>
               <RequestPrefixSummary :comparison="request.prefix" />
