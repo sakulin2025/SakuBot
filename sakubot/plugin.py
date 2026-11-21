@@ -180,8 +180,9 @@ class Plugin:
         return self.runtime.scripts.sources.declare(self.id, identifier, name, parameters, event_schema,
             id_description=id_description, subscribe=subscribe, options=options, match=match, validate=validate, legacy_ids=legacy_ids)
 
-    async def emit_trigger(self, identifier, payload, *, uid=None):
-        return await self.runtime.scripts.sources.emit(self.id, identifier, payload, uid=uid)
+    async def emit_trigger(self, identifier, payload, *, uid=None, retry_on_full=False):
+        return await self.runtime.scripts.sources.emit(
+            self.id, identifier, payload, uid=uid, retry_on_full=retry_on_full)
 
     def publish_trigger(self, identifier, payload, *, uid=None):
         return self.runtime.scripts.spawn(self.emit_trigger(identifier, payload, uid=uid))

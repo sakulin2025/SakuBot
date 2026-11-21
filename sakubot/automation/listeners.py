@@ -6,6 +6,7 @@ import uuid
 from fnmatch import fnmatchcase
 
 from . import wake
+from .events import TriggerQueueFull
 
 
 class Listeners:
@@ -94,15 +95,14 @@ class Listeners:
         return [{**row,'id':self.binding_id(row),'target_kind':'listener','enabled':True,'eligible':True,'available':True}
                 for row in self.records().values() if self.active(row)]
 
-    def dispatch(self,source,payload,uid,subscription):
+    def dispatch(self, source, payload, uid, subscription, *, retry_on_full=False):
         results=[]
         blocked=False
+        deferred = None
         records=self.records()
         changed=False
         for row in records.values():
             if not fnmatchcase(source,row['source']):continue
-            params=row['source_params']
-            if not self.service.sources.matches(row['source'],payload,params,subscription=subscription if params==subscription else None):continue
             execution_uid='listener:'+row['id']+':'+row['generation']+':'+hashlib.sha256((source+'\0'+str(uid)).encode()).hexdigest()
             previous=self.store.one('SELECT id,status FROM automation_runs WHERE uid=?',(execution_uid,))
             if previous:
@@ -110,9 +110,21 @@ class Listeners:
                 blocked=blocked or row['block_scripts']
                 continue
             if not self.active(row):continue
-            event={'id':uid,'source':source,'at':time.time(),'data':payload}
-            binding={**row,'id':self.binding_id(row),'target_kind':'wake','temporary_listener':True}
-            result=wake.enqueue(self.service,binding,event,execution_uid)
+            try:
+                params = row['source_params']
+                if not self.service.sources.matches(source, payload, params, subscription=subscription if params == subscription else None):
+                    continue
+                event = {'id': uid, 'source': source, 'at': time.time(), 'data': payload}
+                binding = {**row, 'id': self.binding_id(row), 'target_kind': 'wake', 'temporary_listener': True}
+                result = wake.enqueue(self.service, binding, event, execution_uid)
+            except Exception as exc:
+                if retry_on_full and isinstance(exc, TriggerQueueFull):
+                    deferred = exc
+                    continue
+                error = str(exc)[:300] if isinstance(exc, (ValueError, RuntimeError)) else type(exc).__name__
+                self.store.log('error', 'scripts', 'listener.dispatch.failed',
+                               data={'listener_id': row['id'], 'source': source, 'error': error})
+                continue
             results.append({**result,'listener_id':row['id']})
             blocked=blocked or row['block_scripts']
             if row['once']:
@@ -121,4 +133,4 @@ class Listeners:
                 changed=True
             self.store.log('info','scripts','listener.triggered',data={'listener_id':row['id'],'source':source,'blocked_scripts':row['block_scripts']})
         if changed:self.store.kv_set('automation:listeners',records)
-        return results,blocked
+        return results, blocked, deferred

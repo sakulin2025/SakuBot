@@ -1,12 +1,21 @@
 """Persistent plugin properties, validity, conditions and transactional change events."""
 import asyncio
-import copy
 import json
 import math
 import re
 import time
 import uuid
+from sakubot.automation.events import TRIGGER_MAX_BYTES
 from sakubot.store import encode
+
+
+_CHANGE_PREFIX = 'changed.'
+_STATE_ID = re.compile(r'[a-z][a-z0-9_]*\.[A-Za-z0-9_:-]+')
+
+
+def _valid_identifier(identifier):
+    return len(_CHANGE_PREFIX + identifier) <= 512 and _STATE_ID.fullmatch(identifier) is not None
+
 
 class States:
     def __init__(self,runtime):
@@ -16,9 +25,18 @@ class States:
         CREATE TABLE IF NOT EXISTS system_states(id TEXT PRIMARY KEY,owner TEXT NOT NULL,spec TEXT NOT NULL,value TEXT NOT NULL DEFAULT 'null',quality TEXT NOT NULL DEFAULT 'unknown',updated REAL NOT NULL DEFAULT 0,expires REAL NOT NULL DEFAULT 0,version INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 0,observed TEXT NOT NULL DEFAULT 'unavailable',metadata TEXT NOT NULL DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS system_state_history(seq INTEGER PRIMARY KEY,id TEXT NOT NULL,old_value TEXT NOT NULL,value TEXT NOT NULL,status TEXT NOT NULL,at REAL NOT NULL,by TEXT NOT NULL,metadata TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS state_history_id ON system_state_history(id,seq);
-        CREATE TABLE IF NOT EXISTS system_state_outbox(uid TEXT PRIMARY KEY,id TEXT NOT NULL,data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS system_state_outbox(
+          uid TEXT PRIMARY KEY,id TEXT NOT NULL,data TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,retry_at REAL DEFAULT 0);
         ''')
-        with self.db:self.db.execute('UPDATE system_states SET active=0')
+        columns = {row['name'] for row in self.db.execute('PRAGMA table_info(system_state_outbox)')}
+        with self.db:
+            if 'attempts' not in columns:
+                self.db.execute('ALTER TABLE system_state_outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
+            if 'retry_at' not in columns:
+                self.db.execute('ALTER TABLE system_state_outbox ADD COLUMN retry_at REAL DEFAULT 0')
+            self.db.execute('CREATE INDEX IF NOT EXISTS system_state_outbox_id ON system_state_outbox(id)')
+            self.db.execute('UPDATE system_states SET active=0')
         from .migration import migrate
         migrate(self)
 
@@ -41,7 +59,7 @@ class States:
 
     def declare(self,owner,key,name,*,type='string',values=None,access='readonly',minimum=None,maximum=None,description='',compute=None):
         identifier=owner+'.'+key
-        if not re.fullmatch(r'[a-z][a-z0-9_]*\.[A-Za-z0-9_:-]+',identifier):raise ValueError('状态ID须为插件ID.状态名')
+        if not _valid_identifier(identifier):raise ValueError('状态ID须为插件ID.状态名，且事件名称不得超过512字符')
         if type not in ('string','number','boolean','json') or access not in ('readonly','readwrite'):raise ValueError('状态类型或访问方式无效')
         old=self.db.execute('SELECT owner FROM system_states WHERE id=?',(identifier,)).fetchone()
         if values is not None and not isinstance(values,dict):raise ValueError('values须为字典')
@@ -98,7 +116,8 @@ class States:
                 self.db.execute('UPDATE system_states SET observed=? WHERE id=?',(row['status'],row['id']))
                 self.db.execute('INSERT INTO system_state_history(id,old_value,value,status,at,by,metadata) VALUES (?,?,?,?,?,?,?)',(row['id'],encode(payload['previous']),encode(row['value']),row['status'],payload['at'],by,encode(row['metadata'])))
                 if self._events_enabled:
-                    self.db.execute('INSERT INTO system_state_outbox VALUES (?,?,?)',(uuid.uuid4().hex,row['id'],encode(payload)))
+                    self.db.execute('INSERT INTO system_state_outbox(uid,id,data) VALUES (?,?,?)',
+                                    (uuid.uuid4().hex, row['id'], encode(payload)))
 
     def remove_owner(self,owner):
         self.declarations={k:v for k,v in self.declarations.items() if not k.startswith(owner+'.')}
@@ -116,16 +135,73 @@ class States:
             results.append({'state_id':rule['state_id'],'operator':rule['operator'],'expected':rule.get('value'),'value':row['value'],'status':row['status'],'matched':ok})
         return {'matched':not results or (all(r['matched'] for r in results) if mode=='all' else any(r['matched'] for r in results)),'items':results}
 
-    async def loop(self,plugin):
+    def outbox_payload(self, row):
+        if not _valid_identifier(row['id']):
+            raise ValueError('状态事件名称无效')
+        payload = json.loads(row['data'])
+        if not isinstance(payload, dict) or payload.get('id') != row['id']:
+            raise ValueError('状态事件数据无效')
+        if len(row['data'].encode()) <= TRIGGER_MAX_BYTES:
+            return payload
+
+        # Exact old and new values remain in history.
+        payload.pop('value', None)
+        payload.pop('previous', None)
+        payload['values_omitted'] = True
+        history = self.db.execute(
+            'SELECT seq FROM system_state_history WHERE id=? AND at=? ORDER BY seq DESC LIMIT 1',
+            (row['id'], payload.get('at'))).fetchone()
+        if history:
+            payload['history_seq'] = history['seq']
+        if len(encode(payload).encode()) > TRIGGER_MAX_BYTES:
+            raise ValueError('状态事件元数据超过投递上限')
+        return payload
+
+    def defer_outbox(self, row, error, *, terminal=False):
+        attempts = row['attempts'] + 1
+        retry_at = None if terminal else time.time() + min(300, 2 ** min(attempts, 9))
+        with self.db:
+            self.db.execute('UPDATE system_state_outbox SET attempts=?,retry_at=? WHERE uid=?',
+                            (attempts, retry_at, row['uid']))
+        self.runtime.store.log('error' if terminal else 'warning', 'states', 'state.outbox.failed',
+                               data={'state_id': row['id'], 'uid': row['uid'], 'attempts': attempts,
+                                     'retry_at': retry_at, 'error': str(error)[:300]})
+
+    async def flush_outbox(self, plugin):
+        now = time.time()
+        due = self.db.execute("""
+            SELECT current.* FROM system_state_outbox current
+            WHERE current.retry_at<=? AND NOT EXISTS (
+                SELECT 1 FROM system_state_outbox earlier
+                WHERE earlier.id=current.id AND earlier.rowid<current.rowid AND earlier.retry_at>?)
+            ORDER BY current.rowid LIMIT 100
+        """, (now, now)).fetchall()
+        blocked = set()
+        for row in due:
+            if not self._events_enabled or self.runtime.scripts.stopping:
+                break
+            if row['id'] in blocked:
+                continue
+            try:
+                payload = self.outbox_payload(row)
+            except (ValueError, TypeError) as exc:
+                self.defer_outbox(row, exc, terminal=True)
+                continue
+            try:
+                await plugin.emit_trigger(_CHANGE_PREFIX + row['id'], payload, uid=row['uid'], retry_on_full=True)
+            except Exception as exc:
+                self.defer_outbox(row, exc)
+                blocked.add(row['id'])
+            else:
+                with self.db:
+                    self.db.execute('DELETE FROM system_state_outbox WHERE uid=?', (row['uid'],))
+
+    async def loop(self, plugin):
         while True:
             if self._events_enabled:
                 self.refresh_computed()
                 self.reconcile()
-                for row in self.db.execute('SELECT * FROM system_state_outbox LIMIT 100').fetchall():
-                    if not self._events_enabled or self.runtime.scripts.stopping:
-                        break
-                    await plugin.emit_trigger('changed.'+row['id'],json.loads(row['data']),uid=row['uid'])
-                    with self.db:self.db.execute('DELETE FROM system_state_outbox WHERE uid=?',(row['uid'],))
+                await self.flush_outbox(plugin)
             await asyncio.sleep(1)
 
 class StateHandle:

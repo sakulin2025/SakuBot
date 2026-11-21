@@ -13,6 +13,7 @@ from .sources import Sources
 from .listeners import Listeners
 
 from .context import current_chain
+from .events import TriggerQueueFull, validate_event
 from .execution import Executor
 from . import wake
 
@@ -185,7 +186,6 @@ class Scripts:
         marker = key + '@' + script['version']
         if marker in chain:
             raise ValueError('已阻止同版本脚本循环触发；请先检查执行记录和程序')
-        from .events import validate_event
         event = event if event is not None else {'source':'manual','id':uuid.uuid4().hex,'at':time.time(),'data':{}}
         validate_event(event)
         payload = {'params':params,'event':event,
@@ -199,22 +199,34 @@ class Scripts:
             merged = self.runtime.store.kv_get('automation:merged:' + uid)
             if merged:
                 return {'id':merged,'duplicate':True}
-        pending = self.runtime.store.rows("SELECT id,status FROM automation_runs WHERE script_id=? AND status IN ('queued','running') ORDER BY queued",(key,))
-        if pending and binding and script['concurrency'] == 'skip':
-            return {'status':'skipped','active_id':pending[0]['id']}
-        if pending and binding and script['concurrency'] == 'merge':
-            queued = next((row for row in reversed(pending) if row['status']=='queued'),None)
-            if queued:
-                # Keep all preceding IDs deduplicated even after replacing the pending payload.
+            skipped = self.runtime.store.kv_get('automation:skipped:' + uid)
+            if skipped:
+                return {'status': 'skipped', 'active_id': skipped, 'duplicate': True}
+        store = self.runtime.store
+        pending = store.rows(
+            "SELECT id,status,binding_id FROM automation_runs WHERE script_id=? AND status IN ('queued','running') ORDER BY queued,id",
+            (key,))
+        if binding:
+            matching = [row for row in pending if row['binding_id'] == binding['id']]
+            if matching and script['concurrency'] == 'skip':
+                active_id = matching[0]['id']
                 if uid:
-                    self.runtime.store.kv_set('automation:merged:' + uid, queued['id'])
-                self.runtime.store.execute('UPDATE automation_runs SET input=?,version=?,binding_id=? WHERE id=?',
-                    (encode(payload),script['version'],binding['id'],queued['id']))
-                return {'id':queued['id'],'status':'merged'}
+                    store.kv_set('automation:skipped:' + uid, active_id)
+                return {'status': 'skipped', 'active_id': active_id}
+            if script['concurrency'] == 'merge':
+                queued = next((row for row in reversed(matching) if row['status'] == 'queued'), None)
+                if queued:
+                    # Update the input and the deduplication record in the same transaction.
+                    with store.db:
+                        store.db.execute('UPDATE automation_runs SET input=?,version=? WHERE id=?',
+                                         (encode(payload), script['version'], queued['id']))
+                        if uid:
+                            store.db.execute('INSERT INTO kv VALUES (?,?)', ('automation:merged:' + uid, encode(queued['id'])))
+                    return {'id': queued['id'], 'status': 'merged'}
         if self.runtime.store.one("SELECT count(*) n FROM automation_runs WHERE status='queued'")['n'] >= 1000:
-            raise ValueError('脚本全局排队任务已达 1000 个')
+            raise TriggerQueueFull('脚本全局排队任务已达 1000 个')
         if len(pending) >= 100:
-            raise ValueError('此脚本排队任务已达 100 个')
+            raise TriggerQueueFull('此脚本排队任务已达 100 个')
         run_id = 'script:' + uuid.uuid4().hex
         self.runtime.store.execute('INSERT INTO automation_runs (id,script_id,binding_id,version,status,queued,input,uid) VALUES (?,?,?,?,?,?,?,?)',
             (run_id,key,binding['id'] if binding else '',script['version'],'queued',time.time(),encode(payload),uid))

@@ -4,7 +4,18 @@ from sakubot.plugin import Plugin,object_schema,text
 class Extension(Plugin):
     name='states'
     def setup(self):
-        self.trigger_source('changed.*','系统状态变化',event_schema=object_schema({'id':text('完整状态ID'),'previous':{},'value':{},'previous_status':text('valid/unknown/unavailable'),'status':text('valid/unknown/unavailable'),'at':{'type':'number'},'version':{'type':'integer'},'by':text('更新来源')}),id_description='states.changed.<插件ID>.<状态名>，值或有效性改变才触发；相同值续期不触发')
+        self.trigger_source('changed.*', '系统状态变化', event_schema=object_schema({
+            'id': text('完整状态ID'),
+            'previous': {'description': '之前的值。values_omitted 为 true 时省略。'},
+            'value': {'description': '新的值。values_omitted 为 true 时省略。'},
+            'previous_status': text('valid/unknown/unavailable'),
+            'status': text('valid/unknown/unavailable'),
+            'at': {'type': 'number', 'description': '变化发生时间，Unix 秒。'},
+            'version': {'type': 'integer'},
+            'by': text('更新来源'),
+            'values_omitted': {'type': 'boolean', 'description': '事件大小超出投递预算时为 true。'},
+            'history_seq': {'type': 'integer', 'description': '原始状态历史记录序号，值省略时提供。'},
+        }), id_description='states.changed.<插件ID>.<状态名>，值或有效性改变才触发；相同值续期不触发')
         self.function(self.manage,name='system_state')
         self.api('catalog',self.catalog)
         self.page('manage','系统状态',Path(__file__).parent/'web/dist',icon='activity',group_id='system',order=4)

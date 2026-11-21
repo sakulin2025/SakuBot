@@ -7,7 +7,7 @@ import time
 import uuid
 
 import jsonschema
-from .repository import schema, identifier
+from .events import TRIGGER_MAX_BYTES, TriggerQueueFull
 from sakubot.store import encode
 
 
@@ -130,24 +130,26 @@ class Sources:
                     self.scripts.runtime.store.log('error','scripts','trigger.subscribe.failed',data={'source':source['id'],'error':str(exc)[:300]})
             item['task'] = self.scripts.spawn(start())
 
-    def matches(self,pattern,payload,params,*,subscription=None):
-        definition=self.resolve(pattern)
+    def matches(self,source,payload,params,*,subscription=None):
+        definition=self.resolve(source)
         matcher=definition.get('match') if definition else None
         if matcher:return matcher(payload,params)
         if subscription is not None:return True
         return all(value in ('',None,[]) or payload.get(field)==value for field,value in params.items())
 
-    async def emit(self, owner, key, payload, *, uid=None, subscription=None):
+    async def emit(self, owner, key, payload, *, uid=None, subscription=None, retry_on_full=False):
         if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,512}',key):
             raise ValueError('实际事件名称无效，不能带通配符')
         full = owner + '.' + key
-        source = self.resolve(full)
         if self.scripts.stopping or not self.scripts.runtime.registry.loaded(owner):
+            if retry_on_full:
+                raise TriggerQueueFull('触发源尚未就绪')
             return []
-        if not isinstance(payload,dict) or len(encode(payload).encode()) > 262144:
+        if not isinstance(payload,dict) or len(encode(payload).encode()) > TRIGGER_MAX_BYTES:
             raise ValueError('触发数据须为不超过 256 KiB 的对象')
         uid = uid or uuid.uuid4().hex
-        queued,block_scripts=self.scripts.listeners.dispatch(full,payload,uid,subscription)
+        queued, block_scripts, deferred = self.scripts.listeners.dispatch(
+            full, payload, uid, subscription, retry_on_full=retry_on_full)
         for binding in self.scripts.bindings():
             if not binding.get('enabled') or not binding.get('eligible') or not fnmatchcase(full,binding['source']):
                 continue
@@ -158,11 +160,16 @@ class Sources:
             event = {'id':uid,'source':full,'at':time.time(),'data':payload}
             execution_uid = binding['id'] + ':' + str(uid)
             try:
-                if not self.matches(binding['source'],payload,params,subscription=subscription):continue
+                if not self.matches(full,payload,params,subscription=subscription):continue
                 queued.append(self.scripts.enqueue_binding(binding, event, execution_uid))
             except Exception as exc:
+                if retry_on_full and isinstance(exc, TriggerQueueFull):
+                    deferred = exc
+                    continue
                 error = str(exc)[:300] if isinstance(exc,(ValueError,RuntimeError)) else type(exc).__name__
                 self.scripts.trigger_failure(binding,event,execution_uid,error)
+        if deferred is not None:
+            raise deferred
         return queued
 
     async def stop(self):

@@ -4,6 +4,7 @@ import uuid
 
 from sakubot.store import encode
 from sakubot.wake_content import details_text
+from .events import TriggerQueueFull
 
 
 def validate(binding):
@@ -19,7 +20,7 @@ def enqueue(service, binding, event, uid):
     if previous:
         return {**previous, 'duplicate': True}
     if service.runtime.store.one("SELECT count(*) n FROM automation_runs WHERE status='queued'")['n'] >= 1000:
-        raise ValueError('事件与脚本排队任务已达 1000 个')
+        raise TriggerQueueFull('事件与脚本排队任务已达 1000 个')
     run_id = 'trigger:' + uuid.uuid4().hex
     payload = {'target_kind': 'wake', 'binding': binding, 'event': event}
     service.runtime.store.execute(
