@@ -13,16 +13,21 @@ def contacts(runtime, invocation, batch):
         if data.get('retry_from_run') or data.get('retry_of') or data.get('retry_event_id'):
             continue
         source = data.get('conversation_source')
+        owner = False
         if (event['source'] == 'web-chat' and event['uid'].startswith('web-chat:')
                 and event['actor'] == 'owner' and data.get('channel') == 'web'):
             source = 'web-chat'
+            owner = True
         elif not (isinstance(source, str) and source.startswith(event['source'] + '.')
                   and event['uid'].startswith('main-source:' + source + ':')
                   and data.get('role') == 'user'):
             continue
 
+        if event['source'] == 'qq' and isinstance(data.get('message'), dict):
+            owner = data['message'].get('is_owner') is True
+        trusted = trusted_input(runtime, event)
         seen.add(event['id'])
         result.append({'id': event['id'], 'source_id': source,
-                       'trusted': trusted_input(runtime, event),
+                       'trusted': trusted, 'is_owner': trusted and owner,
                        'at': event['at'], 'text': event['text']})
     return result

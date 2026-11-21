@@ -29,7 +29,7 @@ self.affect.history('mood', limit=50)
 self.affect.context_provider(lambda: '【附加状态】\n当前状态说明')  # optional, see below
 ```
 
-`context_provider` registers a synchronous callable owned by the plugin. On every main-agent request the service calls it and appends its non-empty return value to the same transient message as the affect values; exceptions are ignored. The provider is withdrawn when the plugin unloads. It should return short plain text and must not perform I/O or model calls.
+`context_provider` registers a synchronous callable owned by the plugin. On every main-agent request the service calls it and appends its non-empty return value to the same transient message as the affect values; exceptions are ignored. Use `with_invocation=True` to receive the current invocation and scope the note to a relevant wake. The provider is withdrawn when the plugin unloads. It should return short plain text and must not perform I/O or model calls.
 
 `update`/`set_text` are no-ops when the content is unchanged. Each effective change emits `affect.changed.<dimension>`: numeric changes carry `{value, previous, note}`, text changes carry `{text, previous_text}`, plus `{dimension, title, by, at}`. Clearing emits the same event with the new value/text null.
 

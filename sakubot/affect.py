@@ -35,9 +35,9 @@ class AffectService:
     def remove_owner(self,owner):
         self.declarations={k:v for k,v in self.declarations.items() if v['owner']!=owner}
         self.context_providers.pop(owner,None)
-    def add_context_provider(self,owner,provider):
+    def add_context_provider(self, owner, provider, *, with_invocation=False):
         if not callable(provider):raise ValueError('状态上下文提供者必须是可调用对象')
-        self.context_providers[owner]=provider
+        self.context_providers[owner] = (provider, with_invocation)
     def read(self):
         s=self.runtime.states
         for decl in self.declarations.values():
@@ -78,7 +78,7 @@ class AffectService:
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_affect_history'").fetchone():
             result += [dict(row) for row in db.execute("SELECT dimension,value,at,by,note FROM agent_affect_history WHERE (?='' OR dimension=?) ORDER BY id DESC LIMIT ?",(dimension,dimension,limit)).fetchall()]
         return sorted(result,key=lambda row:row['at'],reverse=True)[:limit]
-    def prompt_data(self):
+    def prompt_data(self, invocation=None):
         rows = []
         for row in self.read():
             value = row['text'] if row['kind'] == 'text' else row['value']
@@ -91,9 +91,11 @@ class AffectService:
             rows.append((row['title'], value))
         body = fields(rows)
         parts = ['【此刻的内在状态】\n' + body[:2000] + '\n' + PRIVATE_NOTE] if body else []
-        for provider in list(self.context_providers.values()):
+        for provider, with_invocation in list(self.context_providers.values()):
+            if with_invocation and invocation is None:
+                continue
             try:
-                text = provider()
+                text = provider(invocation) if with_invocation else provider()
             except Exception:
                 continue
             if isinstance(text, str) and text.strip():
@@ -123,5 +125,5 @@ class AffectHandle:
     def history(self, dimension='', limit=50):
         return self.service.history(dimension, limit)
 
-    def context_provider(self, provider):
-        self.service.add_context_provider(self.plugin.id, provider)
+    def context_provider(self, provider, *, with_invocation=False):
+        self.service.add_context_provider(self.plugin.id, provider, with_invocation=with_invocation)

@@ -5,8 +5,6 @@ import time
 import uuid
 from datetime import datetime, timedelta
 
-from sakubot.source_trust import metadata
-
 from .routine import ZONE, delay_seconds, routine
 
 WAKE_TIMEOUT = 600
@@ -32,16 +30,19 @@ class LifeCore:
         self.affect.declare('vl_mood', '情绪', compute=lambda: self.state.get('routine')['mood']['intensity'])
         self.states.declare('activity', '虚拟人生活动', type='string', access='readonly')
         self.states.declare('asleep', '虚拟人生睡眠中', type='boolean', access='readonly')
-        self.affect.context_provider(self.affect_context)
+        self.affect.context_provider(self.affect_context, with_invocation=True)
         self.sync_routine(datetime.now(ZONE))
 
-    def affect_context(self):
+    def affect_context(self, invocation):
+        events = invocation.metadata.get('wake_events', [])
+        if not events or events[-1]['id'] != invocation.metadata.get('_life_owner_wake_id'):
+            return ''
         now = datetime.now(ZONE)
         _, _, sleep = routine(now, self.config)
         if now < sleep:
             return ''
         return ('【作息状态】\n现在是你的睡眠时间（%s–%s）。保持简短、带一点困意的语气；'
-                '如果主人发来消息，可以自然提醒主人也早点休息。照常理解和处理消息。'
+                '可以自然提醒主人也早点休息。照常理解和处理消息。'
                 % (self.config['sleep_start'], self.config['sleep_end']))
 
     def energy(self, now=None, data=None):
@@ -95,7 +96,7 @@ class LifeCore:
         asleep = now >= sleep
         self.set_state('asleep', asleep)
         affect = {'affect_kind': 'computed', 'by': self.id}
-        self.set_state('affect_vl_energy', round(self.energy(now, data)), note='睡眠中，起床后恢复精力' if asleep else '', **affect)
+        self.set_state('affect_vl_energy', round(self.energy(now, data)), note='', **affect)
         loneliness = self.loneliness(now.timestamp())
         note = self.config['loneliness_prompt'].strip() if loneliness > self.config['loneliness_threshold'] else ''
         self.set_state('affect_vl_loneliness', loneliness, note=note, **affect)
@@ -117,9 +118,9 @@ class LifeCore:
                                   'at': now.timestamp()}
             self.state.set('routine', data)
             self.sync_routine(now)
-        owner_messages = {row['id'] for row in invocation.metadata.get('wake_events', [])
-                          if metadata(row).get('message', {}).get('is_owner', True) is not False}
-        owner_contact = any(event['trusted'] and event['id'] in owner_messages for event in events)
+        latest = events[-1]
+        invocation.metadata['_life_owner_wake_id'] = latest['id'] if latest['is_owner'] else None
+        owner_contact = any(event['is_owner'] for event in events)
         if owner_contact and invocation.metadata.pop('_life_wake_active', False):
             invocation.inject_context(
                 '已收到新的主会话消息。暂停本轮虚拟人生活动，优先处理主人的最新消息。',

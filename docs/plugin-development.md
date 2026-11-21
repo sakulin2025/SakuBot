@@ -195,7 +195,7 @@ self.remove_agent("writer")
 | `await agent.reset()` | 中断当前及排队运行并清空上下文 |
 | `await agent.wait_for(future, invocation=inv)` | 在当前协作运行中等待外部结果 |
 
-`wake()` 还支持 `persist=True`、`run_id`、`target`、`metadata`、`temporary_context=""` 和 `wake_details=""`。框架将 `instructions` 作为靠近任务的本轮用户要求。固定的第一条系统消息由框架根据人格和职责组装。临时上下文只参与该次 wake 内的模型请求，留在本次追踪记录中，下一次 wake 的历史及压缩摘要不包含它。结果包含 `run_id`、`agent_id`、`instance_id`、`result`、`usage`、`data`。`metadata` 的副本成为 `invocation.metadata["data"]`，工具可更新它，结果通过 `data` 返回。
+`wake()` 还支持 `persist=True`、`run_id`、`target`、`metadata`、`temporary_context=""` 和 `wake_details=""`。框架将 `instructions` 作为靠近任务的本轮用户要求。固定的第一条系统消息由框架根据人格和职责组装。同一 Agent 或其正在等待的上级 Agent 可以排入后续唤醒，当前执行结束后才能等待结果。临时上下文只参与该次 wake 内的模型请求，留在本次追踪记录中，下一次 wake 的历史及压缩摘要不包含它。结果包含 `run_id`、`agent_id`、`instance_id`、`result`、`usage`、`data`。`metadata` 的副本成为 `invocation.metadata["data"]`，工具可更新它，结果通过 `data` 返回。
 
 `wake(..., insertion="queue")` 默认排队；主 Agent 使用 `insertion="next_boundary"` 时，待处理消息不再绑定某一次运行。空闲启动、每次模型请求前、压缩和请求回调后，以及最终答复前都会检查并按事件顺序批量吸收；旧运行结束后尚未投喂的消息继续由后续运行吸收。同一批没有附带上下文的普通消息会合并为一个 user 输入；有上下文的消息保留“注入内容、临时要求、正文”的角色及顺序，仍由同一次模型请求处理。整批工具调用执行完才到达模型安全位置，不会撤销或跳过已经返回的工具调用。
 
@@ -866,4 +866,4 @@ reply_context用于本轮临时位置与关联资料，不作为普通事件正�
 
 ### 主会话来源唤醒
 
-可选钩子 `on_main_source_wakes(invocation, events)` 接收本轮实际准备交给主智能体的主会话来源消息，也包括安全位置吸收的消息。每项有 `id`（事件整数 ID）、`source_id`（来源 ID，网页为 `web-chat`）、`trusted`（框架判定的来源信任值）、`at`（Unix 秒）、`text`（用户文字）。定时任务、自动化、外部回应唤醒和旧请求重试不属于此钩子。需要写入持久状态的插件应按事件 ID 去重，耗时的处理放到后台。
+可选钩子 `on_main_source_wakes(invocation, events)` 接收本轮实际准备交给主智能体的主会话来源消息，也包括安全位置吸收的消息。每项有 `id`（事件整数 ID）、`source_id`（来源 ID，网页为 `web-chat`）、`trusted`（框架判定的来源信任值）、`is_owner`（已登录网页或可信 QQ 来源中匹配配置的主人账号）、`at`（Unix 秒）、`text`（用户文字）。定时任务、自动化、外部回应唤醒和旧请求重试不属于此钩子。需要写入持久状态的插件应按事件 ID 去重，耗时的处理放到后台。

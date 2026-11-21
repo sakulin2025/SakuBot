@@ -455,7 +455,7 @@ class Runtime:
     def prompt_environment(self, inv):
         if not self.agents.is_main(inv.agent_id):
             return []
-        affect = self.affect.prompt_data()
+        affect = self.affect.prompt_data(inv)
         rows = [injection(affect, source='framework.affect', category='data', role='user')] if affect else []
         template = inv.metadata["_model_settings"].wake_prompt_template
         if template:
