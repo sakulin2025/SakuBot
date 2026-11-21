@@ -27,6 +27,15 @@ def request_error(provider, model, response=None, error=None):
     return ModelRequestError(details)
 
 
+def validate_tool_batch(message, model):
+    if not message.get('tool_calls'):
+        return
+    if not model.capabilities.tools:
+        raise RuntimeError('模型返回了未启用的工具调用')
+    if message.get('_finish_reason') in ('length', 'content_filter'):
+        raise RuntimeError('模型因输出长度或内容过滤终止，未执行这批工具调用')
+
+
 class Model:
     def __init__(self, settings):
         self.settings = settings
@@ -123,8 +132,7 @@ class Model:
             result = {key: value for key, value in message.items() if key in allowed}
             result["role"] = "assistant"
             result["_finish_reason"] = body["choices"][0].get("finish_reason")
-            if result.get("tool_calls") and not model.capabilities.tools:
-                raise RuntimeError("模型返回了未启用的工具调用")
+            validate_tool_batch(result, model)
             if not isinstance(result.get("content"), (str, type(None))):
                 result["content"] = json.dumps(result["content"], ensure_ascii=False)
             return result, body.get("usage", {})
@@ -152,6 +160,7 @@ class Model:
                 if choice.get('index', 0) != 0:
                     continue
                 if choice.get('finish_reason') is not None:
+                    result['_finish_reason'] = choice['finish_reason']
                     completed = True
                 delta = choice.get('delta', {})
                 content = delta.get('content')
@@ -184,12 +193,12 @@ class Model:
                         raise ValueError()
                     result = {key: value for key, value in message.items() if key in ('role', 'content', 'tool_calls', 'reasoning_content')}
                     result['role'] = 'assistant'
+                    result['_finish_reason'] = body['choices'][0].get('finish_reason')
+                    validate_tool_batch(result, model)
                     if not isinstance(result.get('content'), (str, type(None))):
                         result['content'] = json.dumps(result['content'], ensure_ascii=False)
                     if isinstance(result.get('content'), str) and result['content']:
                         await on_delta(result['content'])
-                    if result.get('tool_calls') and not model.capabilities.tools:
-                        raise RuntimeError('模型返回了未启用的工具调用')
                     return result, body.get('usage', {})
                 data = []
                 async for line in response.aiter_lines():
@@ -204,9 +213,8 @@ class Model:
             if not completed:
                 raise ModelRequestError({'provider_id':provider.id,'model':model.model_id,'error_type':'IncompleteResponse','error':'模型流式响应中断'})
             if calls:
-                if not model.capabilities.tools:
-                    raise RuntimeError('模型返回了未启用的工具调用')
                 result['tool_calls'] = [calls[index] for index in sorted(calls)]
+            validate_tool_batch(result, model)
             return result, usage
         except httpx.HTTPError as exc:
             raise request_error(provider, model, error=exc) from None

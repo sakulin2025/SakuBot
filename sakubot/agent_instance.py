@@ -17,11 +17,26 @@ from .personas import managed_persona
 from .store import encode
 
 
-_CURRENT_AGENT = ContextVar("sakubot_current_agent", default=None)
+_AGENT_RUN_STACK = ContextVar("sakubot_agent_run_stack", default=())
 
 
 class AgentInvalidatedError(RuntimeError):
     pass
+
+
+def _running_here(instance):
+    return any(agent is instance and not job.done() for agent, job in _AGENT_RUN_STACK.get())
+
+
+class AgentWakeTask(asyncio.Task):
+    def __init__(self, instance, operation):
+        super().__init__(operation, name='agent:' + instance.id)
+        self.instance = instance
+
+    def __await__(self):
+        if self.instance.id != 'main' and not self.done() and _running_here(self.instance):
+            raise ValueError('已提交唤醒，但当前 Agent 不能在自己的运行中等待其结果')
+        return super().__await__()
 
 
 class AgentRunControl:
@@ -156,7 +171,7 @@ class AgentHandle:
         if kwargs.get('insertion', 'queue') not in (('queue', 'next_boundary', 'same_source_boundary') if instance.id == 'main' else ('queue', 'next_boundary')):
             raise ValueError('唤醒插入模式无效')
         injected = instance.take_pending(self.owner)
-        task = asyncio.create_task(instance.run(goal, _injected=injected, _owner=self.owner, **kwargs), name="agent:" + instance.id)
+        task = AgentWakeTask(instance, instance.run(goal, _injected=injected, _owner=self.owner, **kwargs))
         instance.tasks[task] = self.owner
         def finished(job):
             instance.tasks.pop(job, None)
@@ -235,7 +250,7 @@ class AgentInstance:
         if self.id == "main":
             raise ValueError("仅非主 Agent 支持重置")
         current = asyncio.current_task()
-        if current in self.tasks or _CURRENT_AGENT.get() is self:
+        if current in self.tasks or _running_here(self):
             raise ValueError("不能在当前 Agent 调用中等待重置自身")
         async with self.reset_lock:
             self.ensure_active()
@@ -328,8 +343,6 @@ class AgentInstance:
         requested_at = time.time()
         queued_insertion_id = None
         if insertion == 'next_boundary' and self.active_wake:
-            if _CURRENT_AGENT.get() is self:
-                raise ValueError('Agent 不能等待自身的合并唤醒')
             identifier = uuid.uuid4().hex
             active_run = self.active_wake
             payload = {'goal': goal, 'context': context, 'instructions': instructions,
@@ -387,20 +400,20 @@ class AgentInstance:
             job = asyncio.current_task()
             self.runtime.agent_jobs.setdefault(self.id, set()).add(job)
             self.active_wake = run_id
+            token = _AGENT_RUN_STACK.set((*_AGENT_RUN_STACK.get(), (self, job)))
             try:
-                await self.dispatch("started", {"run_id": run_id, "invocation": inv})
+                async with asyncio.timeout(timeout):
+                    await self.dispatch("started", {"run_id": run_id, "invocation": inv})
                 await self.runtime.agent_slots.acquire()
                 try:
                     async with asyncio.timeout(timeout) as deadline:
                         inv.control = AgentRunControl(self, inv, deadline)
-                        token = _CURRENT_AGENT.set(self)
                         try:
                             await self.runtime.collect_wake_context(inv)
                             await self.runtime.recall_for_wake(inv, goal + ('\n' + str(context) if context else ''))
                             result, usage = await self.runtime.agent_loop(messages, inv)
                         finally:
                             self.active_wake = None
-                            _CURRENT_AGENT.reset(token)
                 finally:
                     if inv.control is None or inv.control.slot_held:
                         self.runtime.agent_slots.release()
@@ -431,6 +444,7 @@ class AgentInstance:
                 await self.dispatch("cancelled" if status == "interrupted" else "failed", {"run_id": run_id, "error": error, "invocation": inv})
                 raise
             finally:
+                _AGENT_RUN_STACK.reset(token)
                 self.active_wake = None
                 self.runtime.agent_jobs.get(self.id, set()).discard(job)
                 if self.ephemeral:
