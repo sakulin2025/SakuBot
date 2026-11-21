@@ -2,6 +2,8 @@
 import json
 import time
 
+from .context_rows import context_row
+
 
 def metadata(event):
     value = event.get('meta') or {}
@@ -74,11 +76,6 @@ def absorbable_wakes(runtime, invocation):
     return result
 
 
-def notice_message(event):
-    entry = notice_entry(metadata(event).get('source_change_notice'))
-    return {**entry, '_event_id': event['id']} if entry else None
-
-
 def change_source(runtime, key, invocation, *, explicit=False, restoring=False):
     """Switch immediately, returning a notice for insertion at a valid boundary."""
     from .wake_prompt import CHANGE_DEFAULT, context, render
@@ -115,11 +112,12 @@ def change_source(runtime, key, invocation, *, explicit=False, restoring=False):
     return True, notice
 
 
-def notice_entry(notice):
+def notice_entry(notice, *, event_id=None):
     if not notice or not notice.get('text'):
         return None
-    return {'role': 'user', 'content': '【主会话源变更提醒】\n' + notice['text'],
-        '_source_notice': True, '_temporary': notice.get('mode') == 'temporary'}
+    return context_row({'role': 'user', 'content': '【主会话源变更提醒】\n' + notice['text'],
+                        '_source_notice': True}, 'source_change', persist=notice.get('mode') != 'temporary',
+                       source='conversation.source_change', event_id=event_id)
 
 
 def is_source_notice(row):

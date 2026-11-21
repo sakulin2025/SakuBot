@@ -3,23 +3,39 @@ import json
 import time
 
 from .store import encode
-from .wake_content import normalize_legacy_message
-from .wake_routing import is_source_notice, notice_message
+from .context_rows import is_persistent
+from .wake_content import event_message, normalize_legacy_message
+from .wake_messages import event_rows
+from .wake_routing import is_source_notice
 
 
 def next_position(store):
     return store.one('SELECT coalesce(max(position),0)+1 AS position FROM main_context_turns WHERE position>0')['position']
 
 
-def recorded_messages(runtime, event):
+def recorded_messages(event):
     saved = json.loads(event['messages']) if event.get('messages') else {}
     if isinstance(saved, list):
         saved = {'after': saved}
     if 'active' in saved:
         return [*saved.get('before', []), *saved['active'], *saved.get('after', [])]
-    notice = notice_message(event) if runtime.config.settings.conversation.source_change_enabled else None
-    notices = [notice] if notice and not notice.get('_temporary') else []
-    return [*saved.get('before', []), *notices, runtime.main_event_message(event), *saved.get('after', [])]
+    rows = (event_rows(event, source_change_enabled=True) if event['kind'] == 'wake'
+            else [event_message(event)])
+    return persistent_messages([*saved.get('before', []), *rows, *saved.get('after', [])])
+
+
+def persistent_messages(messages):
+    result = []
+    for row in messages:
+        if row.get('role') not in ('user', 'assistant', 'tool') or not is_persistent(row):
+            continue
+        item = {key: value for key, value in row.items()
+                if not key.startswith('_') or key in ('_event_id', '_summary', '_source_notice')}
+        event_id = row.get('_context', {}).get('event_id')
+        if event_id:
+            item['_event_id'] = event_id
+        result.append(item)
+    return result
 
 
 def admit(runtime, cutoff, exclude_event_id):
@@ -41,7 +57,7 @@ def admit(runtime, cutoff, exclude_event_id):
     """, (cutoff, exclude_event_id))
     if rows:
         position = next_position(store)
-        values = [(event['id'], encode({'active': recorded_messages(runtime, event)}), position + index)
+        values = [(event['id'], encode({'active': recorded_messages(event)}), position + index)
                   for index, event in enumerate(rows)]
         with store.db:
             store.db.executemany("""INSERT INTO main_context_turns(event_id,run_id,response_id,messages,position)
@@ -73,27 +89,18 @@ def load(runtime, exclude_event_id=0):
     return memo, messages
 
 
-def turn_messages(messages, invocation):
-    active = next((index for index, row in enumerate(messages) if row.get('_active_event')), None)
-    if active is None:
-        return None
-    pending = invocation.metadata.get('_main_injected', [])
-    # Before the wake marker, only pending persistent injections belong to this
-    # turn. Earlier prompt rows already have their own positions.
-    return [
-        {key: value for key, value in row.items() if not key.startswith('_') or key in ('_event_id', '_summary', '_source_notice')}
-        for row in [*pending, *messages[active:]]
-        if row.get('role') in ('user', 'assistant', 'tool') and not row.get('_temporary')
-    ]
+def turn_messages(messages):
+    return persistent_messages(row for row in messages if row.get('_context'))
+
 
 
 def complete(runtime, event, invocation, messages, result):
     store = runtime.store
-    turn = turn_messages(messages, invocation)
+    turn = turn_messages(messages)
     response_id = invocation.metadata.get('response_id', '') if result.strip() else ''
     event_ids = [event['id'], *invocation.metadata.get('absorbed_events', [])]
     with store.db:
-        if turn is not None:
+        if turn:
             store.db.execute("""INSERT INTO main_context_turns(event_id,run_id,response_id,messages,position)
                 VALUES (?,?,?,?,?) ON CONFLICT(event_id) DO UPDATE SET
                 run_id=excluded.run_id,response_id=excluded.response_id,messages=excluded.messages,

@@ -11,7 +11,8 @@ import jsonschema
 
 from .plugin import Invocation, Tool, temporary_messages
 from .injections import injection
-from .prompt_policy import header_message, temporary_requirement
+from .context_rows import context_row, is_persistent, requirement
+from .prompt_policy import header_message
 from .personas import managed_persona
 from .store import encode
 
@@ -361,7 +362,7 @@ class AgentInstance:
             if self.ephemeral:
                 inv.send_result_to_source = False
             profile = self.runtime.prepare_agent(inv)
-            history_rows = copy.deepcopy(self.history) if persist or self.ephemeral else []
+            history_rows = [{**row, '_history': True} for row in copy.deepcopy(self.history)] if persist or self.ephemeral else []
             if self.fork_source == 'main':
                 from .main_message_tools import install as install_message_tools
                 install_message_tools(self.runtime, inv)
@@ -370,15 +371,18 @@ class AgentInstance:
                 injection(row['content'], source=_owner or self.id, category='data', role=row['role'])
                 for row in injected if row.get('_temporary')
             )
-            injected = [row for row in injected if not row.get('_temporary')]
-            messages = [header_message(inv.metadata["_prompt_header"]), *history_rows, *injected]
+            pending = [context_row({'role': row['role'], 'content': row['content']}, 'pending',
+                                   source=row.get('owner', '')) for row in injected if not row.get('_temporary')]
+            messages = [header_message(inv.metadata["_prompt_header"]), *history_rows, *pending]
             if context:
-                messages.append({"role": "user", "content": str(context)})
+                messages.append(context_row({"role": "user", "content": str(context)}, 'wake_context',
+                                            source=_owner or self.id))
             for value in (temporary_context, instructions):
                 if value:
-                    inv.temporary_context.append(temporary_requirement(value, _owner or self.id))
-            messages.append({"role": "user", "content": render(goal, when=friendly_time(requested_at), details=wake_details),
-                             "_active_task": True})
+                    inv.temporary_context.append(requirement(value, _owner or self.id))
+            messages.append(context_row(
+                {"role": "user", "content": render(goal, when=friendly_time(requested_at), details=wake_details)},
+                'wake', source=_owner or self.id))
             self.runtime.store.execute("INSERT INTO runs (id,event_id,started,status,trace,error) VALUES (?,NULL,?,'running',?,'')", (run_id, time.time(), encode({'agent_id': self.id, 'wake_goal': goal, 'agent_profile': {'name': profile['name']}})))
             job = asyncio.current_task()
             self.runtime.agent_jobs.setdefault(self.id, set()).add(job)
@@ -406,8 +410,8 @@ class AgentInstance:
                     "result": result, "usage": usage, "data": inv.metadata["data"]}
                 self.runtime.store.execute("UPDATE runs SET status='done',finished=? WHERE id=?", (time.time(), run_id))
                 if persist:
-                    self.history = [{key: value for key, value in row.items() if key != '_active_task'}
-                                    for row in messages if row.get("role") != "system" and not row.get('_temporary')]
+                    self.history = [{key: value for key, value in row.items() if key not in ('_context', '_history')}
+                                    for row in messages if row.get("role") != "system" and is_persistent(row)]
                     self.save_history()
                 if queued_insertion_id:
                     self.runtime.store.execute("UPDATE agent_wake_insertions SET status='done',run_id=? WHERE id=? AND status='queued'", (run_id, queued_insertion_id))

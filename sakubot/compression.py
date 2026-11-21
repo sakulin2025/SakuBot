@@ -52,9 +52,12 @@ class Compression:
         return round(estimate(messages,tools)*self.ratios.get(model_id,1))
 
     def plan(self, messages, inv, window, force):
-        active=next((i for i,row in enumerate(messages) if row.get('_active_event') or row.get('_active_task')),len(messages))
-        if active<len(messages):
-            inv.metadata['_compression_task_anchor']=str(messages[active].get('content',''))[:2000]
+        from .context_rows import is_persistent
+        active = next((i for i, row in enumerate(messages) if row.get('_context') or row.get('_active_task')), len(messages))
+        task = next((row for row in reversed(messages[active:])
+                     if row.get('_context', {}).get('kind') == 'wake' or row.get('_active_task')), None)
+        if task:
+            inv.metadata['_compression_task_anchor'] = str(task.get('content', ''))[:2000]
         candidates=[]
         previous=''
         start=None
@@ -62,7 +65,7 @@ class Compression:
             if row.get('_summary') and not row.get('_event_id'):
                 previous=row.get('content','')
                 continue
-            if row.get('role')=='system' or row.get('_temporary'):
+            if row.get('role')=='system' or not is_persistent(row):
                 continue
             # Main's persistent pending injections belong to the active turn.
             if inv.agent_id == 'main' and not row.get('_event_id'):
@@ -77,10 +80,12 @@ class Compression:
             keep+=1
         selected=[row for group in groups[:-keep] for row in group] if keep else candidates
         # During a long active task, archive only its completed tool batches, preserving the task itself.
-        if not selected and active<len(messages):
-            trailing=messages[active+1:]
+        if not selected and task:
+            task_index = next(i for i, row in enumerate(messages) if row is task)
+            trailing = messages[task_index + 1:]
             if not any(row.get('_event_id') for row in trailing):
-                rounds=units([row for row in trailing if not row.get('_temporary') and row.get('role')!='system'])
+                rounds = units([row for row in trailing if is_persistent(row)
+                                and row.get('_context', {}).get('kind') in ('assistant', 'tool', 'summary')])
                 selected=[row for group in rounds[:-2] for row in group]
                 if inv.agent_id == 'main':
                     previous = ''
@@ -250,6 +255,9 @@ class Compression:
                 summary=await self.summarize(selected,inv,settings,record,WORKING_PROMPT,text,3200)
             position = max((row.get('_history_position', 0) for row in selected), default=0)
             replacement = working_summary(summary)
+            if not position and all(row.get('_context') for row in selected):
+                from .context_rows import context_row
+                replacement = context_row(replacement, 'summary')
             old_summary = [i for i, row in enumerate(messages[:start]) if row.get('_summary')
                            and (inv.agent_id != 'main' or position and not row.get('_history_position'))]
             proposed=messages[:start]+[replacement]+messages[end:]

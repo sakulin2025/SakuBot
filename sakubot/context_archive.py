@@ -56,8 +56,8 @@ def units(messages):
     result=[]
     pending=set()
     for row in messages:
-        event=row.get('_event_id')
-        if not result or (not pending and (event != result[-1][0].get('_event_id') or not event)):
+        event=row.get('_history_position') or row.get('_event_id')
+        if not result or (not pending and (event != (result[-1][0].get('_history_position') or result[-1][0].get('_event_id')) or not event)):
             result.append([])
         result[-1].append(row)
         pending.update(call['id'] for call in row.get('tool_calls',[]) if call.get('id'))

@@ -10,8 +10,10 @@ from urllib.parse import urlsplit
 from .model import Model
 from .plugin import Invocation, Registry, temporary_messages
 from .injections import injection, ordered
+from .context_rows import context_row, describe, requirement, transient_row
+from .wake_messages import event_rows
 from .prompt_policy import (agent_header, header_message,
-                            temporary_requirement, trace_context, wake_context)
+                            trace_context, wake_context)
 from .request_prefix import RequestPrefixDiagnostics
 from .store import encode
 from .components import required
@@ -325,33 +327,8 @@ class Runtime:
             except Exception as exc:
                 self.store.log('warning', plugin.id, 'plugin.wake_context.failed', run_id=inv.run_id, data={'error': type(exc).__name__})
 
-    @staticmethod
-    def main_event_message(row):
-        from .wake_content import event_message
-        return event_message(row)
-
-    def wake_messages(self, event, *, initial=False):
-        metadata = json.loads(event['meta'])
-        from .wake_routing import notice_message
-        from .wake_content import legacy_automation_observation
-        notice = notice_message(event) if self.config.settings.conversation.source_change_enabled else None
-        result = [notice] if notice else []
-        for item in [*metadata.get('history_context', []), *metadata.get('injected_context', [])]:
-            if isinstance(item, dict) and item.get('role') in ('user', 'assistant') and isinstance(item.get('content'), str):
-                result.append({'role': item['role'], 'content': item['content'], '_temporary': bool(item.get('_temporary'))})
-        if metadata.get('temporary_context') and legacy_automation_observation(metadata) is None:
-            result.append(temporary_requirement(metadata['temporary_context'], event['source'],
-                                                f"关联事件 {event['id']} 的本轮任务要求"))
-        if metadata.get('source_risk_warning'):
-            result.append({**injection(metadata['source_risk_warning'], source='framework.source_trust',
-                                       category='requirement', role='user'), '_temporary': True})
-        from .wake_routing import identity
-        result.append({**self.main_event_message(event), '_wake_body': True, '_wake_source': identity(event)})
-        for message in result:
-            message['_wake_event_id'] = event['id']
-        if initial:
-            result[0]['_active_event'] = True
-        return result
+    def wake_messages(self, event):
+        return event_rows(event, source_change_enabled=self.config.settings.conversation.source_change_enabled)
 
     async def notify_main_source_wakes(self, inv, batch):
         from .main_source_wakes import contacts
@@ -419,14 +396,14 @@ class Runtime:
         instance = self.agents.get("main")
         injected = instance.take_pending()
         inv.temporary_context.extend(injection(row['content'], source=event['source'], category='data', role=row['role']) for row in injected if row.get('_temporary'))
-        injected = [row for row in injected if not row.get('_temporary')]
-        inv.metadata['_main_injected'] = copy.deepcopy(injected)
+        pending = [context_row({'role': row['role'], 'content': row['content']}, 'pending',
+                               source=row.get('owner', '')) for row in injected if not row.get('_temporary')]
         from .context_archive import working_summary
         summary = [working_summary(memo["text"])] if memo["text"] else []
-        active = self.wake_messages(event, initial=True)
+        active = self.wake_messages(event)
         inv.metadata['_wake_unprepared'] = [event]
         return [header_message(inv.metadata["_prompt_header"]),
-            *summary, *candidates, *injected, *active]
+            *summary, *candidates, *pending, *active]
 
     def absorb_wakes(self, messages, inv):
         if inv.agent_id == 'main':
@@ -455,20 +432,22 @@ class Runtime:
             data = json.loads(row['payload'])
             for item in data.get('injected', []):
                 if item.get('role') in ('user', 'assistant') and isinstance(item.get('content'), str):
-                    messages.append({'role': item['role'], 'content': item['content'], '_temporary': bool(item.get('_temporary'))})
+                    messages.append(context_row({'role': item['role'], 'content': item['content']}, 'pending',
+                                                persist=not item.get('_temporary'), source=row['owner']))
             if data.get('context'):
-                messages.append({'role': 'user', 'content': str(data['context'])})
+                messages.append(context_row({'role': 'user', 'content': str(data['context'])},
+                                            'wake_context', source=row['owner']))
             for value in (data.get('temporary_context'), data.get('instructions')):
                 if value:
-                    messages.append(temporary_requirement(value, row['owner']))
+                    messages.append(requirement(value, row['owner']))
             from .wake_content import friendly_time, render
             when = row['created']
             inv.metadata.setdefault('direct_wakes', []).append({
                 'goal': data['goal'], 'wake_details': data.get('wake_details', ''),
                 'metadata': data.get('metadata', {}), 'at': when,
             })
-            messages.append({'role': 'user', 'content': render(data['goal'], when=friendly_time(when),
-                                                              details=data.get('wake_details', ''))})
+            messages.append(context_row({'role': 'user', 'content': render(
+                data['goal'], when=friendly_time(when), details=data.get('wake_details', ''))}, 'wake', source=row['owner']))
             self.store.log('info', row['owner'], 'agent.wake.absorbed', run_id=inv.run_id,
                 data={'agent_id': inv.agent_id, 'insertion_id': row['id']})
         return len(rows)
@@ -505,16 +484,16 @@ class Runtime:
             await self.prepare_wake_batch(messages, inv)
             available = self.registry.model_tools(inv) if selected and selected.capabilities.tools else []
             tools = [tool.schema() for tool in available]
-            injected = wake_context(messages, inv, self.prompt_environment(inv))
+            wake_context(messages, inv, self.prompt_environment(inv))
             await self.compression.compact(messages, inv, tools, request_tail=inv.temporary_next)
             await self.prepare_wake_batch(messages, inv)
-            injected.extend(wake_context(messages, inv, self.prompt_environment(inv)))
+            wake_context(messages, inv, self.prompt_environment(inv))
             available = self.registry.model_tools(inv) if selected and selected.capabilities.tools else []
             tools = [tool.schema() for tool in available]
-            one_shot = [{**row, '_temporary': True} for row in ordered(inv.temporary_next)]
+            one_shot = [transient_row(row, scope='request') for row in ordered(inv.temporary_next)]
             inv.temporary_next.clear()
-            trace_context(inv, injected + one_shot, step + 1)
             request_messages = [*messages, *one_shot]
+            message_sources = [describe(row) for row in request_messages]
             snapshot = [{"plugin_id": tool.plugin_id, **tool.schema()} for tool in available]
             inv.metadata.setdefault("function_snapshots", []).append({"step": step + 1, "at": time.time(),
                 "model_id": selected.id if selected else "", "functions": snapshot})
@@ -539,13 +518,16 @@ class Runtime:
                 prefix = self.request_prefix.capture(inv.agent_id, inv.run_id, payload, request_messages,
                                                      baseline_id=self.agents.source_of(inv.agent_id),
                                                      model_key=(provider.id, selected.id) if provider and selected else '')
+                if not inv.metadata.get('_request_attempt'):
+                    trace_context(inv, request_messages, step + 1)
                 inv.metadata.setdefault('api_requests', []).append({'step': step + 1, 'at': time.time(),
-                    'attempt': inv.metadata.get('_request_attempt', 0), 'body': copy.deepcopy(payload), 'prefix': prefix})
+                    'attempt': inv.metadata.get('_request_attempt', 0), 'body': copy.deepcopy(payload),
+                    'message_sources': message_sources, 'prefix': prefix})
                 self.save_trace(inv, messages, usage)
             inv.metadata['retry_checkpoint']={'failed':False,'temporary_context':copy.deepcopy(inv.temporary_context),
                 'one_shot':copy.deepcopy(one_shot),'send_result_to_source':inv.send_result_to_source,
                 'metadata':{key:copy.deepcopy(inv.metadata[key]) for key in
-                    ('_prompt_state','_wake_started_at','wake_events','absorbed_events','_main_injected','progress_reporting') if key in inv.metadata}}
+                    ('_prompt_state','_wake_started_at','wake_events','absorbed_events','progress_reporting') if key in inv.metadata}}
             async def notice(kind):
                 if inv.agent_id!='main':return
                 key='_model_notice_'+kind
@@ -600,7 +582,7 @@ class Runtime:
             self.compression.calibrate(inv.model_id, request_messages, tools, used)
             self.metrics.completed(inv,used)
             usage.append(used)
-            messages.append(message)
+            messages.append(context_row(message, 'assistant'))
             calls = message.get("tool_calls") or []
             if not calls:
                 inv.metadata['result'] = message.get('content') or ''
@@ -633,7 +615,8 @@ class Runtime:
                     if reminder:
                         # Ephemeral suffix: preserve raw tool results and stable history.
                         inv.temporary_next.append({'role': 'system', 'content': reminder, '_temporary': True})
-                messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
+                messages.append(context_row({"role": "tool", "tool_call_id": call["id"], "content": content},
+                                            "tool", source=call["function"]["name"]))
                 self.save_trace(inv, messages, usage)
             from .wake_routing import flush_source_notices
             flush_source_notices(inv, messages)
@@ -648,25 +631,13 @@ class Runtime:
 
     def first_request_summary(self, inv):
         """Lightweight card summary for the first model request of this run."""
-        summary = inv.metadata.get('_run_summary')
-        if summary is None:
-            snapshots = inv.metadata.get('function_snapshots') or []
-            snapshot = next((item for item in snapshots if item.get('step') == 1), snapshots[0] if snapshots else None)
-            contexts = inv.metadata.get('temporary_contexts') or []
-            injected = next((item for item in contexts if item.get('step') == 1), contexts[0] if contexts else None)
-            summary = {
-                'display_text': '',
-                'injection_count': len((injected or {}).get('messages') or []),
-                'tool_count': len((snapshot or {}).get('functions') or []),
-            }
-            inv.metadata['_run_summary'] = summary
-        if not summary['display_text']:
-            request = next((item for item in inv.metadata.get('api_requests') or [] if item.get('step') == 1), None)
-            for message in reversed(((request or {}).get('body') or {}).get('messages') or []):
-                if isinstance(message, dict) and message.get('role') == 'user' and isinstance(message.get('content'), str):
-                    summary['display_text'] = message['content']
-                    break
-        return summary
+        snapshots = inv.metadata.get('function_snapshots') or []
+        snapshot = next((item for item in snapshots if item.get('step') == 1), {})
+        contexts = inv.metadata.get('temporary_contexts') or []
+        return {
+            'injection_count': sum(len(item.get('messages') or []) for item in contexts if item.get('step') == 1),
+            'tool_count': len(snapshot.get('functions') or []),
+        }
 
     def save_trace(self, inv, messages, usage):
         summary = self.first_request_summary(inv)

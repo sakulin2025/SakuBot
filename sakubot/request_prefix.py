@@ -12,8 +12,9 @@ def fingerprint(value):
 
 
 def message_origin(message, tools):
+    context = message.get('_context', {})
     metadata = message.get('_injection')
-    source = (metadata.get('source') if isinstance(metadata, dict) else None) or message.get('_source')
+    source = (metadata.get('source') if isinstance(metadata, dict) else None) or context.get('source') or message.get('_source')
     if source:
         return str(source)
     if message.get('_prompt_version'):
@@ -22,7 +23,7 @@ def message_origin(message, tools):
         return 'capabilities'
     if message.get('_summary'):
         return 'summary'
-    event_id = message.get('_wake_event_id') or message.get('_event_id')
+    event_id = context.get('event_id') or message.get('_wake_event_id') or message.get('_event_id')
     if event_id:
         return 'event:' + str(event_id)
     if message.get('_active_task'):

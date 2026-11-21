@@ -3,6 +3,8 @@ import copy
 import json
 import time
 
+from .context_rows import context_row, is_persistent
+
 
 class FailedRequests:
     def __init__(self,runtime):self.runtime=runtime
@@ -67,24 +69,39 @@ class FailedRequests:
 
         def obsolete(item):
             content = item.get('content')
-            source = item.get('_injection', {}).get('source')
+            source = item.get('_injection', {}).get('source') or item.get('_context', {}).get('source')
             return (source in regenerated or retired_wake_note(item)
                     or (not self.runtime.config.settings.conversation.source_change_enabled and is_source_notice(item))
-                    or (isinstance(content, str) and (
-                content.startswith(('【QQ 账号资料】', '插件状态资料，供本轮参考。'))
-                or (item.get('_temporary') and any(prefix in content for prefix in LEGACY_AUTOMATION_PREFIXES))
-            )))
+                    or (not is_persistent(item) and isinstance(content, str)
+                        and (content.startswith(('【QQ 账号资料】', '插件状态资料，供本轮参考。'))
+                             or any(content.startswith(prefix) for prefix in LEGACY_AUTOMATION_PREFIXES))))
 
         restored = [header_message(inv.metadata["_prompt_header"])]
         active = False
         for item in messages[1:]:
-            active = active or bool(item.get('_active_event'))
+            active = active or bool(item.get('_active_event') or item.get('_wake_body'))
             if item.get('_capabilities') or obsolete(item):
                 continue
             item = normalize_legacy_message(item)
-            if active:
-                item = {**item, '_active_event': True}
-                active = False
+            if not item.get('_context') and not item.get('_history_position'):
+                event_id = item.get('_wake_event_id') or item.get('_event_id')
+                if is_source_notice(item):
+                    kind = 'source_change'
+                elif item.get('_wake_body'):
+                    kind = 'wake'
+                elif item.get('_wake_event_id') or (active and event_id):
+                    kind = 'wake' if not item.get('_wake_event_id') and item.get('role') == 'user' else 'wake_context'
+                elif not is_persistent(item):
+                    kind = 'temporary'
+                elif active:
+                    kind = 'summary' if item.get('_summary') else item['role']
+                elif item.get('owner'):
+                    kind = 'pending'
+                else:
+                    kind = ''
+                if kind:
+                    item = context_row(item, kind, persist=is_persistent(item), event_id=event_id,
+                                       source=item.get('_injection', {}).get('source') or item.get('owner', ''))
             restored.append(item)
         messages = restored
         checkpoint=trace.get('retry_checkpoint') or {}
@@ -108,7 +125,10 @@ class FailedRequests:
             contexts=(trace.get('temporary_contexts') or [{}])[-1].get('messages',[])
             inv.temporary_context=[copy.deepcopy(item) for item in contexts if item.get('content') and
                 not obsolete(item)]
-            inv.metadata['absorbed_events']=[item['_event_id'] for item in messages if item.get('_event_id') and item['_event_id']!=event['id'] and item.get('_wake_body')]
+            inv.metadata['absorbed_events'] = [
+                context['event_id'] for item in messages if (context := item.get('_context', {})).get('kind') == 'wake'
+                and context.get('event_id') not in (None, event['id'])
+            ]
         known = {item['id'] for item in inv.metadata.get('wake_events', [])}
         for event_id in inv.metadata.get('absorbed_events',[]):
             self.runtime.store.execute("UPDATE events SET status='running',error='',meta=json_set(json_remove(meta,'$.wake_submitted','$.wake_request_id'),'$.wake_run_id',?,'$.absorbed_run_id',?) WHERE id=? AND status='failed'",(inv.run_id,inv.run_id,event_id))

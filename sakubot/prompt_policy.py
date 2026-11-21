@@ -2,6 +2,7 @@
 
 import hashlib
 
+from .context_rows import is_persistent, transient_row
 from .injections import injection, ordered
 
 
@@ -36,11 +37,6 @@ def header_message(content):
             '_prompt_version': hashlib.sha256(content.encode()).hexdigest()[:16]}
 
 
-def temporary_requirement(content, source, heading='本轮任务要求'):
-    row = injection(content, source=source, category='requirement', role='user')
-    return {**row, 'content': '【' + heading + '】\n' + content, '_temporary': True}
-
-
 def wake_context(messages, invocation, environment):
     """Insert the opening context once and append changes after complete tool batches."""
     state = invocation.metadata.setdefault('_prompt_state', {})
@@ -60,10 +56,11 @@ def wake_context(messages, invocation, environment):
     if 'framework.affect' in previous_environment and 'framework.affect' not in current_environment:
         rows.append(injection('【本轮环境更新】内在状态已清空。', source='framework.affect',
                               category='environment', role='user'))
-    batch = [{**row, '_temporary': True} for row in ordered(rows)]
+    batch = [transient_row(row) for row in ordered(rows)]
     if opening:
         index = next((i for i, row in enumerate(messages)
-                      if row.get('_active_event') or row.get('_active_task')), len(messages))
+                      if row.get('_context', {}).get('kind') in ('wake', 'wake_context', 'source_change', 'temporary')
+                      or row.get('_active_task')), len(messages))
         messages[index:index] = batch
     else:
         messages.extend(batch)
@@ -80,8 +77,11 @@ def retired_wake_note(row):
     )
 
 
-def trace_context(invocation, batch, step):
+def trace_context(invocation, messages, step):
+    recorded = invocation.metadata.setdefault('_traced_context_rows', {})
+    batch = [row for row in messages if not is_persistent(row) and id(row) not in recorded]
     if batch:
+        recorded.update((id(row), row) for row in batch)
         invocation.metadata.setdefault('temporary_contexts', []).append({
             'step': step,
             'messages': [{'role': row['role'], 'preview_paths': row['_preview_paths']}

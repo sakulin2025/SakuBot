@@ -33,11 +33,14 @@ class Repairs(unittest.IsolatedAsyncioTestCase):
         self.runtime.registry.plugins=[];self.runtime.registry.visible_plugin_ids=lambda _:set()
         self.runtime.main_target=lambda:'main'
         self.runtime.agent_slots=asyncio.Semaphore(1)
-        self.runtime.prepare_agent=lambda _: {'prompt':'System','name':'Main','description':''}
+        def prepare_agent(inv):
+            inv.metadata['_prompt_header'] = 'System'
+            return {'prompt': 'System', 'name': 'Main', 'description': ''}
+        self.runtime.prepare_agent = prepare_agent
         self.runtime.collect_wake_context=AsyncMock();self.runtime.recall_for_wake=AsyncMock()
         async def loop(messages,inv):
             contents=[row['content'] for row in inv.temporary_context]
-            self.assertIn('required-task',contents);self.assertIn('extra-context',contents)
+            self.assertEqual(contents, ['【本轮任务要求】\nextra-context', '【本轮任务要求】\nrequired-task'])
             return 'done',{}
         self.runtime.agent_loop=loop
         fork=a.fork('main','console')
