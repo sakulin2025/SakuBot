@@ -11,6 +11,19 @@ from .events import TRIGGER_MAX_BYTES, TriggerQueueFull
 from sakubot.store import encode
 
 
+def patterns_overlap(left, right):
+    """Declarations and bindings support literal characters and the * wildcard."""
+    if '*' not in left:
+        return fnmatchcase(left, right)
+    if '*' not in right:
+        return fnmatchcase(right, left)
+    left_prefix, left_suffix = left.split('*', 1)[0], left.rsplit('*', 1)[1]
+    right_prefix, right_suffix = right.split('*', 1)[0], right.rsplit('*', 1)[1]
+    # Compatible prefixes and suffixes can enclose both sets of interior literals.
+    return (left_prefix.startswith(right_prefix) or right_prefix.startswith(left_prefix)) and (
+        left_suffix.endswith(right_suffix) or right_suffix.endswith(left_suffix))
+
+
 class Sources:
     def __init__(self, scripts):
         self.scripts = scripts
@@ -95,12 +108,12 @@ class Sources:
         desired = {}
         for binding in self.scripts.trigger_consumers():
             if not binding.get('enabled') or not binding.get('eligible'):continue
-            sources=[row for key,row in self.sources.items()
-                if fnmatchcase(binding['source'],key) or fnmatchcase(key,binding['source'])]
+            sources = [row for key, row in self.sources.items() if patterns_overlap(binding['source'], key)]
             for source in sources:
                 if not self.scripts.runtime.registry.availability(source['plugin_id'])['available']:continue
                 key = source['id'] + ':' + encode(binding['source_params'])
                 desired[key] = (source, binding['source_params'])
+        self.retry = {key: value for key, value in self.retry.items() if key in desired}
         for key in list(self.active):
             wanted = desired.get(key)
             if not wanted or self.active[key]['generation'] != wanted[0]['generation']:
@@ -112,18 +125,21 @@ class Sources:
             self.active[key] = item
             async def start(source=source, params=params, key=key, item=item):
                 async def emit(payload, uid=None, topic=None):
-                    if self.sources.get(source['id'], {}).get('generation') != source['generation']:
+                    if self.active.get(key) is not item:
                         return []
                     return await self.emit(source['plugin_id'], topic or source['id'].split('.',1)[1], payload, uid=uid, subscription=params)
                 try:
                     result = source['subscribe'](params, emit)
                     cleanup = await result if inspect.isawaitable(result) else result
                     item['cleanup'] = cleanup
-                    self.retry.pop(key,None)
+                    if self.active.get(key) is item:
+                        self.retry.pop(key, None)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    self.active.pop(key, None)
+                    if self.active.get(key) is not item:
+                        return
+                    del self.active[key]
                     previous=self.retry.get(key,{})
                     delay=min(120,previous.get('delay',2.5)*2)
                     self.retry[key]={'at':time.time()+delay,'delay':delay}
