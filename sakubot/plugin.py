@@ -376,8 +376,7 @@ class Registry:
         profile = inv.metadata.get("agent_profile")
         initial = profile["_visible_plugins"] if profile else (
             selected if source == inv.agent_id else agents.visible_plugins(inv.agent_id))
-        grants = {tool.plugin_id for tool in self.tools.values() if tool.audience == 'main'} if agents.is_main(inv.agent_id) and inv.origin == 'agent' else set()
-        return {identifier for identifier in loaded if required(identifier) or identifier in grants
+        return {identifier for identifier in loaded if required(identifier)
                 or ((initial is None or identifier in initial) and (selected is None or identifier in selected))}
 
     def visible_plugin_ids(self, inv):
@@ -399,12 +398,18 @@ class Registry:
                     raise ValueError("Agent 临时函数与插件函数重名：" + name)
                 tools[name] = tool
         main = inv.origin == 'agent' and self.runtime.agents.is_main(inv.agent_id)
+        grants = set()
+        if main:
+            candidates = {tool.plugin_id for tool in self.tools.values() if tool.audience == 'main'} - visible
+            grants = {identifier for identifier in candidates if self.loaded(identifier)
+                      and (not online or self.availability(identifier)['available'])}
         available = {name: tool for name, tool in tools.items()
-                     if tool.plugin_id in visible and (tool.audience != 'main' or main)}
+                     if (tool.plugin_id in visible or (tool.audience == 'main' and tool.plugin_id in grants))
+                     and (tool.audience != 'main' or main)}
         for name, tool in inv.temporary_tools.items():
             if name in tools:
                 raise ValueError('本轮临时函数与其他函数重名：' + name)
-            if not tool.plugin_id or tool.plugin_id in visible:
+            if (not tool.plugin_id or tool.plugin_id in visible) and (tool.audience != 'main' or main):
                 available[name] = tool
         return available
 
