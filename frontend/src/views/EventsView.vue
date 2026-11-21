@@ -199,10 +199,13 @@ onMounted(load)
             <UiBadge :status="event.kind" />
             <span class="event-date">{{ formatDate(event.at) }}</span>
           </div>
-          <p class="event-text">{{ event.text.slice(0, 380) }}{{ event.text.length > 380 ? '…' : '' }}</p>
+          <p class="event-text">{{ (event.display_text || event.text).slice(0, 380) }}{{ (event.display_text || event.text).length > 380 ? '…' : '' }}</p>
           <div class="event-footer">
             <span class="mono">#{{ event.id }}</span>
             <span>{{ event.target }}</span>
+            <span v-if="event.kind === 'wake'" class="subtle">
+              临时注入 {{ event.injection_count ?? '—' }} · 工具 {{ event.tool_count ?? '—' }}
+            </span>
             <div class="event-actions">
               <UiBadge :status="event.status" />
               <SButton

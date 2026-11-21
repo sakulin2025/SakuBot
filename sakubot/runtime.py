@@ -646,8 +646,31 @@ class Runtime:
                     'calls': calls, 'invocation': inv})
         raise RuntimeError("本轮已达到工具调用轮数上限；任务未自动重放")
 
+    def first_request_summary(self, inv):
+        """Lightweight card summary for the first model request of this run."""
+        summary = inv.metadata.get('_run_summary')
+        if summary is None:
+            snapshots = inv.metadata.get('function_snapshots') or []
+            snapshot = next((item for item in snapshots if item.get('step') == 1), snapshots[0] if snapshots else None)
+            contexts = inv.metadata.get('temporary_contexts') or []
+            injected = next((item for item in contexts if item.get('step') == 1), contexts[0] if contexts else None)
+            summary = {
+                'display_text': '',
+                'injection_count': len((injected or {}).get('messages') or []),
+                'tool_count': len((snapshot or {}).get('functions') or []),
+            }
+            inv.metadata['_run_summary'] = summary
+        if not summary['display_text']:
+            request = next((item for item in inv.metadata.get('api_requests') or [] if item.get('step') == 1), None)
+            for message in reversed(((request or {}).get('body') or {}).get('messages') or []):
+                if isinstance(message, dict) and message.get('role') == 'user' and isinstance(message.get('content'), str):
+                    summary['display_text'] = message['content']
+                    break
+        return summary
+
     def save_trace(self, inv, messages, usage):
-        self.store.execute("UPDATE runs SET trace=? WHERE id=?", (encode({"messages": messages, "usage": usage,
+        summary = self.first_request_summary(inv)
+        self.store.execute("UPDATE runs SET trace=?, summary=? WHERE id=?", (encode({"messages": messages, "usage": usage,
             "retry_checkpoint": inv.metadata.get("retry_checkpoint"), "resumed_from_run": inv.metadata.get("resumed_from_run"),
             "temporary_contexts": inv.metadata.get("temporary_contexts", []),
             "function_snapshots": inv.metadata.get("function_snapshots", []), "compressions": inv.metadata.get("compressions", []),
@@ -656,7 +679,7 @@ class Runtime:
             **({"result": inv.metadata["result"]} if "result" in inv.metadata else {}),
             "persona_id": inv.persona_id, "agent_id": inv.agent_id, "model_id": inv.model_id,
             "instance_id": inv.instance.generation if inv.instance else "",
-            "agent_profile": {key: value for key, value in inv.metadata.get("agent_profile", {}).items() if key != "prompt" and not key.startswith("_")}}), inv.run_id))
+            "agent_profile": {key: value for key, value in inv.metadata.get("agent_profile", {}).items() if key != "prompt" and not key.startswith("_")}}), encode(summary), inv.run_id))
 
     async def worker(self):
         while True:

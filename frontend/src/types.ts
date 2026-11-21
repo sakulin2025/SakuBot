@@ -104,6 +104,9 @@ export interface EventRecord {
   label: string
   target: string
   text: string
+  display_text?: string
+  injection_count?: number | null
+  tool_count?: number | null
   meta: string
   status: string
   priority: number

@@ -221,7 +221,8 @@ async def wake_log(before: str = '', limit: int = Query(30, ge=1, le=100), statu
     rows = store.rows("""SELECT * FROM (
         SELECT e.id, e.uid, e.at, e.kind, e.source, e.actor, e.label, e.target, e.text, e.meta, e.status,
           e.priority, e.expires, e.error, 'e:' || e.id AS sort_key,
-          coalesce((SELECT r.id FROM runs r WHERE r.event_id=e.id ORDER BY r.started DESC LIMIT 1),'') AS run_id
+          coalesce((SELECT r.id FROM runs r WHERE r.event_id=e.id ORDER BY r.started DESC LIMIT 1),'') AS run_id,
+          coalesce((SELECT r.summary FROM runs r WHERE r.event_id=e.id ORDER BY r.started DESC LIMIT 1),'') AS summary
         FROM events e WHERE e.kind='wake'
         UNION ALL
         SELECT 'agent:' || r.id AS id, 'agent:' || r.id AS uid, r.started AS at, 'wake' AS kind,
@@ -229,7 +230,8 @@ async def wake_log(before: str = '', limit: int = Query(30, ge=1, le=100), statu
           coalesce(json_extract(r.trace,'$.agent_profile.name'), json_extract(r.trace,'$.agent_id'), 'Agent') AS label,
           coalesce(json_extract(r.trace,'$.agent_id'),'') AS target,
           coalesce(json_extract(r.trace,'$.wake_goal'),'') AS text, '{}' AS meta, r.status,
-          0 AS priority, 0 AS expires, r.error, 'r:' || r.id AS sort_key, r.id AS run_id
+          0 AS priority, 0 AS expires, r.error, 'r:' || r.id AS sort_key, r.id AS run_id,
+          coalesce(r.summary,'') AS summary
         FROM runs r WHERE r.event_id IS NULL AND json_valid(r.trace)
       ) WHERE (?='' OR status=?) AND (instr(text,?)>0 OR instr(label,?)>0 OR instr(target,?)>0)
         AND (? IS NULL OR at<? OR (at=? AND sort_key<?))
@@ -237,8 +239,22 @@ async def wake_log(before: str = '', limit: int = Query(30, ge=1, le=100), statu
         (status, status, query, query, query, cursor[0] if cursor else None, cursor[0] if cursor else None,
          cursor[0] if cursor else None, cursor[1] if cursor else '', limit))
     next_before = json.dumps([rows[-1]['at'], rows[-1]['sort_key']], separators=(',', ':')) if rows else None
+    from .wake_content import event_message
     for row in rows:
         row.pop('sort_key', None)
+        try:
+            summary = json.loads(row.pop('summary', '') or '{}')
+        except (TypeError, ValueError):
+            summary = {}
+        row['injection_count'] = summary.get('injection_count')
+        row['tool_count'] = summary.get('tool_count')
+        if row.get('source') == 'agent-instance':
+            row['display_text'] = summary.get('display_text') or row.get('text', '')
+        else:
+            try:
+                row['display_text'] = event_message(row)['content']
+            except (TypeError, ValueError, KeyError):
+                row['display_text'] = row.get('text', '')
     return {'items': rows, 'next_before': next_before}
 
 
