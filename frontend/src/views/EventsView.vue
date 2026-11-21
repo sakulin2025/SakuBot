@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api, formatDate, parseJson } from '../api'
 import { useConsole } from '../stores/console'
-import type { EventRecord, RequestPrefixComparison } from '../types'
+import type { EventRecord, RequestMessageSource, RequestPrefixComparison } from '../types'
 import UiIcon from '../components/UiIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
 import UiModal from '../components/UiModal.vue'
 import UiEmpty from '../components/UiEmpty.vue'
 import StructuredValue from '../components/StructuredValue.vue'
+import ModelRequestMessages from '../components/ModelRequestMessages.vue'
 import RequestPrefixSummary from '../components/RequestPrefixSummary.vue'
 defineProps<{ embedded?: boolean }>()
 const store = useConsole()
@@ -25,19 +26,32 @@ const selected = ref<EventRecord | null>(null)
 const selectedRun = ref<{ trace: string; status: string } | null>(null)
 const detailBusy = ref(false)
 const requestView = ref<'visual' | 'json'>('visual')
-const expandedMessages = ref<Record<number, boolean>>({})
+const modelInputOpen = ref(false)
+let listRequest: AbortController | undefined
+let detailRequest: AbortController | undefined
 const asObject = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const requestMessages = (body: unknown): unknown[] => Array.isArray(asObject(body).messages) ? asObject(body).messages as unknown[] : []
 const requestTools = (body: unknown): unknown[] => Array.isArray(asObject(body).tools) ? asObject(body).tools as unknown[] : []
 const otherFields = (body: unknown) => Object.fromEntries(Object.entries(asObject(body)).filter(([key]) => key !== 'messages' && key !== 'tools'))
-const messageRole = (value: unknown) => String(asObject(value).role || '消息')
 const toolName = (value: unknown) => String(asObject(asObject(value).function).name || asObject(value).name || asObject(value).type || '工具')
-type RunTrace = { model_errors?: { step: number; error: string; details: unknown }[]; compressions?: { id: string; status: string; chunks: unknown[]; error?: string; summary?: string }[]; api_requests?: { step: number; body: unknown; prefix?: RequestPrefixComparison }[]; temporary_contexts?: { step: number; messages: unknown[] }[]; result?: string; messages?: { role?: string; content?: unknown; tool_calls?: unknown[] }[] }
+type ModelRequest = { step: number; attempt?: number; body: unknown; prefix?: RequestPrefixComparison; message_sources?: RequestMessageSource[] }
+type RunTrace = { model_errors?: { step: number; error: string; details: unknown }[]; compressions?: { id: string; status: string; chunks: unknown[]; error?: string; summary?: string }[]; api_requests?: ModelRequest[]; temporary_contexts?: { step: number; messages: unknown[] }[]; result?: string; messages?: { role?: string; content?: unknown; tool_calls?: unknown[] }[] }
 const trace = computed(() => parseJson(selectedRun.value?.trace) as RunTrace | undefined)
-const injectionsForStep = (step: number) => trace.value?.temporary_contexts?.find((item) => item.step === step)?.messages || []
+const injectionsByStep = computed(() => {
+  const result = new Map<number, unknown[]>()
+  for (const { step, messages } of trace.value?.temporary_contexts || []) {
+    const batch = result.get(step) || []
+    batch.push(...messages)
+    result.set(step, batch)
+  }
+  return result
+})
 const requests = computed(() => {
   return Array.isArray(trace.value?.api_requests) ? trace.value.api_requests : []
 })
+const modelInput = computed(() => requests.value.find((request) => request.message_sources?.some(
+  (source) => source.kind === 'wake' && source.event_id === selected.value?.id,
+)) ?? requests.value[0])
 const runResult = computed(() => {
   if (typeof trace.value?.result === 'string') return trace.value.result
   if (selectedRun.value?.status !== 'done' || !Array.isArray(trace.value?.messages)) return null
@@ -49,6 +63,8 @@ const visible = computed(() =>
   events.value.filter((event) => kind.value === 'all' || event.kind === kind.value),
 )
 async function load() {
+  listRequest?.abort()
+  const request = listRequest = new AbortController()
   busy.value = true
   try {
     const params = new URLSearchParams({
@@ -58,13 +74,14 @@ async function load() {
     })
     if (cursor.value) params.set('before', cursor.value)
     if (kind.value !== 'wake') params.set('kind', kind.value === 'all' ? '' : kind.value)
-    const result = await api<{ items: EventRecord[]; next_before: string | number | null }>((kind.value === 'wake' ? 'wake-log?' : 'events?') + params)
+    const result = await api<{ items: EventRecord[]; next_before: string | number | null }>((kind.value === 'wake' ? 'wake-log?' : 'events?') + params, { signal: request.signal })
+    if (listRequest !== request) return
     events.value = result.items
     nextCursor.value = result.next_before == null ? null : String(result.next_before)
   } catch {
-    store.toast('加载失败', true)
+    if (!request.signal.aborted) store.toast('加载失败', true)
   } finally {
-    busy.value = false
+    if (listRequest === request) busy.value = false
   }
 }
 function search() {
@@ -122,22 +139,32 @@ function newer() {
   load()
 }
 async function inspect(event: EventRecord) {
+  detailRequest?.abort()
+  const request = detailRequest = new AbortController()
   selected.value = event
   requestView.value = 'visual'
-  expandedMessages.value = {}
+  modelInputOpen.value = false
   selectedRun.value = null
   detailBusy.value = !!event.run_id
   if (!event.run_id) return
   try {
-    const result = await api<{ trace: string; status: string }>('runs/' + encodeURIComponent(event.run_id))
-    if (selected.value === event) selectedRun.value = result
+    const result = await api<{ trace: string; status: string }>('runs/' + encodeURIComponent(event.run_id), { signal: request.signal })
+    if (detailRequest === request && !request.signal.aborted) selectedRun.value = result
   } catch {
-    if (selected.value === event) store.toast('加载详情失败', true)
+    if (!request.signal.aborted) store.toast('加载详情失败', true)
   } finally {
-    if (selected.value === event) detailBusy.value = false
+    if (detailRequest === request) detailBusy.value = false
   }
 }
+function closeDetail() {
+  detailRequest?.abort()
+  selected.value = null
+}
 onMounted(load)
+onBeforeUnmount(() => {
+  listRequest?.abort()
+  detailRequest?.abort()
+})
 </script>
 <template>
   <Teleport to="body"><div class="floating-actions">
@@ -199,12 +226,12 @@ onMounted(load)
             <UiBadge :status="event.kind" />
             <span class="event-date">{{ formatDate(event.at) }}</span>
           </div>
-          <p class="event-text">{{ (event.display_text || event.text).slice(0, 380) }}{{ (event.display_text || event.text).length > 380 ? '…' : '' }}</p>
+          <p class="event-text">{{ event.text.slice(0, 380) }}{{ event.text.length > 380 ? '…' : '' }}</p>
           <div class="event-footer">
             <span class="mono">#{{ event.id }}</span>
             <span>{{ event.target }}</span>
             <span v-if="event.kind === 'wake'" class="subtle">
-              临时注入 {{ event.injection_count ?? '—' }} · 工具 {{ event.tool_count ?? '—' }}
+              首个请求 · 临时注入 {{ event.injection_count ?? '—' }} · 工具 {{ event.tool_count ?? '—' }}
             </span>
             <div class="event-actions">
               <UiBadge :status="event.status" />
@@ -234,7 +261,7 @@ onMounted(load)
         <SButton
           class="icon-button"
           aria-label="较早事件"
-          :disabled="!nextCursor || events.length < 30 || busy"
+          :disabled="!nextCursor || busy"
           @click="older"
         >
           <UiIcon name="right" :size="17" />
@@ -273,7 +300,7 @@ onMounted(load)
       <SButton form="event-form" class="button primary" :disabled="submitting">创建</SButton>
     </template>
   </UiModal>
-  <UiModal :open="!!selected" :title="'事件 #' + (selected?.id || '')" wide @close="selected = null">
+  <UiModal :open="!!selected" :title="'事件 #' + (selected?.id || '')" wide @close="closeDetail">
     <div v-if="selected" class="detail-stack">
       <div class="detail-meta">
         <UiBadge :status="selected.kind" />
@@ -303,21 +330,27 @@ onMounted(load)
           <summary>上下文压缩 · {{ compression.status }}</summary>
           <StructuredValue :value="compression" />
         </details>
+        <details v-if="modelInput" class="request-detail" @toggle="modelInputOpen = ($event.target as HTMLDetailsElement).open">
+          <summary>本轮模型输入 · 第 {{ modelInput.step }} 轮 · {{ requestMessages(modelInput.body).length }} 条</summary>
+          <div v-if="modelInputOpen" class="request-visual">
+            <ModelRequestMessages :messages="requestMessages(modelInput.body)" :sources="modelInput.message_sources" send-order />
+          </div>
+        </details>
         <div v-if="requests.length" class="tab-bar">
           <SButton class="tab" :class="{ active: requestView === 'visual' }" @click="requestView = 'visual'">可视化</SButton>
           <SButton class="tab" :class="{ active: requestView === 'json' }" @click="requestView = 'json'">JSON</SButton>
         </div>
         <details v-for="(request, index) in requests" :key="index" class="request-detail" :open="index === requests.length - 1">
-          <summary>API 请求体 · 第 {{ request.step }} 轮</summary>
+          <summary>API 请求体 · 第 {{ request.step }} 轮{{ request.attempt ? ` · 重试 ${request.attempt}` : '' }}</summary>
           <pre v-if="requestView === 'json'" class="json-block">{{ JSON.stringify(request.body, null, 2) }}</pre>
           <div v-else class="request-visual">
             <section v-if="request.prefix" class="request-section">
               <strong>请求前缀</strong>
               <RequestPrefixSummary :comparison="request.prefix" />
             </section>
-            <section v-if="injectionsForStep(request.step).length" class="request-section">
-              <strong>临时注入 · {{ injectionsForStep(request.step).length }}</strong>
-              <article v-for="(item, itemIndex) in injectionsForStep(request.step)" :key="itemIndex" class="request-message">
+            <section v-if="injectionsByStep.get(request.step)?.length" class="request-section">
+              <strong>临时注入 · {{ injectionsByStep.get(request.step)?.length }}</strong>
+              <article v-for="(item, itemIndex) in injectionsByStep.get(request.step)" :key="itemIndex" class="request-message">
                 <StructuredValue :value="item" />
               </article>
             </section>
@@ -335,13 +368,7 @@ onMounted(load)
             </section>
             <section class="request-section">
               <strong>消息 · {{ requestMessages(request.body).length }}</strong>
-              <article v-for="(message, messageIndex) in [...requestMessages(request.body)].reverse().slice(0, expandedMessages[index] ? undefined : 10)" :key="messageIndex" class="request-message">
-                <div class="message-heading"><span>{{ messageRole(message) }}</span><span class="subtle">#{{ requestMessages(request.body).length - messageIndex }}</span></div>
-                <StructuredValue :value="message" />
-              </article>
-              <SButton v-if="requestMessages(request.body).length > 10" class="button" @click="expandedMessages[index] = !expandedMessages[index]">
-                {{ expandedMessages[index] ? '收起' : `显示全部 ${requestMessages(request.body).length} 条` }}
-              </SButton>
+              <ModelRequestMessages :messages="requestMessages(request.body)" :sources="request.message_sources" />
             </section>
           </div>
         </details>
@@ -360,5 +387,4 @@ onMounted(load)
 .request-item { border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
 .request-item[open] > summary { margin-bottom: 12px; }
 .request-message { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
-.message-heading { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; margin-bottom: 10px; }
 </style>
