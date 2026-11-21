@@ -1,4 +1,4 @@
-"""Plugin-owned main conversation sources. Routing is resolved at delivery time."""
+"""Plugin-owned main conversation sources with per-wake reply routing."""
 import asyncio
 import inspect
 import re
@@ -107,12 +107,9 @@ class Conversation:
         if '_reply_location' not in packet and current and current['id']==run_id and current.get('_reply_location') is not None:
             packet['_reply_location']=current['_reply_location']
         exclusions = set(exclude) | set(packet.pop('_exclude', []))
-        targets = self.targets()
-        if current and current['id'] == run_id and current.get('restored_conversation'):
-            # A later wake can select another source before this packet leaves the queue.
-            # Retain the destination selected when the resumed wake produced this packet.
-            packet['_fixed_route'] = True
-        for key in dict.fromkeys(targets):
+        position = packet.get('_reply_location')
+        targets = [position['source_id']] if position is not None else self.targets()
+        for key in targets:
             source = self.sources.get(key)
             if not key or key in exclusions:
                 continue
@@ -166,7 +163,10 @@ class Conversation:
             if self.sources.get(source['id']) is not source:
                 source['queue'].task_done()
                 return
-            if not packet.get('_fixed_route') and source['id'] not in self.targets():
+            position = packet.get('_reply_location')
+            if position is not None and position['source_id'] != source['id']:
+                # Only a change within the originating wake can move its queued
+                # replies. A later wake gets its own reply position.
                 if packet['type'] in PARTS:
                     self.publish(packet['type'], **{key: value for key, value in packet.items() if key != 'type'})
                 self.record(source, packet, 'superseded')
@@ -182,7 +182,6 @@ class Conversation:
                 source['queue'].task_done()
                 continue
             from .reply_location import resolve
-            position=packet.get('_reply_location')
             packet['reply_context']=resolve(position,source['id'])
             delivery_id = uuid.uuid4().hex
             durable = packet['type'] in PARTS

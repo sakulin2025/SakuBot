@@ -414,12 +414,12 @@ class Runtime:
                 changed = self.store.execute("UPDATE events SET status='running',meta=json_set(meta,'$.absorbed_run_id',?,'$.wake_run_id',?,'$.absorbed_at',?) WHERE id=? AND status='pending'", (inv.run_id, inv.run_id, time.time(), row['id'])).rowcount
                 if not changed:
                     continue
+                inv.metadata.setdefault('absorbed_events', []).append(row['id'])
                 row = self.store.one('SELECT * FROM events WHERE id=?', (row['id'],))
                 inv.metadata.setdefault('wake_events', []).append(copy.deepcopy(row))
                 row = activate(self, row, inv)
                 inv.metadata['wake_events'][-1] = copy.deepcopy(row)
                 messages.extend(self.wake_messages(row))
-                inv.metadata.setdefault('absorbed_events', []).append(row['id'])
                 inv.metadata.setdefault('_wake_unprepared', []).append(row)
                 self.chat.event(row)
                 self.store.log('info', row['source'], 'event.absorbed', run_id=inv.run_id, data={'event_id': row['id']})
@@ -507,12 +507,18 @@ class Runtime:
                 self.conversation.process('model.started', request_id=request_id, run_id=inv.run_id, agent_id=inv.agent_id, step=step + 1)
             async def delta(text):
                 self.conversation.process('model.delta', request_id=request_id, run_id=inv.run_id, agent_id=inv.agent_id, text=text)
+            request_captured = False
+
             def capture_request(payload):
+                nonlocal request_captured
                 self.metrics.request(inv,payload)
                 if inv.agent_id == 'main':
                     for event_id in [inv.metadata.get('_main_event_id'), *inv.metadata.get('absorbed_events', [])]:
                         if event_id:
-                            changed = self.store.execute("UPDATE events SET meta=json_set(meta,'$.wake_submitted',json('true'),'$.wake_request_id',?) WHERE id=? AND status='running' AND coalesce(json_extract(meta,'$.wake_submitted'),0)=0", (request_id, event_id)).rowcount
+                            changed = self.store.execute("""UPDATE events
+                                SET meta=json_set(meta,'$.wake_submitted',json('true'),'$.wake_request_id',?)
+                                WHERE id=? AND status='running' AND json_extract(meta,'$.wake_request_id') IS NULL""",
+                                (request_id, event_id)).rowcount
                             if changed:
                                 self.chat.event(self.store.one('SELECT * FROM events WHERE id=?', (event_id,)))
                 prefix = self.request_prefix.capture(inv.agent_id, inv.run_id, payload, request_messages,
@@ -524,10 +530,13 @@ class Runtime:
                     'attempt': inv.metadata.get('_request_attempt', 0), 'body': copy.deepcopy(payload),
                     'message_sources': message_sources, 'prefix': prefix})
                 self.save_trace(inv, messages, usage)
+                request_captured = True
             inv.metadata['retry_checkpoint']={'failed':False,'temporary_context':copy.deepcopy(inv.temporary_context),
                 'one_shot':copy.deepcopy(one_shot),'send_result_to_source':inv.send_result_to_source,
+                'routing':self.failed_requests.routing_checkpoint(inv),
                 'metadata':{key:copy.deepcopy(inv.metadata[key]) for key in
-                    ('_prompt_state','_wake_started_at','wake_events','absorbed_events','progress_reporting') if key in inv.metadata}}
+                    ('_prompt_state','_wake_started_at','wake_events','absorbed_events','progress_reporting',
+                     '_trust_origin','_trust_tainted','sent_source_texts') if key in inv.metadata}}
             async def notice(kind):
                 if inv.agent_id!='main':return
                 key='_model_notice_'+kind
@@ -541,7 +550,7 @@ class Runtime:
                         self.store.event('notify','model',text,target='main',uid=response_id,
                             meta={'role':'assistant','exclude_context':True,'run_id':inv.run_id,'model_notice':kind,
                                   'send_result_to_source':inv.send_result_to_source})
-                        if inv.send_result_to_source:
+                        if inv.send_result_to_source and not inv.metadata.get('reply_target'):
                             self.conversation.publish('text',response_id=response_id,run_id=inv.run_id,text=text,final=True)
                     except Exception as problem:
                         self.store.log('warning','model','retry.notice.failed',run_id=inv.run_id,data={'error':type(problem).__name__})
@@ -569,7 +578,7 @@ class Runtime:
                 if inv.agent_id == 'main':
                     self.conversation.process('model.completed', request_id=request_id, run_id=inv.run_id, agent_id=inv.agent_id)
             except BaseException as exc:
-                inv.metadata['retry_checkpoint']['failed']=not isinstance(exc,asyncio.CancelledError)
+                inv.metadata['retry_checkpoint']['failed'] = request_captured and not isinstance(exc, asyncio.CancelledError)
                 if inv.agent_id == 'main':
                     self.conversation.process('model.failed', request_id=request_id, run_id=inv.run_id, agent_id=inv.agent_id)
 
@@ -680,18 +689,18 @@ class Runtime:
             install_message_tools(self, inv)
             inv.metadata['reply_target'] = reply_target
             self.store.log("info", "agent", "agent.started", run_id=run_id, data={"event_id": event["id"], "agent_id": "main"})
-            retry_deferred = False
             try:
-                from .wake_routing import activate
-                event = activate(self, event, inv)
-                inv.metadata['wake_events'][0] = copy.deepcopy(event)
-                self.conversation.process("run.started", run_id=run_id, event_id=event["id"], agent_id="main")
                 self.prepare_agent(inv)
+                messages = self.failed_requests.restore(event, inv)
+                if messages is None:
+                    from .wake_routing import activate
+                    event = activate(self, event, inv)
+                    inv.metadata['wake_events'][0] = copy.deepcopy(event)
+                self.conversation.process("run.started", run_id=run_id, event_id=event["id"], agent_id="main")
                 await inv.instance.dispatch("started", {"run_id": run_id, "invocation": inv})
-                messages = self.prompt(event, inv)
-                resumed=self.failed_requests.restore(event,inv)
-                if resumed is not None:messages=resumed
-                else:await self.collect_wake_context(inv)
+                if messages is None:
+                    messages = self.prompt(event, inv)
+                    await self.collect_wake_context(inv)
                 result, usage = await asyncio.wait_for(self.agent_loop(messages, inv), 600)
                 if result.strip():
                     await self.deliver_reply(inv, result)
@@ -715,11 +724,9 @@ class Runtime:
                 for event_id in [event['id'], *inv.metadata.get('absorbed_events', [])]:
                     row = self.store.one('SELECT meta FROM events WHERE id=? AND status=\'running\'', (event_id,))
                     metadata = json.loads(row['meta']) if row else {}
-                    eligible = metadata.get('insertion_mode') in ('next_boundary', 'same_source_boundary') or 'insertion_run_id' in metadata or 'absorbed_run_id' in metadata
-                    if eligible and not metadata.get('wake_submitted'):
-                        if not retry_deferred:
-                            self.changed.clear()
-                        retry_deferred = True
+                    # Messages absorbed but not submitted are still independent
+                    # work. The primary wake was attempted and gets its own error.
+                    if row and event_id != event['id'] and not metadata.get('wake_submitted'):
                         self.store.execute("UPDATE events SET status='pending',error='',meta=json_remove(meta,'$.absorbed_run_id') WHERE id=? AND status='running'", (event_id,))
                     else:
                         self.store.execute("UPDATE events SET status=?,error=? WHERE id=? AND status='running'", ('interrupted' if interrupted else 'failed', error, event_id))
@@ -734,10 +741,6 @@ class Runtime:
                     raise
             finally:
                 self.current_run = None
-            if retry_deferred:
-                # Preserve unsubmitted messages without spinning on the same error.
-                # A new wake or an explicit restart allows another attempt.
-                await self.changed.wait()
 
     def main_context_usage(self):
         return self.metrics.context_usage()

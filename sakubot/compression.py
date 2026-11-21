@@ -242,7 +242,7 @@ class Compression:
         self.runtime.store.log('info','agents','compression.started',run_id=inv.run_id,data={'id':record['id'],'input_tokens_estimated':used})
         self.persist(inv);event('started')
         # The notice is a process message, not an assistant reply or a persistent instruction.
-        if inv.agent_id=='main' and inv.send_result_to_source and settings.compression_notice.strip():
+        if inv.agent_id == 'main' and inv.send_result_to_source and not inv.metadata.get('reply_target') and settings.compression_notice.strip():
             try:
                 self.runtime.conversation.publish('text',text=settings.compression_notice.strip(),
                     response_id='compression:'+record['id'],run_id=inv.run_id,part_index=0,final=True)

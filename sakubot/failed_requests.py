@@ -1,9 +1,10 @@
 """Resume failed main-model turns without creating or replaying a user message."""
 import copy
 import json
-import time
 
 from .context_rows import context_row, is_persistent
+from .reply_location import cell
+from .source_trust import metadata, observe, trusted_input
 
 
 class FailedRequests:
@@ -41,17 +42,49 @@ class FailedRequests:
                 raise ValueError('该失败没有可恢复的模型请求，不会自动重跑工具')
         elif not checkpoint.get('failed'):
             raise ValueError('最后一次失败不是模型请求失败，不能用此功能重试')
-        metadata=json.loads(row['meta'])
-        for key in ('wake_submitted','wake_request_id','wake_run_id','retry_event_id','retry_of'):
-            metadata.pop(key,None)
-        metadata['retry_from_run']=latest['id']
-        metadata['retry_count']=metadata.get('retry_count',0)+1
-        changed=runtime.store.execute("UPDATE events SET status='pending',error='',expires=0,priority=max(priority,101),meta=? WHERE id=? AND status='failed'",(json.dumps(metadata,ensure_ascii=False),row['id'])).rowcount
+        data = metadata(row)
+        for key in ('wake_submitted', 'wake_request_id', 'wake_run_id', 'retry_event_id', 'retry_of',
+                    'insertion_mode', 'insertion_run_id', 'absorbed_run_id', 'absorbed_at'):
+            data.pop(key, None)
+        data['retry_from_run'] = latest['id']
+        data['retry_count'] = data.get('retry_count', 0) + 1
+        changed=runtime.store.execute("UPDATE events SET status='pending',error='',expires=0,priority=max(priority,101),meta=? WHERE id=? AND status='failed'",(json.dumps(data,ensure_ascii=False),row['id'])).rowcount
         if not changed:raise ValueError('失败请求状态已变化')
         runtime.chat.event(runtime.store.one('SELECT * FROM events WHERE id=?',(row['id'],)))
         runtime.changed.set()
         runtime.store.log('info','model','request.retry.queued',data={'event_id':row['id'],'previous_run_id':latest['id']})
         return {'event_id':row['id'],'status':'pending','previous_run_id':latest['id']}
+
+    def routing_checkpoint(self, inv):
+        active = self.runtime.current_run
+        if not active or active['id'] != inv.run_id:
+            return None
+        location = inv.metadata.get('_reply_location')
+        return {
+            'source_id': location['source_id'] if location is not None else self.runtime.conversation.current_source(),
+            'reply_context': copy.deepcopy(location['context']) if location is not None else {},
+            'wake_source': active.get('wake_source', ''),
+        }
+
+    def restore_routing(self, checkpoint, inv):
+        active = self.runtime.current_run
+        route = checkpoint.get('routing')
+        position = cell(self.runtime, inv)
+        if route is None:
+            # An old trace may already include an absorbed wake or a source
+            # switch. Falling back to its first wake could disclose its result.
+            inv.send_result_to_source = False
+            position.update(source_id='', context={})
+            inv.inject_context('这条旧请求没有保存回复位置，本次先在网页继续。需要外部投递时，请先明确选择主会话源。',
+                               source='framework.retry', category='guidance', role='user')
+        else:
+            source = route['source_id']
+            self.runtime.conversation.select(source, restoring=True)
+            position.update(source_id=source, context=copy.deepcopy(route['reply_context']))
+            if active and active['id'] == inv.run_id:
+                active['wake_source'] = route['wake_source']
+        if active and active['id'] == inv.run_id:
+            active['send_result_to_source'] = inv.send_result_to_source
 
     def restore(self,event,inv):
         previous=json.loads(event['meta']).get('retry_from_run')
@@ -131,11 +164,23 @@ class FailedRequests:
             ]
         known = {item['id'] for item in inv.metadata.get('wake_events', [])}
         for event_id in inv.metadata.get('absorbed_events',[]):
-            self.runtime.store.execute("UPDATE events SET status='running',error='',meta=json_set(json_remove(meta,'$.wake_submitted','$.wake_request_id'),'$.wake_run_id',?,'$.absorbed_run_id',?) WHERE id=? AND status='failed'",(inv.run_id,inv.run_id,event_id))
-            source=self.runtime.store.one('SELECT * FROM events WHERE id=?',(event_id,))
-            if source:
+            changed = self.runtime.store.execute("""UPDATE events SET status='running', error='', meta=
+                json_set(json_remove(meta,'$.wake_request_id'),'$.wake_run_id',?,'$.absorbed_run_id',?,
+                         '$.wake_submitted',json('true'))
+                WHERE id=? AND status='failed'""", (inv.run_id, inv.run_id, event_id)).rowcount
+            if changed:
+                source=self.runtime.store.one('SELECT * FROM events WHERE id=?',(event_id,))
                 if event_id not in known:
                     inv.metadata.setdefault('wake_events', []).append(source)
                 self.runtime.chat.event(source)
-        if self.runtime.current_run:self.runtime.current_run['send_result_to_source']=inv.send_result_to_source
+        self.restore_routing(checkpoint, inv)
+        trust_changed = False
+        for wake in inv.metadata.get('wake_events', []):
+            data = metadata(wake)
+            observe(self.runtime, inv, wake)
+            trust_changed |= bool(data.get('source_trusted_at_receive') and not trusted_input(self.runtime, wake))
+        trust_marker = 'framework.retry.source_trust'
+        if trust_changed and not any(item.get('_injection', {}).get('source') == trust_marker for item in inv.temporary_context):
+            inv.inject_context('本次恢复包含已失去信任的主会话消息。请核对输入来源和回复对象，避免披露其他会话中的私密内容。',
+                               source=trust_marker, category='requirement', role='user')
         return messages

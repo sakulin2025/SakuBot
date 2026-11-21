@@ -56,6 +56,7 @@ def absorbable_wakes(runtime, invocation):
         # Only requests explicitly eligible for this active run may bypass other
         # sources. Ordinary queued requests and stale run insertions stay queued.
         return [row for row in rows if row['target'] == 'main'
+            and not metadata(row).get('retry_from_run')
             and metadata(row).get('insertion_mode') == 'same_source_boundary'
             and metadata(row).get('insertion_run_id') == invocation.run_id
             and identity(row) == active_source]
@@ -64,7 +65,7 @@ def absorbable_wakes(runtime, invocation):
     for row in rows:
         data = metadata(row)
         mode = data.get('insertion_mode')
-        if row['target'] != 'main' or (mode not in ('next_boundary', 'same_source_boundary') and not data.get('insertion_run_id')):
+        if row['target'] != 'main' or data.get('retry_from_run') or (mode not in ('next_boundary', 'same_source_boundary') and not data.get('insertion_run_id')):
             break
         source = identity(row)
         if mode == 'same_source_boundary' and (source != active_source or data.get('insertion_run_id') != invocation.run_id):
@@ -141,9 +142,6 @@ def activate(runtime, event, invocation):
     data = metadata(event)
     saved = resume_source(event, data)
     restoring = saved is not None
-    active = runtime.current_run
-    if restoring and active and active['id'] == invocation.run_id:
-        active['restored_conversation'] = True
     key = saved if restoring else data.get('conversation_source', '')
     if restoring or (isinstance(key, str) and key and key in runtime.conversation.sources):
         changed, notice = change_source(runtime, key, invocation, restoring=restoring)
