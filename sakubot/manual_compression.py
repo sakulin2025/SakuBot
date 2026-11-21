@@ -35,7 +35,7 @@ def begin(runtime):
         raise ValueError('没有可压缩的主对话')
     event_id = anchor['id']
     trace = {'manual_compression': True, 'model_id': inv.model_id, 'compressions': []}
-    runtime.store.execute("INSERT INTO runs VALUES (?,?,?,NULL,'running',?,'')", (run_id, event_id, time.time(), encode(trace)))
+    runtime.store.execute("INSERT INTO runs (id,event_id,started,status,trace,error) VALUES (?,?,?,'running',?,'')", (run_id, event_id, time.time(), encode(trace)))
     runtime.current_run = {'id': run_id, 'event_id': event_id, 'started': time.time(), 'kind': 'compression', 'send_result_to_source': True}
     job = asyncio.create_task(execute(runtime, messages, inv))
     runtime.compression.manual_job = job

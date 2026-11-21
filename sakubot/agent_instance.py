@@ -379,7 +379,7 @@ class AgentInstance:
                     inv.temporary_context.append(temporary_requirement(value, _owner or self.id))
             messages.append({"role": "user", "content": render(goal, when=friendly_time(requested_at), details=wake_details),
                              "_active_task": True})
-            self.runtime.store.execute("INSERT INTO runs VALUES (?,NULL,?,NULL,'running',?,'')", (run_id, time.time(), encode({'agent_id': self.id, 'wake_goal': goal, 'agent_profile': {'name': profile['name']}})))
+            self.runtime.store.execute("INSERT INTO runs (id,event_id,started,status,trace,error) VALUES (?,NULL,?,'running',?,'')", (run_id, time.time(), encode({'agent_id': self.id, 'wake_goal': goal, 'agent_profile': {'name': profile['name']}})))
             job = asyncio.current_task()
             self.runtime.agent_jobs.setdefault(self.id, set()).add(job)
             self.active_wake = run_id

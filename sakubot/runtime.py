@@ -697,7 +697,7 @@ class Runtime:
             reply_target = event_meta.get('reply_target', '')
             send_result_to_source = event_meta.get('send_result_to_source', True) is not False
             self.current_run = {"id": run_id, "event_id": event["id"], "started": time.time(), 'reply_target': reply_target, 'send_result_to_source': send_result_to_source}
-            self.store.execute("INSERT INTO runs VALUES (?,?,?,NULL,'running','{}','')", (run_id, event["id"], time.time()))
+            self.store.execute("INSERT INTO runs (id,event_id,started,status,trace,error) VALUES (?,?,?,'running','{}','')", (run_id, event["id"], time.time()))
             inv = Invocation(run_id, event["target"], event["actor"], instance=self.agents.get("main"))
             inv.metadata['_main_event_id'] = event['id']
             inv.metadata['script_chain'] = event_meta.get('script_chain', [])
