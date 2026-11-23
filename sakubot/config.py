@@ -1,12 +1,13 @@
 import json
 import os
+import re
 import secrets
 import uuid
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from .wake_prompt import DEFAULT as DEFAULT_WAKE_PROMPT, CHANGE_DEFAULT, RISK_DEFAULT, LEGACY_CHANGE_DEFAULT, validate_template, validate_change_template
 
@@ -39,6 +40,25 @@ class Capabilities(BaseModel):
     audio: bool = False
     tools: bool = True
     embedding: bool = False
+    tts: bool = False
+    asr: bool = False
+
+
+class SpeechConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api: str = "openai"
+    voice: str = Field("", max_length=100)
+    format: Literal["wav", "mp3"] = "wav"
+    instruction: str = Field("", max_length=2000)
+    language: str = Field("auto", max_length=8)
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, value):
+        value = value.strip().lower()
+        if value != "auto" and not re.fullmatch(r"[a-z]{2}", value):
+            raise ValueError("转写语言须为 auto 或两位 ISO 语言代码")
+        return value
 
 
 class ModelMetadata(BaseModel):
@@ -57,6 +77,7 @@ class ModelConfig(BaseModel):
     name: str = Field(default="", max_length=100)
     enabled: bool = True
     capabilities: Capabilities = Field(default_factory=Capabilities)
+    speech: SpeechConfig | None = None
     extra_body: dict = Field(default_factory=dict)
     context_window: int = Field(0, ge=0, le=100000000)
     embedding_dimensions: int = Field(0, ge=0, le=65536)
@@ -147,11 +168,13 @@ class RequestRetrySettings(BaseModel):
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    _managed_models: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
     enabled: bool = False
     providers: list[ProviderConfig] = Field(default_factory=list)
     models: list[ModelConfig] = Field(default_factory=list)
     main_model_id: str = ""
     lightweight_model_id: str = ""
+    tts_model_id: str = ""
     main_persona_id: str = "default"
     max_steps: int = Field(16, ge=1, le=64)
     context_chars: int = Field(48000, ge=8000, le=200000)
@@ -210,9 +233,13 @@ class Settings(BaseModel):
             raise ValueError("供应商或模型 ID 重复")
         if any(item.provider_id not in provider_ids for item in self.models):
             raise ValueError("模型关联的供应商不存在")
-        if any(identifier and identifier not in model_ids for identifier in (self.main_model_id, self.lightweight_model_id)):
+        if any(identifier and identifier not in model_ids and not identifier.startswith('managed-')
+               for identifier in (self.main_model_id, self.lightweight_model_id)):
             raise ValueError("所选模型不存在")
         return self
+
+    def model_entries(self):
+        return [*self.models, *self._managed_models.values()]
 
     def ready(self):
         return self.enabled and self.model_ready()
@@ -222,12 +249,12 @@ class Settings(BaseModel):
         identifier = model_id if model_id is not None else (
             self.lightweight_model_id if lightweight and self.lightweight_model_id else
             (main.model_id if main and main.model_id else self.main_model_id))
-        model = next((item for item in self.models if item.id == identifier and item.enabled and item.capabilities.text), None)
+        model = next((item for item in self.model_entries() if item.id == identifier and item.enabled and item.capabilities.text), None)
         provider = next((item for item in self.providers if model and item.id == model.provider_id and item.enabled), None)
         return (provider, model) if provider and model else (None, None)
 
     def selected_embedding_model(self, model_id):
-        model = next((item for item in self.models if item.id == model_id and item.enabled and item.capabilities.embedding), None)
+        model = next((item for item in self.model_entries() if item.id == model_id and item.enabled and item.capabilities.embedding), None)
         provider = next((item for item in self.providers if model and item.id == model.provider_id and item.enabled), None)
         return (provider, model) if provider and model else (None, None)
 
@@ -247,15 +274,20 @@ class Config:
         self.path = self.root / "config.json"
         raw = json.loads(self.path.read_text()) if self.path.exists() else {}
         legacy_processing = raw.pop("message_processing", None)
+        migrated = False
         if isinstance(legacy_processing, dict):
             legacy_path = self.root / 'plugin_data' / 'legacy_message_processing.json'
             if not legacy_path.exists():
                 self.atomic(legacy_path, json.dumps(legacy_processing, ensure_ascii=False, indent=2) + "\n")
-            self.atomic(self.path, json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
+            migrated = True
         self.legacy_persona = raw.get("persona", "")
         self.settings = Settings.model_validate(raw)
         if 'plugins' in raw and raw['plugins'] != self.settings.plugins:
             raw['plugins'] = self.settings.plugins
+            migrated = True
+        self.managed_owners = {}
+        self.managed_models = {}
+        if migrated:
             self.atomic(self.path, json.dumps(raw, ensure_ascii=False, indent=2) + '\n')
         token_path = self.root / "admin_token"
         if not token_path.exists():
@@ -271,7 +303,24 @@ class Config:
             file.write(content)
         os.replace(temp, path)
 
+    def replace_managed_models(self, owner, models):
+        records = {}
+        providers = {provider.id for provider in self.settings.providers}
+        manual = {model.id for model in self.settings.models}
+        for model in models:
+            if model.id in records or model.id in manual or self.managed_owners.get(model.id, owner) != owner:
+                raise ValueError('插件模型条目 ID 冲突')
+            if model.provider_id not in providers:
+                raise ValueError('插件模型的供应商不存在')
+            records[model.id] = model
+        self.managed_models = {key: value for key, value in self.managed_models.items()
+                               if self.managed_owners[key] != owner} | records
+        self.managed_owners = {key: value for key, value in self.managed_owners.items()
+                               if value != owner} | dict.fromkeys(records, owner)
+        self.settings._managed_models = self.managed_models
+
     def save(self, settings):
+        settings._managed_models = self.managed_models
         if settings.enabled and not settings.ready():
             raise ValueError("启用前请选择已启用的主模型")
         self.atomic(self.path, settings.model_dump_json(indent=2) + "\n")
@@ -281,7 +330,10 @@ class Config:
         data = self.settings.model_dump()
         for provider in data["providers"]:
             provider["api_key_configured"] = bool(provider.pop("api_key"))
-        for model, record in zip(self.settings.models, data["models"]):
-            record["effective_context_window"] = model.effective_window()
+        data["models"] = [
+            {**model.model_dump(), "effective_context_window": model.effective_window(),
+             **({"managed_by": self.managed_owners[model.id]} if model.id in self.managed_owners else {})}
+            for model in self.settings.model_entries()
+        ]
         data["main_session"] = {"type": "main"}
         return data

@@ -1,0 +1,92 @@
+{
+  "name": "mimo_audio",
+  "label": "MiMo 音频",
+  "version": "1.0.2",
+  "settings": {
+    "fields": [
+      {
+        "key": "provider_id",
+        "label": "MiMo 供应商",
+        "type": "select",
+        "default": "",
+        "required": true,
+        "options_source": "model_providers"
+      },
+      {
+        "key": "asr_model",
+        "label": "识别模型 ID",
+        "type": "string",
+        "default": "mimo-v2.5-asr",
+        "required": true,
+        "max_length": 300
+      },
+      {
+        "key": "tts_model",
+        "label": "合成模型 ID",
+        "type": "string",
+        "default": "mimo-v2.5-tts",
+        "required": true,
+        "max_length": 300
+      },
+      {
+        "key": "clone_model",
+        "label": "克隆模型 ID",
+        "type": "string",
+        "default": "mimo-v2.5-tts-voiceclone",
+        "required": true,
+        "max_length": 300
+      },
+      {
+        "key": "tts_voice",
+        "label": "默认预设音色",
+        "type": "string",
+        "default": "mimo_default",
+        "required": true,
+        "max_length": 100
+      },
+      {
+        "key": "tts_instruction",
+        "label": "默认朗读风格",
+        "type": "text",
+        "default": "",
+        "max_length": 2000
+      },
+      {
+        "key": "tts_format",
+        "label": "合成输出格式",
+        "type": "select",
+        "default": "wav",
+        "options": [
+          {
+            "value": "wav",
+            "label": "WAV"
+          },
+          {
+            "value": "mp3",
+            "label": "MP3"
+          }
+        ]
+      },
+      {
+        "key": "asr_language",
+        "label": "识别语言",
+        "type": "select",
+        "default": "auto",
+        "options": [
+          {
+            "value": "auto",
+            "label": "自动识别"
+          },
+          {
+            "value": "zh",
+            "label": "中文"
+          },
+          {
+            "value": "en",
+            "label": "英文"
+          }
+        ]
+      }
+    ]
+  }
+}

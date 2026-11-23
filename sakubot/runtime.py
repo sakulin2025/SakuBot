@@ -536,7 +536,7 @@ class Runtime:
                 'routing':self.failed_requests.routing_checkpoint(inv),
                 'metadata':{key:copy.deepcopy(inv.metadata[key]) for key in
                     ('_prompt_state','_wake_started_at','wake_events','absorbed_events','progress_reporting',
-                     '_trust_origin','_trust_tainted','sent_source_texts') if key in inv.metadata}}
+                     '_trust_origin','_trust_tainted','sent_source_texts','_tool_context') if key in inv.metadata}}
             async def notice(kind):
                 if inv.agent_id!='main':return
                 key='_model_notice_'+kind

@@ -57,6 +57,7 @@ class Executor:
                     self.log(row['id'],data.decode(errors='replace'))
             stderr_task = asyncio.create_task(stderr())
             async def communicate():
+                tool_context = {}
                 output = None
                 done = False
                 while raw := await process.stdout.readline():
@@ -77,7 +78,7 @@ class Executor:
                         self.repo.set_state(row['script_id'],packet['values'])
                         continue
                     try:
-                        result = await self.bridge(row,payload,packet)
+                        result = await self.bridge(row,payload,packet,tool_context)
                         response = {'id':packet.get('id'),'ok':True,'result':result}
                     except asyncio.CancelledError:
                         raise
@@ -124,7 +125,7 @@ class Executor:
                 await asyncio.gather(stderr_task,return_exceptions=True)
             self.runtime.live.publish('script.finished',run_id=row['id'])
 
-    async def bridge(self,row,payload,packet):
+    async def bridge(self,row,payload,packet,tool_context):
         op=packet.get('op')
         if op in ('wake','notify'):
             count=self.runtime.store.kv_get('automation:emits:'+row['id'],0)
@@ -149,7 +150,8 @@ class Executor:
         if not tool:
             raise ValueError('插件工具不存在')
         inv=Invocation(run_id=row['id'],target='main',agent_id='script:'+row['script_id'],origin='script',call_id=uuid.uuid4().hex,
-            metadata={'script_id':row['script_id'],'script_run_id':row['id'],'script_chain':payload.get('chain',[])})
+            metadata={'script_id':row['script_id'],'script_run_id':row['id'],'script_chain':payload.get('chain',[]),
+                      '_tool_context':tool_context})
         token=current_chain.set(payload.get('chain',[]))
         try:
             return await self.runtime.registry.call(name,packet.get('arguments',{}),inv)

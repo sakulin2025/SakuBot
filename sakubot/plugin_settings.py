@@ -35,6 +35,12 @@ def declaration(runtime, identifier):
         # Manifest fields supply placeholders/defaults even when the runtime declaration is concise.
         saved = {f['key']: f for f in result.get('fields', [])}
         result['fields'] = [{**f, **saved.get(f['key'], {})} for f in dynamic['fields']]
+    result['fields'] = [
+        {**field, 'options': [{'value': provider.id, 'label': provider.name}
+                             for provider in runtime.config.settings.providers]}
+        if field.get('options_source') == 'model_providers' else field
+        for field in result.get('fields', [])
+    ]
     return result
 
 

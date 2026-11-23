@@ -125,6 +125,20 @@ class Plugin:
         self._configuration = PluginConfig(self, defaults, secrets)
         return self._configuration
 
+    def manage_models(self, models, *, asr=None, tts=None):
+        """Replace this plugin's model entries and optional speech handlers."""
+        registry = self.runtime.registry
+        self.runtime.config.replace_managed_models(self.id, models)
+        registry.speech_handlers[self.id] = {'asr': asr, 'tts': tts}
+        registry.revision = uuid.uuid4().hex
+
+    async def synthesize_speech(self, invocation, text):
+        """Synthesize with the system's default TTS, using the caller's authorization."""
+        from . import speech
+        speech.validate_text(text)
+        provider, model = speech.default_tts_model(self.runtime, invocation)
+        return await speech.run(self.runtime, invocation, provider, model, 'tts', text)
+
     def settings_form(self, fields, *, validate=None, on_saved=None):
         self._settings_form = {'fields': fields, 'validate': validate, 'on_saved': on_saved}
 
@@ -292,6 +306,7 @@ class Plugin:
 class Registry:
     def __init__(self):
         self.tools = {}
+        self.speech_handlers = {}
         self.plugins = []
         self.pages = {}
         self.apis = []
@@ -526,6 +541,9 @@ class Registry:
                     raise RuntimeError('系统基础能力加载失败：' + name) from exc
 
     def remove_entries(self, identifier):
+        if identifier in self.runtime.config.managed_owners.values():
+            self.runtime.config.replace_managed_models(identifier, [])
+        self.speech_handlers.pop(identifier, None)
         self.runtime.scripts.sources.remove_owner(identifier)
         self.runtime.deliveries.remove_owner(identifier)
         self.runtime.conversation.remove_owner(identifier)

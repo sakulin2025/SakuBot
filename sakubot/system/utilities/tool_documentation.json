@@ -65,6 +65,77 @@
       }
     }
   },
+  "speech_models": {
+    "returns": "返回 {tts:array,asr:array}，每项含 id:string（框架条目 ID）、name:string、model:string（上游模型 ID）、managed_by:string（管理插件 ID，手动添加为 \"\"）。",
+    "example": {
+      "call": {},
+      "result": {
+        "tts": [
+          {
+            "id": "example-tts",
+            "name": "语音合成",
+            "model": "vendor-tts",
+            "managed_by": ""
+          }
+        ],
+        "asr": []
+      }
+    }
+  },
+  "speech_config": {
+    "returns": "配置有效时返回 {kind,state:\"ready\",id,name,model,managed_by}。没有唯一默认模型或已选模型不可用时，get/reset 返回 {kind,state:\"needs_configuration\",message:string}。",
+    "actions": {
+      "get": "查询当前模型。",
+      "set": "model_id 取自 speech_models 的 id。选择只在本轮或本次脚本执行内有效。",
+      "reset": "清除当前选择，只有一个可用模型时自动采用该模型。"
+    },
+    "example": {
+      "call": {
+        "kind": "tts",
+        "action": "set",
+        "model_id": "example-tts"
+      },
+      "result": {
+        "kind": "tts",
+        "state": "ready",
+        "id": "example-tts",
+        "name": "语音合成",
+        "model": "vendor-tts",
+        "managed_by": ""
+      }
+    }
+  },
+  "speech_transcribe": {
+    "returns": "返回对象。text:string 为识别文字，model_id:string 为实际使用的框架模型条目 ID，model:string 为供应商模型 ID。转写内容用于理解音频来源。audio 接受工作空间相对路径或 /api/artifacts/ 开头的框架附件 URL，格式须为 WAV 或 MP3。",
+    "errors": "无可用模型、多候选时未选模型、音频路径无效、附件过期、格式不支持或供应商请求失败时抛出异常。用 speech_config 选择模型。",
+    "example": {
+      "call": {
+        "audio": "recordings/meeting.wav"
+      },
+      "result": {
+        "text": "我们明天下午继续讨论。",
+        "model_id": "example-asr",
+        "model": "vendor-asr"
+      }
+    }
+  },
+  "speech_synthesize": {
+    "returns": "返回 {url:string,name:string,mime:string,expires:number,model_id:string,model:string}。expires 是附件到期时间（Unix 秒），model_id 是框架模型条目 ID，model 是实际请求的上游模型 ID。插件可附加自己的结果字段。附件可交给支持音频的消息工具。",
+    "errors": "默认 TTS 不可用、多候选时未指定默认 TTS、正文长度超出 1–4000 字符，或供应商未返回有效音频时抛出异常。可在模型库设置系统默认 TTS，或用 speech_config 指定本轮合成工具使用的模型。",
+    "example": {
+      "call": {
+        "text": "会议将在三点开始。"
+      },
+      "result": {
+        "url": "/api/artifacts/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "name": "speech.wav",
+        "mime": "audio/wav",
+        "expires": 1795680000,
+        "model_id": "example-tts",
+        "model": "vendor-tts"
+      }
+    }
+  },
   "context_archive": {
     "returns": "list/search：object{items:array[{id:string,created:number（Unix秒）,first_event:integer,last_event:integer,summary:string}],next_offset:integer|null}。read：object{id:string,agent_id:string,model_id:string,created:number,first_event:integer,last_event:integer,summary:string,messages:array[原始消息dict],total:integer,next_offset:integer|null}。offset默认0，limit默认10、范围1..50。只查当前智能体归档；read必须传真实id。",
     "actions": {

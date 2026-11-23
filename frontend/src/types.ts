@@ -4,6 +4,7 @@ export interface Configuration {
   models: ModelEntry[]
   main_model_id: string
   lightweight_model_id: string
+  tts_model_id: string
   main_persona_id: string
   max_steps: number
   wake_prompt_template: string
@@ -32,6 +33,21 @@ export interface Capabilities {
   audio: boolean
   tools: boolean
   embedding: boolean
+  tts: boolean
+  asr: boolean
+}
+export type SpeechKind = 'tts' | 'asr'
+export interface SpeechSettings {
+  api: string
+  voice: string
+  format: 'wav' | 'mp3'
+  instruction: string
+  language: string
+}
+export interface SpeechStatus {
+  state: 'disabled' | 'needs_configuration' | 'untested' | 'passed' | 'failed'
+  message: string
+  at?: number
 }
 export interface ModelMetadata {
   context_window: number
@@ -50,6 +66,8 @@ export interface ModelEntry {
   context_window: number
   effective_context_window: number
   embedding_dimensions: number
+  speech?: SpeechSettings | null
+  managed_by?: string
   metadata: ModelMetadata
 }
 export interface AvailableModel {

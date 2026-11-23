@@ -15,6 +15,7 @@ from . import __version__
 from .config import Config, Settings
 from .event_log import list_events, list_wakes
 from .model_api import register_model_api
+from .speech_api import register_speech_api
 from .console_api import register_console_api
 from .agent_api import register_agent_api
 from .skill_api import register_skill_api
@@ -56,9 +57,9 @@ async def headers(request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'"
     if request.url.path.startswith("/extensions/"):
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'self'"
     if request.url.path.startswith(("/api/", "/hooks/")):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -162,7 +163,7 @@ async def apply_config(draft):
 async def patch_config(request: Request):
     data = await request.json()
     fields = {
-        "model": {"main_model_id", "lightweight_model_id"},
+        "model": {"main_model_id", "lightweight_model_id", "tts_model_id"},
         "runtime": {"enabled"},
         "conversation": {"conversation"},
         "settings": {"request_retry", "progress_reminder", "wake_prompt_template", "main_persona_id", "max_steps", "context_chars", "agent_concurrency", "compression_enabled", "compression_threshold", "compression_notice", "conversation"},
@@ -248,6 +249,7 @@ async def deliveries():
 
 
 register_model_api(app, authorize, config, store, runtime, config_lock, apply_config)
+register_speech_api(app, authorize, config, store, runtime)
 
 register_console_api(app, authorize, config, store, runtime, config_lock)
 

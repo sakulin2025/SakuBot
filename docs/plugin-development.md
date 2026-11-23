@@ -119,6 +119,25 @@ self.tool(name, description, parameters, handler)
 
 函数没有管理员、群聊或协作 Agent 权限层。模型侧可见性按人格的 `visible_plugins` 筛选：`null` 为全部，`[]` 为无插件，其余为插件 ID 列表。页面通过 `call_tool()` 调用时不受人格可见性筛选，但仍有参数校验和追踪。
 
+### 插件管理的模型
+
+插件可在 `setup` 中调用 `self.manage_models(entries, asr=handler, tts=handler)`，并在设置更新后调用同一方法替换自己的条目。`entries` 是 `sakubot.config.ModelConfig` 列表。使用稳定、全局唯一的条目 ID，例如 `managed-example-asr`，并引用框架中已有的 `provider_id`。插件停用时框架撤下这些条目；模型库只供查看和试用。不要把 API Key 写进模型条目。
+
+```python
+from sakubot.config import ModelConfig
+
+self.manage_models([
+    ModelConfig(id="managed-example-asr", provider_id=provider_id, model_id="speech-recognition",
+                capabilities={"text": False, "tools": False, "asr": True}, speech={"api": "plugin"}),
+], asr=self.transcribe)
+```
+
+自定义语音协议由插件的异步处理函数实现。合成接收 `(invocation, provider, model, text)`，返回 `{"audio": bytes, "format": "wav" 或 "mp3", "model": 上游模型 ID}`。转写接收 `(invocation, provider, model, audio, filename)`，返回 `{"text": 识别正文, "model": 上游模型 ID}`。`provider` 已包含框架管理的连接设置。自定义协议使用 `speech.api="plugin"`，框架授权后调用处理函数。
+
+需要用系统默认 TTS 合成文字的插件可调用 `await self.synthesize_speech(invocation, text)`，返回 `audio` 字节、`format` 和 `model`。框架使用模型库保存的默认 TTS，执行当前调用的授权与模型检查。未指定默认且只有一个可用 TTS 时自动使用它。此接口适合插件直接使用合成结果，例如上传给电台或交给设备播放。
+
+框架工具 `speech_config` 只选模型。插件用自己的工具管理音色、语言和协议扩展。需要在本轮多个工具之间传递配置时，可使用 `invocation.metadata.setdefault("_tool_context", {}).setdefault(self.id, {})`。只在其中保存 JSON 数据；主对话的模型重试和同一脚本后续调用会继续使用这份配置。插件设置中可通过 `{"type":"select","options_source":"model_providers"}` 提供框架供应商选项。插件根据自己的协议校验所选供应商。
+
 ## 5. 事件：记录、唤醒、通知
 
 ```python

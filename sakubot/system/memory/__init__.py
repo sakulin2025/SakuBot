@@ -55,7 +55,7 @@ class Extension(Plugin):
     def settings(self):
         saved = self.runtime.store.kv_get('memory:settings', {})
         if 'model_id' not in saved and saved.get('provider_id') and saved.get('embedding_model'):
-            match = next((m for m in self.runtime.config.settings.models if m.provider_id == saved['provider_id'] and m.model_id == saved['embedding_model'] and m.capabilities.embedding), None)
+            match = next((m for m in self.runtime.config.settings.model_entries() if m.provider_id == saved['provider_id'] and m.model_id == saved['embedding_model'] and m.capabilities.embedding), None)
             if match:
                 saved = {**saved, 'model_id': match.id}
                 self.runtime.store.kv_set('memory:settings', saved)
@@ -72,7 +72,7 @@ class Extension(Plugin):
         settings = self.runtime.config.settings
         return [{'id': m.id, 'name': m.name or m.model_id, 'model_id': m.model_id, 'provider': next(p.name for p in settings.providers if p.id == m.provider_id), 'dimensions': m.embedding_dimensions,
                  'features': self.model_features(m)}
-                for m in settings.models if m.enabled and m.capabilities.embedding and m.embedding_dimensions and any(p.id == m.provider_id and p.enabled for p in settings.providers)]
+                for m in settings.model_entries() if m.enabled and m.capabilities.embedding and m.embedding_dimensions and any(p.id == m.provider_id and p.enabled for p in settings.providers)]
 
     @staticmethod
     def model_features(model):

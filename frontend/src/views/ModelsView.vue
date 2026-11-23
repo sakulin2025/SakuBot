@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, ApiError } from '../api'
 import { useConsole } from '../stores/console'
-import type { AvailableModel, Capabilities, ModelEntry } from '../types'
+import type { AvailableModel, Capabilities, ModelEntry, SpeechKind, SpeechSettings, SpeechStatus } from '../types'
+import SpeechModelSettings from '../components/SpeechModelSettings.vue'
 import UiIcon from '../components/UiIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
 import UiEmpty from '../components/UiEmpty.vue'
@@ -21,33 +22,36 @@ const deleting = ref<ModelEntry | null>(null)
 const original = ref<ModelEntry | null>(null)
 const formError = ref('')
 const modelForm = ref<HTMLFormElement>()
+const defaultCapabilities: Capabilities = { text: true, image: false, audio: false, tools: true, embedding: false, tts: false, asr: false }
+const defaultSpeech = (): SpeechSettings => ({
+  api: 'openai',
+  voice: 'alloy',
+  format: 'wav',
+  instruction: '',
+  language: 'auto',
+})
 const draft = reactive({
   provider_id: '',
   model_id: '',
   name: '',
   enabled: true,
   context_window: 0,
-  capabilities: { text: true, image: false, audio: false, tools: true, embedding: false } as Capabilities,
+  capabilities: { ...defaultCapabilities },
+  speech: defaultSpeech(),
 })
 type Parameter = { key: string; type: 'string' | 'number' | 'boolean' | 'json'; value: string }
 const parameters = ref<Parameter[]>([])
 const capabilities: { key: keyof Capabilities; label: string }[] = [
   { key: 'text', label: '文本' },
   { key: 'image', label: '图像' },
-  { key: 'audio', label: '音频' },
+  { key: 'audio', label: '对话音频输入' },
+  { key: 'tts', label: '语音合成 TTS' },
+  { key: 'asr', label: '语音识别 ASR' },
   { key: 'tools', label: '工具使用' },
   { key: 'embedding', label: 'Embedding' },
 ]
 const providers = computed(() => store.config?.providers || [])
 const models = computed(() => store.config?.models || [])
-const usable = computed(() =>
-  models.value.filter(
-    (model) =>
-      model.enabled &&
-      model.capabilities.text &&
-      providers.value.some((provider) => provider.id === model.provider_id && provider.enabled),
-  ),
-)
 const visible = computed(() =>
   models.value.filter(
     (model) =>
@@ -57,17 +61,68 @@ const visible = computed(() =>
 )
 const providerName = (id: string) => providers.value.find((item) => item.id === id)?.name || id
 const formatWindow = (window: number) => (window ? window.toLocaleString('en-US') : '未知')
+const draftProvider = computed(() => providers.value.find((provider) => provider.id === draft.provider_id))
+const voiceCapable = computed(() => draft.capabilities.tts || draft.capabilities.asr)
+const speechKinds: readonly SpeechKind[] = ['tts', 'asr']
+const speechStatus = ref<Record<string, Partial<Record<SpeechKind, SpeechStatus>>>>({})
+const defaultTtsId = computed(() => store.config?.tts_model_id || '')
+const ttsOptions = computed(() => models.value.filter(model => model.capabilities.tts && model.enabled &&
+  providers.value.some(provider => provider.id === model.provider_id && provider.enabled) &&
+  speechStatus.value[model.id]?.tts?.state !== 'needs_configuration'))
+const autoTts = computed(() => ttsOptions.value.length === 1
+  ? `自动（${ttsOptions.value[0].name || ttsOptions.value[0].model_id}）`
+  : '未选择')
+let statusFetch = 0
+
+async function setDefaultTts(id: string) {
+  if (id === defaultTtsId.value) return
+  saving.value = true
+  try {
+    await store.save('model', { tts_model_id: id })
+  } catch {
+    // The store reports the failed save. Keep the last persisted selection.
+  } finally {
+    saving.value = false
+  }
+}
+
+async function loadSpeechStatus() {
+  const request = ++statusFetch
+  try {
+    const result = await api<{ items: typeof speechStatus.value }>('models/speech/status')
+    if (request === statusFetch) speechStatus.value = result.items
+  } catch {
+    if (request === statusFetch) speechStatus.value = {}
+  }
+}
+
+const savedRequests = computed(() => ({
+  tts: original.value ? speechStatus.value[original.value.id]?.tts : undefined,
+  asr: original.value ? speechStatus.value[original.value.id]?.asr : undefined,
+}))
+
+function selectProvider(providerId: string) {
+  draft.provider_id = providerId
+}
+
+function rowStatus(modelId: string, kind: SpeechKind) {
+  return speechStatus.value[modelId]?.[kind]
+}
+const speechStatusTones = { disabled: 'disabled', needs_configuration: 'pending_configuration', untested: 'pending', passed: 'done', failed: 'failed' }
+const speechStatusLabels = { disabled: '未启用', needs_configuration: '待配置', untested: '未测试', passed: '通过', failed: '失败' }
 
 function edit(model?: ModelEntry) {
   original.value = model || null
   formError.value = ''
+  const providerId = model?.provider_id || providers.value[0]?.id || ''
   Object.assign(draft, {
-    provider_id: model?.provider_id || providers.value[0]?.id || '',
+    provider_id: providerId,
     model_id: model?.model_id || '',
     name: model?.name || '',
     enabled: model?.enabled ?? true,
     context_window: model?.context_window || 0,
-    capabilities: { ...(model?.capabilities || { text: true, image: false, audio: false, tools: true, embedding: false }) },
+    capabilities: { ...defaultCapabilities, ...model?.capabilities },
+    speech: { ...defaultSpeech(), ...model?.speech, api: 'openai' },
   })
   parameters.value = Object.entries(model?.extra_body || {}).map(([key, value]) => ({
     key,
@@ -87,7 +142,7 @@ function addManualModel() {
   const provider = discoveryProvider.value
   discovering.value = false
   edit()
-  draft.provider_id = provider
+  selectProvider(provider)
 }
 function bodyParameters() {
   const body: Record<string, unknown> = Object.create(null)
@@ -113,20 +168,39 @@ function bodyParameters() {
   }
   return body
 }
+function modelDraft() {
+  return {
+    ...draft,
+    context_window: Number(draft.context_window),
+    speech: voiceCapable.value ? { ...draft.speech } : null,
+    extra_body: bodyParameters(),
+    ...(original.value ? { id: original.value.id } : {}),
+  }
+}
+
+const revision = computed(() => JSON.stringify([draft.provider_id, draft.model_id, draft.enabled, draft.capabilities, draft.speech, parameters.value]))
+const configurationChanged = computed(() => {
+  const model = original.value
+  if (!model?.speech || model.provider_id !== draft.provider_id || model.model_id !== draft.model_id || model.enabled !== draft.enabled) return true
+  if (speechKinds.some((kind) => model.capabilities[kind] !== draft.capabilities[kind])) return true
+  if ((Object.keys(draft.speech) as (keyof SpeechSettings)[]).some((key) => model.speech?.[key] !== draft.speech[key])) return true
+  try {
+    return JSON.stringify(bodyParameters()) !== JSON.stringify(model.extra_body)
+  } catch {
+    return true
+  }
+})
+
 async function save() {
-  if (!modelForm.value?.reportValidity()) return
+  if (original.value?.managed_by || !modelForm.value?.reportValidity()) return
   saving.value = true
   formError.value = ''
   try {
     await api('models', {
-      body: {
-        ...draft,
-        context_window: Number(draft.context_window),
-        extra_body: bodyParameters(),
-        ...(original.value ? { id: original.value.id } : {}),
-      },
+      body: modelDraft(),
     })
     await store.refresh()
+    void loadSpeechStatus()
     editing.value = false
     store.toast('已保存')
   } catch (error) {
@@ -137,6 +211,7 @@ async function save() {
   }
 }
 async function toggle(model: ModelEntry) {
+  if (model.managed_by) return
   saving.value = true
   try {
     await api('models', {
@@ -149,9 +224,11 @@ async function toggle(model: ModelEntry) {
         capabilities: model.capabilities,
         extra_body: model.extra_body,
         context_window: model.context_window,
+        speech: model.speech || null,
       },
     })
     await store.refresh()
+    void loadSpeechStatus()
   } catch {
     store.toast('操作失败', true)
   } finally {
@@ -159,11 +236,12 @@ async function toggle(model: ModelEntry) {
   }
 }
 async function remove() {
-  if (!deleting.value) return
+  if (!deleting.value || deleting.value.managed_by) return
   saving.value = true
   try {
     await api('models/' + deleting.value.id, { method: 'DELETE' })
     await store.refresh()
+    void loadSpeechStatus()
     deleting.value = null
     store.toast('已删除')
   } catch {
@@ -248,6 +326,7 @@ async function importModels() {
       body: { provider_id: discoveryProvider.value, model_ids: importSelection.value },
     })
     await store.refresh()
+    void loadSpeechStatus()
     discovering.value = false
     store.toast('已添加模型')
   } catch {
@@ -257,6 +336,7 @@ async function importModels() {
   }
 }
 onMounted(async () => {
+  void loadSpeechStatus()
   if (route.query.discover === '1') {
     const provider = String(route.query.provider || '')
     await router.replace('/model')
@@ -287,6 +367,12 @@ onMounted(async () => {
         <option v-for="provider in providers" :key="provider.id" :value="provider.id">
           {{ provider.name }}
         </option>
+      </SSelect>
+      <SSelect v-if="ttsOptions.length || defaultTtsId" class="filter-select" aria-label="默认 TTS"
+        :model-value="defaultTtsId" :disabled="saving" @update:model-value="setDefaultTts">
+        <option value="">默认 TTS · {{ autoTts }}</option>
+        <option v-if="defaultTtsId && !ttsOptions.some(model => model.id === defaultTtsId)" :value="defaultTtsId" disabled>默认 TTS · 当前不可用</option>
+        <option v-for="model in ttsOptions" :key="model.id" :value="model.id">默认 TTS · {{ model.name || model.model_id }}</option>
       </SSelect>
     </div>
     <div v-if="visible.length" class="table-scroll">
@@ -322,13 +408,26 @@ onMounted(async () => {
                   {{ cap.label }}<template v-if="cap.key === 'embedding' && model.embedding_dimensions"> · {{ model.embedding_dimensions }} 维</template>
                 </span>
               </div>
+              <div v-if="model.capabilities.tts || model.capabilities.asr" class="speech-table-status">
+                <template v-for="kind in speechKinds" :key="kind">
+                  <UiBadge
+                    v-if="model.capabilities[kind] && rowStatus(model.id, kind)"
+                    :status="speechStatusTones[rowStatus(model.id, kind)!.state]"
+                    :label="kind.toUpperCase() + ' · ' + speechStatusLabels[rowStatus(model.id, kind)!.state]"
+                    :title="rowStatus(model.id, kind)!.message"
+                  />
+                  <UiBadge v-else-if="model.capabilities[kind]" status="pending" :label="kind.toUpperCase() + ' · 未知状态'" />
+                </template>
+              </div>
             </td>
             <td class="mono nowrap">
-              {{ formatWindow(model.effective_context_window) }}
-              <span v-if="model.context_window === 0" class="cell-sub">自动</span>
+              {{ model.capabilities.text ? formatWindow(model.effective_context_window) : '—' }}
+              <span v-if="model.capabilities.text && model.context_window === 0" class="cell-sub">自动</span>
             </td>
             <td>
+              <UiBadge v-if="model.managed_by" status="enabled" :label="`插件管理 · ${model.managed_by}`" />
               <SSwitch
+                v-else
                 :model-value="model.enabled"
                 :disabled="saving"
                 :aria-label="model.name || model.model_id"
@@ -336,12 +435,17 @@ onMounted(async () => {
               />
             </td>
             <td>
-              <div class="row-actions">
+              <div v-if="!model.managed_by" class="row-actions">
                 <SButton class="icon-button" aria-label="配置模型" @click="edit(model)">
                   <UiIcon name="settings" :size="16" />
                 </SButton>
                 <SButton class="icon-button danger-text" aria-label="删除模型" @click="deleting = model">
                   <UiIcon name="trash" :size="16" />
+                </SButton>
+              </div>
+              <div v-else-if="model.capabilities.tts || model.capabilities.asr" class="row-actions">
+                <SButton class="icon-button" aria-label="试用插件语音模型" @click="edit(model)">
+                  <UiIcon name="play" :size="16" />
                 </SButton>
               </div>
             </td>
@@ -360,12 +464,27 @@ onMounted(async () => {
       </RouterLink>
     </UiEmpty>
   </SCard>
-  <UiModal :open="editing" :title="original ? '模型配置' : '手动添加模型'" wide @close="editing = false">
-    <form ref="modelForm" id="model-form" class="form-stack" @submit.prevent="save">
+  <UiModal :open="editing" :title="original?.managed_by ? (original.name || original.model_id) : original ? '模型配置' : '手动添加模型'" wide @close="editing = false">
+    <SpeechModelSettings
+      v-if="editing && original?.managed_by"
+      v-model="draft.speech"
+      :tts="original.capabilities.tts"
+      :asr="original.capabilities.asr"
+      :enabled="original.enabled"
+      :provider="draftProvider"
+      :model-id="original.model_id"
+      :managed-id="original.id"
+      :model-draft="modelDraft"
+      :requests="savedRequests"
+      :configuration-changed="false"
+      :revision="JSON.stringify(original)"
+      @tested="loadSpeechStatus"
+    />
+    <form v-else ref="modelForm" id="model-form" class="form-stack" @submit.prevent="save">
       <div class="form-row">
         <div class="field">
           <label for="model-provider">供应商</label>
-          <SSelect id="model-provider" v-model="draft.provider_id" required>
+          <SSelect id="model-provider" :model-value="draft.provider_id" required @update:model-value="selectProvider">
             <option v-for="provider in providers" :key="provider.id" :value="provider.id">
               {{ provider.name }}
             </option>
@@ -399,8 +518,22 @@ onMounted(async () => {
           </label>
         </div>
       </div>
+      <SpeechModelSettings
+        v-if="editing && voiceCapable"
+        v-model="draft.speech"
+        :tts="draft.capabilities.tts"
+        :asr="draft.capabilities.asr"
+        :enabled="draft.enabled"
+        :provider="draftProvider"
+        :model-id="draft.model_id"
+        :model-draft="modelDraft"
+        :requests="savedRequests"
+        :configuration-changed="configurationChanged"
+        :revision="revision"
+        @tested="loadSpeechStatus"
+      />
       <div v-if="original?.capabilities.embedding && original.embedding_dimensions" class="field-state">向量维度：{{ original.embedding_dimensions }}</div>
-      <div class="field">
+      <div v-if="draft.capabilities.text || !voiceCapable" class="field">
         <label for="context-window">
           模型上下文窗口 · Token
           <span v-if="draft.context_window === 0" class="field-state">自动</span>
@@ -495,8 +628,8 @@ onMounted(async () => {
       <span v-if="formError" class="form-error" role="alert">{{ formError }}</span>
     </form>
     <template #footer>
-      <SButton class="button" @click="editing = false">取消</SButton>
-      <SButton class="button primary" form="model-form" :disabled="saving">保存</SButton>
+      <SButton class="button" @click="editing = false">{{ original?.managed_by ? '关闭' : '取消' }}</SButton>
+      <SButton v-if="!original?.managed_by" class="button primary" form="model-form" :disabled="saving">保存</SButton>
     </template>
   </UiModal>
   <UiModal :open="discovering" title="供应商模型" wide @close="discovering = false">
@@ -568,3 +701,12 @@ onMounted(async () => {
     </template>
   </UiModal>
 </template>
+
+<style scoped>
+.speech-table-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+</style>

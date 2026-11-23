@@ -6,11 +6,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sakubot.plugin import Plugin, object_schema, text
 
+from .speech_tools import register as register_speech_tools
+
 
 class Extension(Plugin):
     name = 'utilities'
 
     def setup(self):
+        register_speech_tools(self)
         self.tool('wake_event_info', '查询本轮唤醒的详细资料，包括来源、发送者、正文和事件参数。'
                   '省略事件 ID 列出本轮事件与已吸收的消息；按事件 ID 查看指定消息。日期使用北京时间。',
                   object_schema({'event_id': {'type': 'integer', 'minimum': 1, 'description': '消息资料中的事件 ID'}}),

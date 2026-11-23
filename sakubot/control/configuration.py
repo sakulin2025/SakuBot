@@ -28,6 +28,23 @@ class Configuration:
             settings = Settings.model_validate(draft)
         except ValidationError:
             raise ValueError('配置字段、类型或引用无效') from None
+        model_catalog = self.runtime.config
+        if any(model.id in model_catalog.managed_owners or model.id.startswith('managed-') for model in settings.models):
+            raise ValueError('插件管理的模型由所属插件修改')
+        provider_ids = {provider.id for provider in settings.providers}
+        if any(model.provider_id not in provider_ids for model in model_catalog.managed_models.values()):
+            raise ValueError('供应商仍被插件管控的模型使用，请先调整插件设置')
+        if settings.tts_model_id and settings.tts_model_id != previous.tts_model_id:
+            from ..speech import model_issue
+            entries = [*settings.models, *model_catalog.managed_models.values()]
+            tts = next((item for item in entries if item.id == settings.tts_model_id
+                        and item.enabled and item.capabilities.tts), None)
+            if not tts:
+                raise ValueError('请选择已启用的 TTS 模型')
+            provider = next((item for item in settings.providers if item.id == tts.provider_id), None)
+            problem = model_issue(self.runtime, provider, tts, 'tts')
+            if problem:
+                raise ValueError(problem)
         self.runtime.personas.get(settings.main_persona_id)
         before, after = set(previous.plugins), set(settings.plugins)
         enabling, disabling = sorted(after - before), sorted(before - after)

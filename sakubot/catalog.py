@@ -46,7 +46,7 @@ def metadata_from(record, source):
         if isinstance(record.get(key), bool):
             capabilities[field] = record[key]
     if isinstance(record.get("capabilities"), dict):
-        for field in ("text", "image", "audio", "tools", "embedding"):
+        for field in ("text", "image", "audio", "tools", "embedding", "tts", "asr"):
             if isinstance(record["capabilities"].get(field), bool):
                 capabilities[field] = record["capabilities"][field]
     return ModelMetadata(context_window=window, capabilities=capabilities,
@@ -140,6 +140,9 @@ class Catalog:
             metadata.capabilities = {**fallback.capabilities, **metadata.capabilities}
             if not metadata.source:
                 metadata.source = fallback.source
+            if metadata.capabilities.get("asr") or metadata.capabilities.get("tts"):
+                metadata.capabilities.setdefault("text", False)
+                metadata.capabilities.setdefault("tools", False)
             result.append({"model_id": row["id"], "name": str(row.get("name") or row["id"])[:100],
                 "metadata": metadata.model_dump(),
                 "capabilities": Capabilities(**metadata.capabilities).model_dump()})

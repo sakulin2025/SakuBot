@@ -15,7 +15,7 @@ DEFAULT_PROMPT = '请准确描述图片主体、可见文字和重要细节；�
 
 def select_model(settings, requested, current):
     identifiers = [requested] if requested else list(dict.fromkeys([
-        current or settings.main_model_id, *[row.id for row in settings.models if row.capabilities.image]]))
+        current or settings.main_model_id, *[row.id for row in settings.model_entries() if row.capabilities.image]]))
     for identifier in identifiers:
         provider, model = settings.selected_model(model_id=identifier)
         if provider and model and model.capabilities.image:

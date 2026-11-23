@@ -27,18 +27,21 @@ def register_model_api(app, authorize, config, store, runtime, config_lock, appl
         return data if data.get("signature") == signature(provider) else {"items": [], "fetched_at": 0}
 
     async def save_catalog(draft):
-        valid_ids = {item["id"] for item in draft["models"]}
+        entries = [*draft["models"], *(item.model_dump() for item in config.managed_models.values())]
+        valid_ids = {item["id"] for item in entries}
         for field in ("main_model_id", "lightweight_model_id"):
             if draft[field] not in valid_ids:
                 draft[field] = ""
-        selected = next((item for item in draft["models"] if item["id"] == draft["main_model_id"]), None)
+        selected = next((item for item in entries if item["id"] == draft["main_model_id"]), None)
         provider = next((item for item in draft["providers"] if selected and item["id"] == selected["provider_id"]), None)
         if not selected or not selected["enabled"] or not selected["capabilities"]["text"] or not provider or not provider["enabled"]:
             draft["main_model_id"] = ""
         from .config import Settings
-        if not Settings.model_validate(draft).model_ready():
+        candidate = Settings.model_validate(draft)
+        candidate._managed_models = config.managed_models
+        if not candidate.model_ready():
             draft["enabled"] = False
-        light = next((item for item in draft["models"] if item["id"] == draft["lightweight_model_id"]), None)
+        light = next((item for item in entries if item["id"] == draft["lightweight_model_id"]), None)
         light_provider = next((item for item in draft["providers"] if light and item["id"] == light["provider_id"]), None)
         if not light or not light["enabled"] or not light["capabilities"]["text"] or not light_provider or not light_provider["enabled"]:
             draft["lightweight_model_id"] = ""
@@ -75,6 +78,8 @@ def register_model_api(app, authorize, config, store, runtime, config_lock, appl
     @app.delete("/api/providers/{identifier}", dependencies=dependencies)
     async def delete_provider(identifier: str):
         provider_by_id(identifier)
+        if any(model.provider_id == identifier for model in config.managed_models.values()):
+            raise ValueError('供应商仍被插件管控的模型使用，请先调整插件设置')
         draft = config.settings.model_dump()
         draft["providers"] = [row for row in draft["providers"] if row["id"] != identifier]
         draft["models"] = [row for row in draft["models"] if row["provider_id"] != identifier]
@@ -110,10 +115,21 @@ def register_model_api(app, authorize, config, store, runtime, config_lock, appl
         data = await request.json()
         if not isinstance(data, dict):
             raise ValueError("模型配置不正确")
+        identifier = data.get("id")
+        if isinstance(identifier, str) and (identifier.startswith("managed-") or identifier in config.managed_owners):
+            raise ValueError('该模型由插件管理')
         provider = provider_by_id(data.get("provider_id"))
+        if any((item.provider_id, item.model_id) == (provider.id, data.get("model_id"))
+               for item in config.managed_models.values()):
+            raise ValueError('该供应商模型已由插件管理')
         old = next((item for item in config.settings.models if item.id == data.get("id")), None)
         if data.get("id") and not old:
             raise HTTPException(404, "模型不存在")
+        capabilities = data.get("capabilities")
+        if "speech" not in data and isinstance(capabilities, dict) and not {"tts", "asr"} & capabilities.keys():
+            if old and old.provider_id == provider.id and old.model_id == data.get("model_id"):
+                capabilities.update(tts=old.capabilities.tts, asr=old.capabilities.asr)
+                data["speech"] = old.speech
         match = next((item for item in cached(provider)["items"] if item["model_id"] == data.get("model_id")), None)
         data["metadata"] = match["metadata"] if match else (old.metadata.model_dump() if old and old.model_id == data.get("model_id") and old.provider_id == provider.id else {})
         try:
@@ -143,7 +159,7 @@ def register_model_api(app, authorize, config, store, runtime, config_lock, appl
             raise ValueError("模型列表不正确")
         available = {row["model_id"]: row for row in cached(provider)["items"]}
         draft = config.settings.model_dump()
-        existing = {row["model_id"] for row in draft["models"] if row["provider_id"] == provider.id}
+        existing = {model.model_id for model in config.settings.model_entries() if model.provider_id == provider.id}
         added = []
         for identifier in dict.fromkeys(identifiers):
             if identifier in existing:
@@ -152,7 +168,7 @@ def register_model_api(app, authorize, config, store, runtime, config_lock, appl
             if not row:
                 raise ValueError("请重新拉取供应商模型列表")
             record = ModelConfig(provider_id=provider.id, model_id=identifier, name=row["name"],
-                                 capabilities=row["capabilities"], metadata=row["metadata"])
+                                 metadata=row["metadata"], capabilities=row["capabilities"])
             if record.capabilities.embedding and record.enabled:
                 record.embedding_dimensions = len((await runtime.model.embed(provider, record, ['SakuBot embedding health check']))[0])
             draft["models"].append(record.model_dump())
@@ -162,6 +178,8 @@ def register_model_api(app, authorize, config, store, runtime, config_lock, appl
 
     @app.delete("/api/models/{identifier}", dependencies=dependencies)
     async def delete_model(identifier: str):
+        if identifier in config.managed_owners or identifier.startswith("managed-"):
+            raise ValueError('该模型由插件管理')
         draft = config.settings.model_dump()
         draft["models"] = [row for row in draft["models"] if row["id"] != identifier]
         return await save_catalog(draft)
