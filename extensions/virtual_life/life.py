@@ -181,6 +181,8 @@ class LifeCore:
         except BaseException:
             self.finish(pending, 'failed')
             raise
+        if plan:
+            self.record_plan_use(plan['id'], now)
         data.update(energy=energy, energy_recovery_since=None)
         if kind == 'reflection':
             data['reflection_day'] = pending['day']

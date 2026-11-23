@@ -37,8 +37,8 @@
     }
   },
   "virtual_life_plans": {
-    "returns": "list 返回 {items: Plan[]}，含已使用的一次性条目。save 返回 {ok: true, plan: Plan}；delete 返回 {ok: true, id: string}。每个 Plan 含 id、title、guidance、start、end、expires_at（字符串）、priority、min_energy、min_loneliness（整数）、lifetime（once/permanent）、state_conditions（[{state_id: string, operator: eq/ne, value: JSON值}]）、consumed_at（Unix 秒或 null）。",
-    "errors": "新增需要非空 title、guidance。编辑和删除要求现有 id，编辑只需传要更新的字段。开始、结束时间须同时为空或同时填写有效且不同的 HH:MM 时刻。expires_at 填 ISO 日期时间，留空取消截止；省略时区按北京时间。精力和孤独感下限 0–100，优先级 −100–100。",
+    "returns": "list 返回 {items: Plan[]}，含已使用的一次性条目。save 返回 {ok: true, plan: Plan}；delete 返回 {ok: true, id: string}。每个 Plan 含 id、title、guidance、start、end、expires_at（字符串）、priority、min_energy、min_loneliness、daily_limit、used_today（整数）、lifetime（once/permanent）、state_conditions（[{state_id: string, operator: eq/ne, value: JSON值}]）、consumed_at（Unix 秒或 null）。daily_limit 默认 0 表示不限；used_today 是北京时间当天通过该规划成功发起活动的次数。",
+    "errors": "新增需要非空 title、guidance。编辑和删除要求现有 id，编辑只需传要更新的字段。开始、结束时间须同时为空或同时填写有效且不同的 HH:MM 时刻。expires_at 填 ISO 日期时间，留空取消截止；省略时区按北京时间。精力和孤独感下限 0–100，优先级 −100–100。daily_limit 须为非负整数。",
     "example": {
       "call": {
         "action": "save",
@@ -47,7 +47,8 @@
         "start": "09:00",
         "end": "17:00",
         "priority": 5,
-        "lifetime": "once",
+        "lifetime": "permanent",
+        "daily_limit": 1,
         "min_energy": 30
       }
     }

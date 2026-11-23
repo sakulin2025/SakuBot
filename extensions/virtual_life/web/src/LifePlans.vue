@@ -5,7 +5,7 @@ import type { LifePlan } from './types'
 const props = defineProps<{ plans: LifePlan[] }>()
 const emit = defineEmits<{ saved: [] }>()
 const host = usePluginHost()
-type PlanDraft = Required<Pick<LifePlan, 'title' | 'guidance' | 'priority' | 'lifetime' | 'min_energy' | 'min_loneliness'>> & {
+type PlanDraft = Required<Pick<LifePlan, 'title' | 'guidance' | 'priority' | 'lifetime' | 'daily_limit' | 'min_energy' | 'min_loneliness'>> & {
   id?: string
   start: string
   end: string
@@ -34,7 +34,8 @@ function localInput(value: LifePlan['expires_at']) {
 function planState(plan: LifePlan) {
   if (plan.lifetime === 'once' && plan.consumed_at) return '已执行'
   const expires = expiryTime(plan.expires_at)
-  return expires && expires <= Date.now() ? '已过期' : '可用'
+  if (expires && expires <= Date.now()) return '已过期'
+  return plan.daily_limit && plan.used_today >= plan.daily_limit ? '今日已达上限' : '可用'
 }
 
 function edit(plan?: LifePlan) {
@@ -45,6 +46,7 @@ function edit(plan?: LifePlan) {
     guidance: plan?.guidance ?? '',
     priority: plan?.priority ?? 0,
     lifetime: plan?.lifetime ?? 'once',
+    daily_limit: plan?.daily_limit ?? 0,
     start: plan?.start ?? '',
     end: plan?.end ?? '',
     expires_at: localInput(plan?.expires_at),
@@ -112,12 +114,13 @@ async function remove() {
       <template #header><strong>生活计划</strong></template>
       <div v-if="plans.length" class="table-wrap">
         <STable>
-          <thead><tr><th>计划</th><th>类型</th><th>优先级</th><th>时段</th><th>有效期截止</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>计划</th><th>类型</th><th>优先级</th><th>今日次数</th><th>时段</th><th>有效期截止</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="plan in plans" :key="plan.id">
               <td class="title">{{ plan.title }}</td>
               <td>{{ plan.lifetime === 'once' ? '一次性' : '长期' }}</td>
               <td>{{ plan.priority }}</td>
+              <td>{{ plan.used_today ?? 0 }} / {{ plan.daily_limit || '不限' }}</td>
               <td>{{ plan.start || plan.end ? `${plan.start || '—'}–${plan.end || '—'}` : '全天' }}</td>
               <td>{{ formatDate(expiryTime(plan.expires_at) / 1000) }}</td>
               <td><STag :label="planState(plan)" /></td>
@@ -158,6 +161,10 @@ async function remove() {
             <label>
               <span>优先级</span>
               <SInput v-model.number="draft.priority" type="number" step="1" required />
+            </label>
+            <label>
+              <span>每日最多次数（0 为不限）</span>
+              <SInput v-model.number="draft.daily_limit" type="number" min="0" step="1" required />
             </label>
             <label><span>时段开始</span><SInput v-model="draft.start" type="time" :required="!!draft.end" /></label>
             <label><span>时段结束</span><SInput v-model="draft.end" type="time" :required="!!draft.start" /></label>

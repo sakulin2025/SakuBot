@@ -19,6 +19,8 @@ PLAN_FIELDS = {
                  'description': '值越高越优先；在有效的最高优先级中随机选择'},
     'lifetime': {'type': 'string', 'enum': ['once', 'permanent'],
                  'description': 'once 选用一次，permanent 可重复选用'},
+    'daily_limit': {'type': 'integer', 'minimum': 0, 'default': 0,
+                    'description': '每日最多选用次数，按北京时间自然日计算；0 表示不限'},
     'start': {'type': 'string', 'pattern': r'^(?:' + CLOCK.pattern + r')?$',
               'description': '每日开始时刻 HH:MM，北京时间；与 end 一起留空表示不限时段'},
     'end': {'type': 'string', 'pattern': r'^(?:' + CLOCK.pattern + r')?$',
@@ -62,11 +64,21 @@ def within_window(plan, now):
     return start <= clock < end if start < end else clock >= start or clock < end
 
 
+def daily_usage(record, day):
+    usage = record.get('_usage', {})
+    return usage['count'] if usage.get('day') == day else 0
+
+
+def plan_view(record, day):
+    plan = {key: value for key, value in record.items() if key != '_usage'}
+    return {**plan, 'daily_limit': plan.get('daily_limit', 0), 'used_today': daily_usage(record, day)}
+
+
 class LifePlans:
     def setup_plans(self):
         self.tool(
             'virtual_life_plans',
-            '列出、保存或删除自主活动规划。规划可指定有效期、生效条件与优先级，抽到的内容只作参考。'
+            '列出、保存或删除自主活动规划。规划可指定有效期、生效条件、优先级与每日最多次数，抽到的内容只作参考。'
             '编辑只传要修改的字段；已使用的一次性规划会留作记录，可新建条目重新安排。',
             PLAN_SCHEMA,
             self.plan_tool,
@@ -75,17 +87,23 @@ class LifePlans:
         self.api('plans', self.plan_list_api)
         self.api('plans', self.plan_edit_api, methods=('POST',))
 
-    def plans(self):
+    def plan_records(self):
         return sorted(self.state.get('plans', []), key=lambda row: (bool(row['consumed_at']), -row['priority']))
+
+    def plans(self, now=None):
+        day = (now or datetime.now(ZONE)).astimezone(ZONE).date().isoformat()
+        return [plan_view(row, day) for row in self.plan_records()]
 
     def select_plan(self, now, *, energy, loneliness):
         now = now.astimezone(ZONE)
         eligible = []
-        for row in self.plans():
+        for row in self.plans(now):
             if row['consumed_at'] or energy < row['min_energy'] or loneliness < row['min_loneliness']:
                 continue
             if eligible and row['priority'] < eligible[0]['priority']:
                 break
+            if row['daily_limit'] and row['used_today'] >= row['daily_limit']:
+                continue
             deadline = expiration(row['expires_at'])
             if (deadline and now >= deadline) or not within_window(row, now):
                 continue
@@ -93,10 +111,19 @@ class LifePlans:
                 eligible.append(row)
         return random.choice(eligible) if eligible else None
 
+    def record_plan_use(self, identifier, now):
+        rows = self.plan_records()
+        row = next((record for record in rows if record['id'] == identifier), None)
+        if row is None:
+            return
+        day = now.astimezone(ZONE).date().isoformat()
+        row['_usage'] = {'day': day, 'count': daily_usage(row, day) + 1}
+        self.state.set('plans', rows)
+
     def consume_plan(self, plan):
         if not plan or plan['lifetime'] != 'once':
             return
-        rows = self.plans()
+        rows = self.plan_records()
         for row in rows:
             if row['id'] == plan['id'] and row['lifetime'] == 'once' and not row['consumed_at']:
                 row['consumed_at'] = time.time()
@@ -118,10 +145,10 @@ class LifePlans:
         except jsonschema.ValidationError as exc:
             field = '.'.join(map(str, exc.absolute_path))
             raise ValueError('规划字段无效' + ('：' + field if field else '')) from None
-        rows = self.plans()
         action = data.get('action', 'list')
         if action == 'list':
-            return {'items': rows}
+            return {'items': self.plans()}
+        rows = self.plan_records()
         identifier = data.get('id', '')
         existing = next((row for row in rows if row['id'] == identifier), None)
         if (identifier or action == 'delete') and existing is None:
@@ -133,7 +160,7 @@ class LifePlans:
         plan = dict(existing) if existing else {
             'id': uuid.uuid4().hex, 'title': '', 'guidance': '', 'priority': 0, 'lifetime': 'once',
             'start': '', 'end': '', 'expires_at': '', 'min_energy': 0, 'min_loneliness': 0,
-            'state_conditions': [], 'consumed_at': None,
+            'state_conditions': [], 'consumed_at': None, 'daily_limit': 0,
         }
         plan.update({key: data[key] for key in PLAN_FIELDS if key in data})
         for key in ('title', 'guidance'):
@@ -147,4 +174,4 @@ class LifePlans:
         if plan['lifetime'] == 'permanent':
             plan['consumed_at'] = None
         self.state.set('plans', [row for row in rows if row['id'] != plan['id']] + [plan])
-        return {'ok': True, 'plan': plan}
+        return {'ok': True, 'plan': plan_view(plan, datetime.now(ZONE).date().isoformat())}

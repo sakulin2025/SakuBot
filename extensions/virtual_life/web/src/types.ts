@@ -45,6 +45,8 @@ export interface LifePlan {
   guidance: string
   priority: number
   lifetime: 'once' | 'permanent'
+  daily_limit: number
+  used_today: number
   start?: string
   end?: string
   expires_at?: string | number | null
