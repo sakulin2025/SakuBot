@@ -13,7 +13,7 @@ from .voices import VoiceStore
 
 
 FORM = json.loads(Path(__file__).with_name('plugin.json').read_text())['settings']['fields']
-DEFAULTS = {field['key']: field['default'] for field in FORM}
+DEFAULTS = {'tts_voice':'mimo_default','tts_instruction':'','tts_format':'wav', **{field['key']: field['default'] for field in FORM}}
 
 
 class Extension(Plugin):
@@ -27,6 +27,19 @@ class Extension(Plugin):
         self.function(self.configure_audio, name='mimo_audio_config')
         self.function(self.voice, name='mimo_audio_voice')
         self.refresh_models()
+        from .migration import migrate
+        migrate(self)
+        self.publish_voices()
+        from sakubot.plugin_support import field, collection
+        self.management('MiMo 音色', [collection('voices','音色', [field('name','名称',required=True),
+            field('voice','预设音色',default='mimo_default'),field('voice_id','克隆样本 ID'),
+            field('instruction','朗读风格','text'),field('format','格式','select',default='wav',
+                options=[{'value':'wav','label':'WAV'},{'value':'mp3','label':'MP3'}]),
+            field('tts_model','合成模型 ID',default=self.config['tts_model']),
+            field('clone_model','克隆模型 ID',default=self.config['clone_model'])],
+            columns=[field('name','名称'),field('voice','预设音色'),field('voice_id','克隆样本 ID')]),
+            collection('samples','克隆样本',[field('id','ID'),field('name','名称')],create=False,edit=False,remove=False)],
+            self.profiles_view,self.manage_profiles,group_id='media')
 
     def provider(self, identifier):
         return next((item for item in self.runtime.config.settings.providers if item.id == identifier), None)
@@ -52,6 +65,7 @@ class Extension(Plugin):
                     speech={'api': 'plugin', **self.defaults(kind)},
                 ))
         self.manage_models(entries, asr=self.transcribe, tts=self.synthesize)
+        self.publish_voices()
 
     def defaults(self, kind):
         if kind == 'asr':
@@ -63,17 +77,36 @@ class Extension(Plugin):
         return speech.invocation_options(invocation).setdefault(self.id, {})
 
     def effective(self, invocation, kind):
-        options = self.defaults(kind)
-        if kind == 'tts':
-            options.update(self.state.get(self.voice_key(invocation), {}))
-        options.update(self.options(invocation).get(kind, {}))
+        return {**self.defaults(kind), **self.options(invocation).get(kind, {})}
+
+    def tts_entry_id(self):
+        return self.config.get('tts_entry_id') or 'managed-mimo_audio-tts'
+
+    def validate_profile(self, values):
+        options = {**self.defaults('tts'), 'voice_id':'', 'tts_model':self.config['tts_model'],
+                   'clone_model':self.config['clone_model'], **values}
+        for key in ('name','voice','voice_id','instruction','tts_model','clone_model'):
+            if key in options and not isinstance(options[key], str):
+                raise ValueError('音色配置须为文字')
+        if options['format'] not in ('wav','mp3') or not options['voice'].strip():
+            raise ValueError('请填写预设音色及有效格式')
+        if options.get('voice_id'):
+            self.voices.get(options['voice_id'])
+        if any(not options[k].strip() for k in ('tts_model','clone_model')):
+            raise ValueError('模型 ID 不能为空')
         return options
 
-    def voice_key(self, invocation):
-        return 'voice-default:' + self.owner(invocation)
+    def publish_voices(self):
+        entries = [{'id':v['id'],'name':v['name'],'model_id':self.tts_entry_id(),'voice_id':v['id']}
+                   for v in self.config.get('voices', [])] if self.tts_entry_id() in self.runtime.config.managed_models else []
+        self.manage_voices(entries)
 
-    def owner(self, invocation):
-        return self.runtime.agents.source_of(invocation.agent_id) or invocation.agent_id
+    def profiles_view(self):
+        return {'data':{'voices':self.config.get('voices', []), 'samples':self.voices.list()}}
+
+    async def manage_profiles(self, data):
+        return await self.configure_audio(None, 'tts', action='delete' if data['action']=='remove' else 'set' if data.get('key') else 'create',
+                                          profile_id=data.get('key',''), **data.get('value',{}))
 
     def current_provider(self, expected=None):
         provider = self.provider(self.config['provider_id'])
@@ -91,114 +124,118 @@ class Extension(Plugin):
                                             options['language'])
         return {'text': result, 'model': model.model_id}
 
-    async def synthesize(self, invocation, provider, model, text):
+    async def synthesize(self, invocation, provider, model, text, *, voice_id=None):
         self.current_provider(provider)
         speech.validate_text(text)
-        options = self.effective(invocation, 'tts')
-        voice_id = options.get('voice_id')
-        upstream, voice = model.model_id, options['voice']
-        if voice_id:
-            reference = await asyncio.to_thread(self.voices.read, self.owner(invocation), voice_id)
+        profiles = self.config.get('voices', [])
+        if voice_id is None:
+            if not profiles:
+                raise ValueError('请先在 MiMo 插件中创建音色')
+            voice_id = profiles[0]['id']
+        profile = next((v for v in profiles if v['id'] == voice_id), None)
+        if profile is None:
+            raise ValueError('MiMo 音色不存在，请重新查询音色列表')
+        options = self.validate_profile(profile)
+        upstream, voice = options['tts_model'], options['voice']
+        if options.get('voice_id'):
+            reference = await asyncio.to_thread(self.voices.read, options['voice_id'])
             voice = await asyncio.to_thread(transport.audio_url, reference)
             self.current_provider(provider)
-            if self.runtime.config.managed_models.get(model.id) != model:
-                raise ValueError('MiMo 模型设置已变化，请重试')
-            upstream = self.config['clone_model']
+            upstream = options['clone_model']
         audio = await transport.synthesize(self.runtime.model.client, provider, upstream, text,
-                                           voice=voice, format=options['format'], instruction=options['instruction'])
-        return {'audio': audio, 'format': options['format'], 'model': upstream,
-                **({'voice_id': voice_id} if voice_id else {})}
+            voice=voice,format=options['format'],instruction=options['instruction'])
+        return {'audio':audio,'format':options['format'],'model':upstream}
 
-    async def configure_audio(self, invocation, kind: str, action: str = 'get', *, voice: str | None = None,
-                              voice_id: str | None = None, instruction: str | None = None,
-                              format: str | None = None, language: str | None = None, temporary: bool = False):
-        """查询、设置或重置 MiMo 参数。设置预设或克隆音色时默认保存为当前 Agent 的长期音色。使用 speech_config 选择模型，再用 speech_synthesize 或 speech_transcribe 执行。
+    async def configure_audio(self, invocation, kind: str, action: str = 'get', *, profile_id: str = '',
+                              name: str | None = None, voice: str | None = None, voice_id: str | None = None,
+                              instruction: str | None = None, format: str | None = None,
+                              language: str | None = None, tts_model: str | None = None, clone_model: str | None = None):
+        """管理插件自己的 MiMo 音色配置。框架只展示只读声明，不保存这些参数。
 
         Args:
-            kind(string): tts 或 asr。
-            action(string): get 查询当前生效的参数、set 设置、reset 恢复插件默认值。
-            voice(string): 供应商预设音色，设置后切换为预设音色。
-            voice_id(string): mimo_audio_voice 返回的克隆音色 ID。空字符串切回预设音色。
-            instruction(string): 合成的语气和表达要求，空字符串清除。
-            format(string): 合成输出 wav 或 mp3。
-            language(string): 转写语言 auto、zh 或 en。
-            temporary(boolean): TTS 可设为 true，仅改本轮音色或仅重置本轮覆盖。风格、格式和识别语言始终只影响本轮。
+            kind: tts 或 asr。
+            action: TTS 支持 list/get/create/set/delete；ASR 支持 get/set/reset。
+            profile_id: MiMo 音色配置 ID，get/set/delete 必填。
+            name: 音色显示名称。
+            voice: 供应商预设音色；设置时清除克隆样本选择。
+            voice_id: 克隆样本 ID，空字符串使用预设。
+            instruction: 此音色的朗读风格。
+            format: wav 或 mp3。
+            language: 本轮 ASR 识别语言 auto/zh/en。
+            tts_model: 此音色合成模型 ID。
+            clone_model: 此音色克隆模型 ID。
         """
-        if kind not in ('tts', 'asr') or action not in ('get', 'set', 'reset'):
-            raise ValueError('请选择 tts/asr 和 get/set/reset')
-        tts = {'voice': voice, 'voice_id': voice_id, 'instruction': instruction, 'format': format}
-        if (kind == 'asr' and any(value is not None for value in tts.values())
-                or kind == 'tts' and language is not None):
-            raise ValueError('请提供所选能力的配置参数')
-        changes = {key: value for key, value in (tts if kind == 'tts' else {'language': language}).items()
-                   if value is not None}
-        if action != 'set' and changes:
-            raise ValueError('调整参数时请使用 set')
-        options = self.options(invocation)
-        if action == 'reset':
-            options.pop(kind, None)
-            if kind == 'tts' and not temporary:
-                self.state.set(self.voice_key(invocation), {})
-        elif action == 'set':
-            if not changes:
-                raise ValueError('请提供要修改的参数')
-            if language is not None and language not in ('auto', 'zh', 'en'):
-                raise ValueError('识别语言须为 auto、zh 或 en')
-            if format is not None and format not in speech.AUDIO_TYPES:
-                raise ValueError('音频格式须为 wav 或 mp3')
-            if instruction is not None and len(instruction) > 2000:
-                raise ValueError('表达要求最多 2000 字符')
-            if voice is not None:
-                if voice_id or not voice.strip() or len(voice) > 100:
-                    raise ValueError('请选择一个预设音色或克隆音色')
-                changes.update(voice=voice.strip(), voice_id='')
-            overrides = options.setdefault(kind, {})
-            if voice is not None or voice_id is not None:
-                async with self.voice_lock:
-                    if voice_id:
-                        await asyncio.to_thread(self.voices.get, self.owner(invocation), voice_id)
-                    if not temporary:
-                        selected = {key: changes[key] for key in ('voice', 'voice_id') if changes.get(key)}
-                        self.state.set(self.voice_key(invocation), selected)
-                        for key in ('voice', 'voice_id'):
-                            changes.pop(key, None)
-                            overrides.pop(key, None)
-                    elif voice is None:
-                        overrides.pop('voice', None)
-            overrides.update(changes)
-        result = self.effective(invocation, kind)
-        if kind == 'tts' and result.get('voice_id'):
-            result.pop('voice', None)
-        return {'kind': kind, **result}
+        if kind == 'asr':
+            if action == 'set':
+                if language not in ('auto','zh','en'):
+                    raise ValueError('请选择 auto/zh/en')
+                self.options(invocation)['asr'] = {'language':language}
+            elif action == 'reset':
+                self.options(invocation).pop('asr',None)
+            elif action != 'get':
+                raise ValueError('ASR 支持 get/set/reset')
+            return {'kind':kind, **self.effective(invocation,'asr')}
+        if kind != 'tts':
+            raise ValueError('请选择 tts/asr')
+        profiles = list(self.config.get('voices', []))
+        if action == 'list':
+            return {'items':profiles}
+        current = next((v for v in profiles if v['id'] == profile_id), None)
+        if action != 'create' and current is None:
+            raise ValueError('请提供有效 profile_id')
+        if action == 'get':
+            return current
+        if action == 'delete':
+            from sakubot.tts_voices import get
+            try:
+                main = get(self.runtime)
+            except ValueError:
+                main = None
+            if main and main['model_id'] == self.tts_entry_id() and main['voice_id'] == profile_id:
+                raise ValueError('请先选择其他主音色')
+            profiles = [v for v in profiles if v['id'] != profile_id]
+            result = {'deleted':True,'id':profile_id}
+        elif action in ('create','set'):
+            import uuid
+            changes = {k:v for k,v in dict(name=name,voice=voice,voice_id=voice_id,instruction=instruction,
+                         format=format,tts_model=tts_model,clone_model=clone_model).items() if v is not None}
+            if voice is not None and voice_id is None:
+                changes['voice_id'] = ''
+            result = self.validate_profile({**(current or {}), **changes})
+            if not result.get('name','').strip():
+                raise ValueError('请填写音色名称')
+            result['id'] = profile_id if action == 'set' else 'mimo-' + uuid.uuid4().hex
+            profiles = [v for v in profiles if v['id'] != result['id']] + [result]
+        else:
+            raise ValueError('请选择 list/get/create/set/delete')
+        self.config['voices'] = profiles
+        self.config.save()
+        self.publish_voices()
+        return result
 
     async def voice(self, invocation, action: str = 'list', name: str = '', audio: str = '', voice_id: str = ''):
-        """管理当前 Agent 的 MiMo 克隆音色。使用有权复用的语音样本。创建后用 mimo_audio_config 选择音色。
+        """管理全局 MiMo 克隆样本。创建后用 mimo_audio_config 创建或修改命名音色。
 
         Args:
-            action(string): list 列出、create 创建、delete 删除。
-            name(string): create 时提供音色名称。
-            audio(string): create 时提供工作空间相对路径或框架附件 URL，支持 WAV、MP3。
-            voice_id(string): delete 时提供 list 返回的音色 ID。
+            action: list/create/delete。
+            name: 样本名称。
+            audio: 工作空间路径或音频附件 URL，WAV/MP3。
+            voice_id: 克隆样本 ID。
         """
-        owner = self.owner(invocation)
         if action == 'list':
-            return {'items': await asyncio.to_thread(self.voices.list, owner)}
+            return {'items': await asyncio.to_thread(self.voices.list)}
         if action == 'create':
             if not audio.strip():
                 raise ValueError('请提供参考音频')
             data, _ = await asyncio.to_thread(speech.read_audio, self, audio)
             if not speech.audio_format(data):
-                raise ValueError('参考音频须为有效的 WAV 或 MP3')
-            provider = self.current_provider()
-            return await asyncio.to_thread(self.voices.create, owner, name, provider.id, data)
+                raise ValueError('参考音频须为 WAV/MP3')
+            return await asyncio.to_thread(self.voices.create, name, self.current_provider().id, data)
         if action == 'delete':
             async with self.voice_lock:
-                await asyncio.to_thread(self.voices.delete, owner, voice_id)
-                key = self.voice_key(invocation)
-                if self.state.get(key, {}).get('voice_id') == voice_id:
-                    self.state.set(key, {})
-                tts = self.options(invocation).get('tts', {})
-                if tts.get('voice_id') == voice_id:
-                    tts.pop('voice_id')
-            return {'deleted': True, 'id': voice_id}
-        raise ValueError('请选择 list、create 或 delete')
+                refs = [v['name'] for v in self.config.get('voices', []) if v.get('voice_id') == voice_id]
+                if refs:
+                    raise ValueError('样本仍被音色引用：' + '、'.join(refs))
+                await asyncio.to_thread(self.voices.delete, voice_id)
+            return {'deleted':True,'id':voice_id}
+        raise ValueError('请选择 list/create/delete')

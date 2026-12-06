@@ -6,14 +6,9 @@ import json
 import secrets
 import time
 import uuid
-from datetime import datetime, timezone
-from urllib.parse import parse_qs
-
-from fastapi import HTTPException
 from .config import Settings
 
 METHODS=['GET','POST','PUT','PATCH','DELETE']
-MAX_BODY=65536
 
 
 class Webhooks:
@@ -25,6 +20,7 @@ class Webhooks:
         return self.plugin.state.get('custom_webhooks',{'records':{},'outbox':{},'receipts':{}})
 
     def save(self,state):
+        self.sync(state)
         self.plugin.state.set('custom_webhooks',state)
 
     def public(self,row,requests=False):
@@ -32,21 +28,27 @@ class Webhooks:
         data={key:row[key] for key in ('id','name','enabled','methods','expires_at','response','created_at','updated_at')}
         data.update(source='mattermost.webhook.'+row['id'],url=base+'hooks/mattermost/custom/'+row['token'] if base else '',
                     request_count=row.get('request_count',0))
-        if requests:data['requests']=row.get('requests',[])
+        current=self.plugin.runtime.apis.requests.history('mattermost:custom-'+row['id'])
+        data['request_count']+=self.plugin.runtime.store.kv_get('api:count:mattermost:custom-'+row['id'],0)
+        data.update(response_mode=row.get('response_mode','immediate'),timeout=row.get('timeout',10),require_api_key=row.get('require_api_key',False))
+        if requests:data['requests']=([{**entry,'request_id':entry['id']} for entry in current]+row.get('requests',[]))[:20]
         return data
 
     def register(self):
         p=self.plugin
-        p.webhook('custom/{token}',self.receive,methods=METHODS)
+        self.sync()
         p.tool('mattermost_webhook',
             '创建并管理通用HTTP回调：create/list/get/update/delete。返回持久URL和mattermost.webhook.<id>事件，可用script_binding绑定脚本或wake。'
-            '不要求按钮登记，不检查Bot消息，JSON/表单/文本均可接收。默认永久有效、启用、POST，响应为固定JSON；业务处理异步。'
+            '不要求按钮登记，不检查Bot消息，JSON/表单/文本均可接收。默认永久有效、启用、POST、立即返回固定JSON；response_mode=wait通过api_respond返回业务结果。'
             'URL含访问凭据，只交给需要回调的服务。基础地址复用斜杠命令页配置，不要求启用Slash。get可看最近20次请求及投递状态。',
             {'type':'object','properties':{
                 'action':{'type':'string','enum':['create','list','get','update','delete']},
                 'id':{'type':'string','description':'入口ID，get/update/delete必填；不是URL中的凭据'},
                 'name':{'type':'string','minLength':1,'maxLength':100,'description':'名称，create必填'},
                 'enabled':{'type':'boolean','description':'是否接收新请求，默认true'},
+                'response_mode':{'type':'string','enum':['immediate','wait'],'description':'默认立即返回固定JSON；wait由api_respond回复'},
+                'timeout':{'type':'number','exclusiveMinimum':0,'maximum':300,'description':'等待业务响应秒数，默认10'},
+                'require_api_key':{'type':'boolean','description':'另行要求X-API-Key，默认false以兼容原生回调'},
                 'methods':{'type':'array','items':{'type':'string','enum':METHODS},'minItems':1,'uniqueItems':True,'description':'接收方法，默认仅POST'},
                 'expires_in':{'type':'integer','minimum':0,'description':'从保存时开始的有效秒数，0永久，默认0'},
                 'response':{'type':'object','additionalProperties':True,'description':'立即返回的固定JSON，默认Mattermost已接收提示；非脚本执行结果'}},
@@ -62,6 +64,8 @@ class Webhooks:
                 'headers':{'type':'object','description':'仅Content-Type、User-Agent、Origin、X-Request-ID、Idempotency-Key等白名单头，不记录认证和Cookie'},
                 'body':{'description':'JSON请求为任意JSON值，表单为dict，其他类型为UTF-8文本；具体字段由调用服务定义'},
                 'received_at':{'type':'string','description':'UTC ISO8601接收时间'},
+                'response_mode':{'type':'string','description':'immediate/wait'},
+                'response_deadline':{'type':'number','description':'等待响应的截止Unix秒，立即响应为0'},
                 'identity_verified':{'type':'boolean','description':'固定false，URL凭据不证明请求中用户身份'}},
             'examples':[{'webhook_id':'example_endpoint','request_id':'example_request','method':'POST',
                 'content_type':'application/json','query':{},'headers':{'content-type':'application/json'},
@@ -94,7 +98,7 @@ class Webhooks:
                 self.save(state)
                 return {'deleted':row['id']}
             if action not in ('create','update'):raise ValueError('操作无效')
-            for key in ('name','enabled','methods','response'):
+            for key in ('name','enabled','methods','response','response_mode','timeout','require_api_key'):
                 if key in args:row[key]=copy.deepcopy(args[key])
             if len(json.dumps(row['response'],ensure_ascii=False,allow_nan=False).encode())>16384:
                 raise ValueError('固定响应不能超过16KiB')
@@ -104,69 +108,32 @@ class Webhooks:
             self.save(state)
             return self.public(row)
 
-    @staticmethod
-    def multi(pairs):
-        return {key:values[0] if len(values)==1 else values for key,values in pairs.items()}
-
-    async def receive(self,request):
-        token=request.path_params['token']
-        if not token.isascii() or len(token)>100:raise HTTPException(404,'回调入口不存在')
-        # Reject unknown credentials before reading a body. The token is a
-        # capability for this endpoint, never a proof of the sender's user ID.
-        row=next((row for row in self.state()['records'].values() if secrets.compare_digest(row['token'],token)),None)
-        if not row:raise HTTPException(404,'回调入口不存在')
-        if not row['enabled']:raise HTTPException(404,'回调入口未启用')
-        if row['expires_at'] and row['expires_at']<=time.time():raise HTTPException(410,'回调入口已过期')
-        if request.method not in row['methods']:raise HTTPException(405,'请求方法未启用')
-        if len(request.url.query)>8192:raise HTTPException(413,'查询参数过大')
-        try:
-            query=self.multi(parse_qs(request.url.query,keep_blank_values=True,max_num_fields=1000))
-        except ValueError:raise HTTPException(400,'查询参数过多') from None
-        content=bytearray()
-        async for chunk in request.stream():
-            content.extend(chunk)
-            if len(content)>MAX_BODY:raise HTTPException(413,'回调内容超过64KiB')
-        kind=request.headers.get('content-type','')
-        mime=kind.split(';',1)[0].strip().lower()
-        try:
-            if mime=='application/json' or mime.endswith('+json'):
-                body=json.loads(content) if content else None
-                # Reject non-finite numbers and excessively escaped expansion.
-                json.dumps(body,allow_nan=False)
-            elif mime=='application/x-www-form-urlencoded':
-                body=self.multi(parse_qs(content.decode('utf-8'),keep_blank_values=True,max_num_fields=1000))
-            else:body=content.decode('utf-8',errors='replace')
-        except (ValueError,UnicodeError,RecursionError):raise HTTPException(400,'回调请求格式无效') from None
-        headers={key:request.headers[key][:2048] for key in
-                 ('content-type','user-agent','origin','x-request-id','idempotency-key') if key in request.headers}
-        async with self.lock:
-            state=self.state()
-            row=state['records'].get(row['id'])
-            if not row or not row['enabled']:raise HTTPException(404,'回调入口未启用')
-            if row['expires_at'] and row['expires_at']<=time.time():raise HTTPException(410,'回调入口已过期')
-            if request.method not in row['methods']:raise HTTPException(405,'请求方法未启用')
-            now=time.time()
-            receipts={key:value for key,value in state.get('receipts',{}).items() if value['at']>now-86400}
-            external_key=request.headers.get('idempotency-key')
-            if external_key and len(external_key)>256:raise HTTPException(400,'幂等键过长')
-            dedup=hashlib.sha256((row['id']+'\0'+external_key).encode()).hexdigest() if external_key else None
-            if dedup and dedup in receipts:return copy.deepcopy(row['response'])
-            if len(state['outbox'])>=500:raise HTTPException(503,'回调队列已满，请稍后重试')
-            request_id=uuid.uuid4().hex
-            payload={'webhook_id':row['id'],'request_id':request_id,'method':request.method,
-                'content_type':kind,'query':query,
-                'headers':headers,'body':body,'received_at':datetime.now(timezone.utc).isoformat(),'identity_verified':False}
-            if len(json.dumps(payload,ensure_ascii=False).encode())>200000:raise HTTPException(413,'解析后请求过大')
-            state['outbox'][request_id]={'endpoint':row['id'],'payload':payload,'retry_at':0,'failures':0}
-            row['request_count']+=1
-            row['requests']=([{'request_id':request_id,'status':'queued','payload':payload}]+row['requests'])[:20]
-            if dedup:receipts[dedup]={'at':now,'request_id':request_id}
-            state['receipts']=dict(sorted(receipts.items(),key=lambda item:item[1]['at'])[-2000:])
-            self.save(state)
-            return copy.deepcopy(row['response'])
+    def sync(self, state=None):
+        state=state if state is not None else self.state()
+        entries=[]
+        for row in state['records'].values():
+            identifier=row['id']
+            def legacy_receipt(key, identifier=identifier):
+                if not key:return None
+                digest=hashlib.sha256((identifier+'\0'+key).encode()).hexdigest()
+                previous=self.state().get('receipts',{}).get(digest)
+                if previous and previous['at']>time.time()-86400:
+                    current=self.state()['records'].get(identifier)
+                    if current:return {'body':copy.deepcopy(current['response']),'status_code':200}
+                return None
+            entries.append({'id':'custom-'+identifier,'name':row['name'],'path':'custom/'+row['token'],
+                'description':'Mattermost 自管理 HTTP 回调；URL凭据不证明payload中的用户身份。',
+                'mode':'event','source':'mattermost.webhook.'+identifier,'methods':row['methods'],
+                'event_fields':{'webhook_id':identifier},
+                'enabled':row['enabled'],'expires_at':row['expires_at'],
+                'require_api_key':row.get('require_api_key',False),
+                'response_mode':row.get('response_mode','immediate'),'response':row['response'],
+                'response_status':200,'timeout':row.get('timeout',10),
+                'aliases':['/hooks/mattermost/custom/'+row['token']], 'legacy_receipt':legacy_receipt})
+        self.plugin.manage_apis(entries)
 
     async def run(self):
-        while True:
+        while self.state()['outbox']:
             await asyncio.sleep(1)
             if self.plugin.runtime.scripts.stopping:continue
             async with self.lock:

@@ -106,13 +106,14 @@ onUnmounted(() => {
         <template #header>
           <div class="section-head">
             <strong>生活日程</strong>
-            <STag :label="status.pending ? '活动中' : status.asleep ? '睡眠中' : '清醒'" />
+            <STag :label="status.pending ? '活动中' : status.asleep ? '睡眠中' : status.paused ? status.pause_reason : '清醒'" />
           </div>
         </template>
         <dl class="schedule">
           <div><dt>睡眠时段</dt><dd>{{ status.config.sleep_start }}–{{ status.config.sleep_end }}</dd></div>
           <div><dt>每日反思</dt><dd>{{ status.config.reflection_time }}</dd></div>
           <div><dt>下次活动</dt><dd>{{ status.config.autonomous_enabled ? formatDate(status.next_activity_at) : '已停用' }}</dd></div>
+          <div v-if="status.paused && status.resume_at"><dt>自动活动恢复</dt><dd>{{ formatDate(status.resume_at) }}</dd></div>
           <div><dt>上次反思</dt><dd>{{ formatDate(status.last_reflection) }}</dd></div>
           <div><dt>状态条件</dt><dd>{{ status.conditions_met ? '满足' : '未满足' }}</dd></div>
           <div v-if="status.next_mood"><dt>待生效情绪</dt><dd>{{ describeMood(status.next_mood) }}</dd></div>

@@ -19,5 +19,18 @@
   },
   "qq_api": {
     "returns": "返回值: object\n返回值.backend: string；NapCat 或 SnowLuma 协议端标识\n返回值.docs: string；对应协议端官方文档入口\n返回值.read_actions: array；内置只读动作\n返回值.read_actions[]: string\n返回值.examples: object；动作到参数示例的映射，仅为示例\n返回值.examples 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。"
+  },
+  "qq_send_voice": {
+    "returns": "返回 {target,voice_id,result}。target 是实际 QQ 目标，voice_id 是实际使用的框架音色条目 ID；result 沿用 qq_send 的 OneBot 发送结果。",
+    "parameters": {
+      "text": "必填，要朗读并发送的正文，1–4000 字符。",
+      "voice_id": "可选，由 speech_voices 查询的框架音色条目 ID；省略直接使用当前主音色。",
+      "target": "可选，与 qq_send 完全相同：owner、main、private:QQ号、group:群号；省略使用本轮来源。"
+    },
+    "behavior": "先确定并校验目标，再调用系统 TTS 并以 QQ record 语音段发送；正文只作为已发送内容记录，不另发文字。沿用 qq_send 的投递记录、会话锁和重复最终文本抑制。发送结果未知时不自动重试。",
+    "example": {
+      "text": "晚上好，今天也辛苦了。",
+      "target": "owner"
+    }
   }
 }

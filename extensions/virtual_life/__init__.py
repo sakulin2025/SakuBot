@@ -97,9 +97,16 @@ class Extension(LifeCore, LifePlans, Plugin):
     async def start(self):
         self._activity_job = None
         self.resolve_pending()
+        main = self.get_agent('main')
+        self._main_unsubscribes = [main.on('started', self.on_main_started), main.on('finished', self.on_main_finished)]
+        if self.automatic_pause()['paused']:
+            self.suspend_automatic()
         self.background(self.life_loop())
 
     async def stop(self):
+        for unsubscribe in getattr(self, '_main_unsubscribes', []):
+            unsubscribe()
+        self._main_unsubscribes = []
         pending = self.state.get('pending')
         if pending and pending['mode'] == 'normal':
             self.cancel_wake(pending['uid'])
@@ -110,13 +117,17 @@ class Extension(LifeCore, LifePlans, Plugin):
         _, reflection, sleep = routine(now, self.config)
         data = self.state.get('routine')
         asleep = now >= sleep
-        next_at = data['next_activity_at']
-        if asleep or next_at >= reflection.timestamp() or not self.config['autonomous_enabled']:
+        pause = self.automatic_pause(now.timestamp())
+        next_at = max(data['next_activity_at'], pause['resume_at'] or 0)
+        if pause['paused'] and pause['resume_at'] is None:
+            next_at = None
+        if asleep or (next_at is not None and next_at >= reflection.timestamp()) or not self.config['autonomous_enabled']:
             next_at = None
         return {
             'asleep': asleep, 'energy': round(self.energy(now, data)), 'loneliness': self.loneliness(now.timestamp()),
             'mood': data['mood'], 'next_mood': data['next_mood'], 'last_reflection': data['last_reflection'],
             'pending': bool(self.state.get('pending')), 'next_activity_at': next_at,
+            **pause,
             'today': self.state.get('day:' + data['day'], 0), 'conditions_met': self.conditions_ok(),
             'config': self.config.public(DEFAULTS.keys()), 'timezone': 'Asia/Shanghai',
         }
@@ -148,7 +159,7 @@ class Extension(LifeCore, LifePlans, Plugin):
             raise
         changed_schedule = any(config[key] != previous[key] for key in ('sleep_start', 'sleep_end', 'reflection_time'))
         if changed_schedule or config['energy_recovery_per_hour'] != previous['energy_recovery_per_hour']:
-            data.update(energy=energy, energy_recovery_since=None if self.state.get('pending') else now.timestamp())
+            data.update(energy=energy, energy_recovery_since=None if self.activity_running() else now.timestamp())
         if config['loneliness_rate'] != previous['loneliness_rate']:
             data['loneliness'] = {'value': loneliness, 'at': now.timestamp()}
         if any(config[key] != previous[key] for key in ('interval_min_minutes', 'interval_max_minutes')):

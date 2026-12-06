@@ -153,13 +153,14 @@ class AgentHandle:
 
     def on(self, event, callback):
         instance = self.instance
-        if event not in {"started", "model_request", "tool_call", "tool_round", "completed", "failed", "cancelled", "compressed", "waiting", "resumed", "reset", "messages_absorbed"}:
+        if event not in {"started", "model_request", "tool_call", "tool_round", "completed", "failed", "cancelled", "finished", "compressed", "waiting", "resumed", "reset", "messages_absorbed"}:
             raise ValueError("生命周期事件无效")
         entry = (self.owner, callback)
         if entry not in instance.callbacks.setdefault(event, []):
             instance.callbacks[event].append(entry)
         def unsubscribe():
-            current = self.instance
+            # Unbinding remains idempotent after plugin unload invalidates its handle.
+            current = instance
             if entry in current.callbacks.get(event, []):
                 current.callbacks[event].remove(entry)
         return unsubscribe
@@ -401,9 +402,11 @@ class AgentInstance:
             self.runtime.agent_jobs.setdefault(self.id, set()).add(job)
             self.active_wake = run_id
             token = _AGENT_RUN_STACK.set((*_AGENT_RUN_STACK.get(), (self, job)))
+            started_at = time.time()
+            status, error = 'done', ''
             try:
                 async with asyncio.timeout(timeout):
-                    await self.dispatch("started", {"run_id": run_id, "invocation": inv})
+                    await self.dispatch("started", {"run_id": run_id, "started_at": started_at, "invocation": inv})
                 await self.runtime.agent_slots.acquire()
                 try:
                     async with asyncio.timeout(timeout) as deadline:
@@ -447,8 +450,16 @@ class AgentInstance:
                 _AGENT_RUN_STACK.reset(token)
                 self.active_wake = None
                 self.runtime.agent_jobs.get(self.id, set()).discard(job)
-                if self.ephemeral:
-                    self.service.remove_fork(self.id)
+                finished_at = time.time()
+                self.runtime.store.execute('UPDATE runs SET finished=? WHERE id=?', (finished_at, run_id))
+                try:
+                    await self.dispatch('finished', {
+                        'run_id': run_id, 'started_at': started_at, 'finished_at': finished_at,
+                        'status': status, 'error': error, 'invocation': inv,
+                    })
+                finally:
+                    if self.ephemeral:
+                        self.service.remove_fork(self.id)
 
     def finish_insertions(self, run_id, outcome=None, error=None):
         rows = self.runtime.store.rows("SELECT id,status FROM agent_wake_insertions WHERE agent_id=? AND run_id=? AND status IN ('pending','running')", (self.id, run_id))

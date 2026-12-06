@@ -1,11 +1,33 @@
 ---
 name: ssh-device-manager
-description: 通过 SSH 设备管理插件登记设备、提供公钥、管理多个连接，并在指定设备执行终端或文件任务。适用于添加 SSH 设备、连接服务器、管理 SSH 会话和跨设备并行操作。
+description: 优先复用设备已配置的 MCP 管道；通过 SSH 设备插件管理远端 MCP、登记设备、提供公钥，能力不足时再创建 SSH 会话执行终端或文件任务。适用于添加 SSH 设备、连接服务器、管理 SSH 会话和跨设备并行操作。
 ---
 
 # SSH 设备与连接
 
 仅供 SakuBot 主人使用，群聊和私聊均可。使用插件工具完成记录和连接管理，无需让用户填写插件设置页。所有机器都是普通设备，包括运行 SakuBot 的那台电脑；没有特殊的“宿主机”入口或默认设备。
+
+## 优先使用已有 MCP 管道
+
+访问设备前先调用 `ssh_mcp(action="list")` 或框架 `mcp_servers`，优先复用已配置、可用且能满足任务的 MCP 管道。使用返回的完整 `source_id` 调用 `mcp_tools(action="list", server_id=...)` 查看能力，再用 `mcp_tools(action="load", server_id=..., names=[...])` 显式加载所需工具，同一轮即可直接调用。能力满足时不要另开 SSH 会话，也不要重复创建同用途 MCP 连接。
+
+仅当没有适用 MCP、连接不可用或能力不足时，才创建 `ssh_session`；已有合适会话仍可复用。MCP 工具失败且执行结果不明时先核实状态，不要立即改用 SSH 重复执行同一写操作。此优先级用于选择访问管道，不扩大用户授权。
+
+## 管理 SSH MCP 连接
+
+- `ssh_mcp` 支持 `list/get/add/update/remove/connect/disconnect/reconnect`，配置由 SSH 插件持久保存，并动态声明到框架。框架 MCP 页显示自管理连接，不能编辑或删除；修改声明使用 `ssh_mcp`。
+- 先从 `ssh_device list` 取得实际设备 ID，复用已登记的地址、账号、公钥与主机指纹，不让用户重新手填 SSH 身份。仅缺少设备记录或首次公钥信任时沿用下述登记流程。
+- 远端 stdio：`ssh_mcp(action="add", device=实际设备ID, details={"name":"用途名称","mode":"stdio","command":"远端可执行程序","args_json":"参数的 JSON 字符串数组","enabled":true})`。可选 `cwd`、`env_json`、`platform`、超时及 Agent/工具范围。配置和依赖来自已知信息；不要虚构可执行路径，也不要自动安装远端软件。Windows 使用 `node.exe`、`python.exe` 等解释器，将脚本路径放入参数；cmd/ps1 包装脚本应显式选择对应解释器。
+- 远端 HTTP(S)：mode 为 `streamable-http`，设置远端视角的 `url`，例如其环回服务地址。SSH 隧道负责可达性和 SSH 验权；服务要求的 HTTP 认证继续使用 `headers_json`，TLS 证书验证保持开启。
+- HTTP 服务必须预先运行，url 包含实际 MCP 路径，例如 `http://127.0.0.1:8765/mcp` 或 `http://[::1]:8765/mcp`。回环地址和 localhost 的解析属于 SSH 服务端所在网络环境；Windows HTTP 模式不启动 PowerShell，也不需要 platform/command/cwd/env_json。服务端须允许 TCP 转发，出现权限错误时按 hint 检查 OpenSSH 配置，不自动修改。Windows 桌面 MCP 由交互用户进程提供 HTTP 端点，隧道不改变其会话或权限。
+- 新建默认停用；用户要求立即连接时设 `enabled=true`。保存返回的完整 `source_id` 交给 `mcp_tools` 加载。查询不返回环境变量或请求头中的凭据；更新密钥字段留空保留，`"{}"` 清空。
+- 框架主动暂停的连接不会被插件重声明自动恢复。状态显示框架暂停时，通过 `mcp_manage(action="connect",server_id=...)` 恢复；不能依靠反复创建声明绕过暂停或权限限制。
+
+## MCP 连接与 GUI 权限排障
+
+诊断 MCP 时先读取 `phase/progress/deadline_at`、`error` 和最近 200 行 `stderr_tail`。`ready=true` 才表示完整工具发现成功，连接中的零工具不是就绪结果。`allowed_agents/tools` 接受逐行字符串或字符串数组；超时必须为数值秒数。
+
+GUI 程序需要目标用户桌面：macOS 首次在桌面给实际 CuaDriver app/daemon 完成辅助功能、屏幕录制等 TCC 授权；不能假定 SSH 或 Terminal 的权限等价。Windows 报 Session 0 时保留原话，指导用户在交互会话启动 daemon；Cua Driver 可从桌面执行 `autostart enable/kick`，SSH 侧使用同用户 `mcp --socket \\.\pipe\cua-driver`。也可使用交互进程的 Streamable HTTP 端点。不要自动创建任务、修改系统权限或反复裸启动；不能因连接/调用结果不明而换通道重放写操作。详细步骤见插件 README。
 
 ## 提供公钥并登记设备
 

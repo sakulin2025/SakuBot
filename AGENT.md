@@ -100,6 +100,8 @@ If the repository root contains `.codegraph/`, use CodeGraph before grep, find, 
 - Agent configuration resolves explicit override, then plugin defaults, then global defaults. Persona visibility controls which plugin capabilities are exposed. Do not revive obsolete per-session function permissions or collaboration permission layers.
 - Explicitly disabled tools must include system, plugin, and temporary tools. QQ's response-judgment and summary assistants must remain tool-free.
 - Context compression is a global runtime setting, not distributed per-Agent configuration.
+- Main conversation activity uses the whole run lifecycle: `get_agent('main').on('started'/'finished', callback)`. `finished` follows response delivery, history persistence and terminal handling, including failure/cancellation; absorbed messages do not start separate runs. `runtime.main_activity.snapshot()` is the authoritative clock; forks, other Agents and compression maintenance do not reset it.
+- Virtual Life pauses automatic free-activity scheduling during main activity and for a configurable delay after it finishes (default 60 minutes). Withdraw queued automatic activities without charging them; let running activities finish. Manual starts and bedtime reflection retain their rules. Idle main-context compression uses its own global threshold (default 40%) and a persisted random delay after main completion (default 60–90 minutes), alongside the existing 80% default regular threshold. New main wakes take priority over uncommitted idle compression.
 - Keep stable framework and persona rules in a stable prefix. Put capability and skill documentation in on-demand tools and skills. Put changing source data, time, retrieved memory, and temporary requirements near the current task. Freeze wake-time information within a wake; exact current time remains available through tools.
 - Use the centralized injection ordering and provenance mechanism. Require a concrete reason tied to the current wake before injecting a temporary message. Do not automatically add general plugin instructions, workspace agreements, skill indexes, current source routing summaries, or unrelated state to each wake.
 - Separate summary-Agent instructions from main-Agent instructions. External-message response requirements must be prominent temporary requirements, not buried in permanent history or copied from the summarizer's prompt.
@@ -133,6 +135,10 @@ If the repository root contains `.codegraph/`, use CodeGraph before grep, find, 
 ## Integration-specific decisions
 
 ### Mattermost
+
+- Dynamic services live in `runtime.apis`; see `docs/dynamic-api.md`. The unified API page and `api_endpoint` share manual endpoints. `manage_apis` declarations are plugin-owned and read-only in the framework. Service keys are console-only and never Agent tools.
+- Manual modes are event/state_update/state_query. Event wait responses require explicit `api_respond`, associated with the actual trigger execution; script return is execution output only. Waiting requests must not be merged/skipped. External API writes are restricted to origin=manual properties, even if a plugin property is readwrite.
+- Mattermost keeps webhook configuration, tools, old URL credentials and sources. New requests use framework ingress; legacy pending outbox entries and dedup receipts must remain usable.
 
 - The Agent can call the native API through `mattermost_request`. `mattermost_send(body=...)` sends the native post body without convenience splitting, trimming, or thread inference; convenience arguments and native body are mutually exclusive.
 - Do not restore the removed dedicated button-registration system. The Agent constructs native button/menu payloads and creates generic callback URLs with `mattermost_webhook`.
@@ -197,3 +203,18 @@ Keep this document current when the owner changes a standing requirement. Record
 - State values live in framework `system_states`, history and outbox tables. Plugins use `self.states`; calendars no longer declare properties. Readonly means only the declaring plugin can write; provider unload/expiry must invalidate current facts.
 - Affect is a presentation compatibility adapter on the same store; never resume writes to legacy affect/calendar state tables. Refer to `docs/system-states.md` for IDs, events and migration.
 - DeepSeek Balance updates its readonly pricing property internally without a calendar subscription. Virtual Life uses generic state conditions and explicit unknown handling, with optional false-to-true triggering.
+
+## System voice declarations
+
+- Voices are an always-present system interface. The model workspace has a separate Voices tab. Manual voices contain only a model selection and provider voice ID. Plugins dynamically declare their own voice lists with `manage_voices`; these rows show self-managed and are read-only in the framework. Provider-specific cloning, samples, style and format belong entirely to the provider plugin.
+- The main voice is one selected entry in the entire list, represented by a radio selection. Never create a fixed or undeletable first/main voice record. Do not infer the main voice from ordering. The Agent discovers candidates with `speech_voices`.
+
+## MCP client integration
+
+- MCP is a framework-owned client service (`runtime.mcp`, source `mcp`), not a plugin. Manage it in the MCP tab on the plugin workspace; do not introduce a plugin card, enablement prerequisite or MCP Server endpoint.
+- Server configuration lives in `/data/mcp.json`. Server-level Agent allowlists and tool selection control model visibility and execution; Agent forks use their source identity. Preserve the global tools-disabled switch and wake-level tool snapshots.
+- Use the official MCP SDK for stdio and Streamable HTTP. Reconnection may rediscover tools, but interrupted or timed-out tool calls must not be automatically replayed. Keep credentials out of read projections and exception logs.
+
+- Plugins may dynamically declare self-managed MCP sources through `manage_mcp_sources`. The central MCP UI must not edit or delete their configuration. Keep transport/authentication settings with the owning plugin and revoke its sources before stopping plugin resources.
+- SSH access must prefer configured, usable MCP pipelines that satisfy the task. Query `ssh_mcp`/`mcp_servers` and explicitly load tools before creating an SSH session. Fall back when no suitable MCP exists or capabilities are insufficient; never repeat an uncertain write through another transport.
+- SSH MCP diagnostics retain the latest 200 stderr lines through connection and calls, decode Windows/PowerShell output, and report stages/deadlines and Session 0 guidance. Publish readiness only after complete tool discovery. The owner explicitly requested targeted real macOS/Windows acceptance for this repair; do not generalize that authorization to unrelated device tests.

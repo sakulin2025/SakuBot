@@ -199,6 +199,9 @@ class Settings(BaseModel):
     compression_notice: str = Field("稍等，脑子太乱了，给我点时间让我整理一下思绪", max_length=2000)
     compression_enabled: bool = True
     compression_threshold: float = Field(0.8, ge=0.1, le=0.95)
+    compression_idle_threshold: float = Field(0.4, ge=0.1, le=0.95)
+    compression_idle_min_minutes: float = Field(60, ge=1, le=1440)
+    compression_idle_max_minutes: float = Field(90, ge=1, le=1440)
     conversation: ConversationSettings = Field(default_factory=ConversationSettings)
     agent_concurrency: int = Field(3, ge=1, le=8)
     agent_settings: dict[str, AgentPreferences] = Field(default_factory=dict)
@@ -227,6 +230,8 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def catalog(self):
+        if self.compression_idle_min_minutes > self.compression_idle_max_minutes:
+            raise ValueError('最短闲时不能大于最长闲时')
         provider_ids = [item.id for item in self.providers]
         model_ids = [item.id for item in self.models]
         if len(set(provider_ids)) != len(provider_ids) or len(set(model_ids)) != len(model_ids):

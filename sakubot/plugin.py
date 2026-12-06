@@ -71,10 +71,19 @@ class Tool:
     handler: object
     plugin_id: str = ""
     audience: str = "all"
+    group: str = ""
+    visible: object = None
 
     def schema(self):
         return {"type": "function", "function": {
             "name": self.name, "description": self.description, "parameters": self.parameters}}
+
+
+class ToolResultError(RuntimeError):
+    """A failed tool invocation with a structured, model-readable result."""
+    def __init__(self, message, result):
+        super().__init__(message)
+        self.result = result
 
 
 def object_schema(properties=None, required=()):
@@ -132,12 +141,19 @@ class Plugin:
         registry.speech_handlers[self.id] = {'asr': asr, 'tts': tts}
         registry.revision = uuid.uuid4().hex
 
-    async def synthesize_speech(self, invocation, text):
+    async def synthesize_speech(self, invocation, text, *, voice_id=""):
         """Synthesize with the system's default TTS, using the caller's authorization."""
-        from . import speech
-        speech.validate_text(text)
-        provider, model = speech.default_tts_model(self.runtime, invocation)
-        return await speech.run(self.runtime, invocation, provider, model, 'tts', text)
+        from .tts_voices import synthesize
+        return await synthesize(self.runtime, invocation, text, voice_id)
+
+    def manage_mcp_sources(self, entries):
+        """Replace this plugin's managed MCP declarations without opening transports."""
+        return self.runtime.mcp.manage_sources(self, entries)
+
+    def manage_voices(self, entries):
+        """Replace this plugin's declared voices: id, name, model_id, voice_id."""
+        from .tts_voices import declare
+        declare(self.runtime, self.id, entries)
 
     def settings_form(self, fields, *, validate=None, on_saved=None):
         self._settings_form = {'fields': fields, 'validate': validate, 'on_saved': on_saved}
@@ -276,6 +292,10 @@ class Plugin:
         """Public ingress; handler must verify its own service-specific credential."""
         self.runtime.registry.add_api(self.id, path, handler, methods, webhook=True)
 
+    def manage_apis(self, entries):
+        """Replace this plugin's dynamic service endpoint declarations."""
+        self.runtime.apis.catalog.declare(self.id, entries)
+
     @property
     def data_dir(self):
         directory = self.runtime.config.root / 'plugin_data' / self.id
@@ -306,7 +326,9 @@ class Plugin:
 class Registry:
     def __init__(self):
         self.tools = {}
+        self.tool_sources = {}
         self.speech_handlers = {}
+        self.managed_voices = {}
         self.plugins = []
         self.pages = {}
         self.apis = []
@@ -319,6 +341,8 @@ class Registry:
         return any(plugin.id == identifier for plugin in self.plugins)
 
     def availability(self, identifier):
+        if identifier in self.tool_sources:
+            return {"available": True, "state": "enabled", "reason": ""}
         plugin = next((item for item in self.plugins if item.id == identifier), None)
         if plugin is None:
             return {"available": False, "state": "unavailable" if identifier in self.errors else "disabled", "reason": self.errors.get(identifier, "")}
@@ -362,11 +386,15 @@ class Registry:
         regex, _, converters = compile_path(path)
         self.apis.append({"plugin_id": plugin, "path": path, "regex": regex,
             "converters": converters, "methods": set(methods), "handler": handler, "webhook": webhook})
+        if webhook:
+            self.runtime.apis.catalog.register_legacy(plugin, path, handler, methods)
 
     async def dispatch(self, plugin, path, request, webhook=False):
         from fastapi import HTTPException
         if not self.loaded(plugin):
             raise HTTPException(404, "插件未启用")
+        if webhook:
+            return await self.runtime.apis.legacy(plugin, path, request)
         for api in self.apis:
             if api["plugin_id"] == plugin and api.get("webhook", False) == webhook and request.method in api["methods"]:
                 match = api["regex"].fullmatch("/" + path.strip("/"))
@@ -381,10 +409,32 @@ class Registry:
         jsonschema.Draft202012Validator.check_schema(tool.parameters)
         self.tools[tool.name] = tool
 
+    def replace_tools(self, owner, entries, *, group=""):
+        if not isinstance(group, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{0,64}", group):
+            raise ValueError("工具分组无效")
+        retained = {name: tool for name, tool in self.tools.items()
+                    if tool.plugin_id != owner or tool.group != group}
+        replacement = {}
+        for tool in entries:
+            if not isinstance(tool, Tool) or tool.plugin_id != owner or tool.group != group:
+                raise ValueError("工具声明所属插件或分组无效")
+            if (not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", tool.name)
+                    or tool.name in retained or tool.name in replacement
+                    or tool.audience not in ("all", "main")
+                    or (tool.visible is not None and not callable(tool.visible))):
+                raise ValueError("工具名称或声明无效：" + tool.name)
+            jsonschema.Draft202012Validator.check_schema(tool.parameters)
+            current = self.tools.get(tool.name)
+            replacement[tool.name] = current if current == tool else tool
+        updated = {**retained, **replacement}
+        if updated != self.tools:
+            self.tools = updated
+            self.revision = uuid.uuid4().hex
+
     def authorized_plugin_ids(self, inv):
         loaded = {plugin.id for plugin in self.plugins}
         if inv.origin in ("dashboard", "script"):
-            return loaded
+            return loaded | self.tool_sources.keys()
         agents = self.runtime.agents
         source = agents.source_of(inv.agent_id)
         selected = agents.visible_plugins(source)
@@ -392,7 +442,7 @@ class Registry:
         initial = profile["_visible_plugins"] if profile else (
             selected if source == inv.agent_id else agents.visible_plugins(inv.agent_id))
         return {identifier for identifier in loaded if required(identifier)
-                or ((initial is None or identifier in initial) and (selected is None or identifier in selected))}
+                or ((initial is None or identifier in initial) and (selected is None or identifier in selected))} | self.tool_sources.keys()
 
     def visible_plugin_ids(self, inv):
         return {identifier for identifier in self.authorized_plugin_ids(inv) if self.availability(identifier)["available"]}
@@ -426,7 +476,8 @@ class Registry:
                 raise ValueError('本轮临时函数与其他函数重名：' + name)
             if (not tool.plugin_id or tool.plugin_id in visible) and (tool.audience != 'main' or main):
                 available[name] = tool
-        return available
+        return {name: tool for name, tool in available.items()
+                if tool.visible is None or tool.visible(inv)}
 
     def available(self, inv):
         return list(self._eligible_tools(inv, online=True).values())
@@ -459,6 +510,18 @@ class Registry:
             }
         return [presented for _, presented in inv._model_tools.values()]
 
+    def extend_model_tools(self, inv, names):
+        """Explicit tool discovery can add eligible declarations to this invocation."""
+        self.model_tools(inv)
+        eligible = self._eligible_tools(inv)
+        requested = sorted(set(names))
+        if any(name not in eligible for name in requested):
+            raise ValueError("工具已撤销或当前 Agent 不可见")
+        for name in requested:
+            tool = eligible[name]
+            if name not in inv._model_tools:
+                inv._model_tools[name] = (tool, replace(tool, parameters=self._ordered_schema(tool.parameters)))
+
     def _tool_for_call(self, name, inv):
         tool = self._eligible_tools(inv).get(name)
         if tool is None:
@@ -470,6 +533,10 @@ class Registry:
             if not entry or not self._unchanged_tool(tool, *entry):
                 inv._model_tools.pop(name, None)
                 raise ValueError("函数声明已变更或未在本轮提供，请在下一次唤醒重试")
+            snapshots = inv.metadata.get("function_snapshots")
+            if snapshots and not any(row.get("function") == entry[1].schema()["function"]
+                                     for row in snapshots[-1].get("functions", [])):
+                raise ValueError("函数尚未在最近的模型请求中提供，请在下一次模型请求后调用")
         if tool.plugin_id:
             state = self.availability(tool.plugin_id)
             if not state["available"]:
@@ -513,6 +580,8 @@ class Registry:
             self.runtime.conversation.process('tool.completed', run_id=inv.run_id, call_id=inv.call_id, agent_id=inv.agent_id, name=name, output=output[:20000])
             return result
         except BaseException as exc:
+            if isinstance(exc, ToolResultError):
+                store.execute("UPDATE tool_calls SET output=? WHERE id=?", (encode(exc.result), trace_id))
             cancelled = isinstance(exc, asyncio.CancelledError)
             error = "操作被中断，远端结果可能未知" if cancelled else (str(exc)[:500] if isinstance(exc, (ValueError, RuntimeError)) else type(exc).__name__)
             store.execute("UPDATE tool_calls SET status=?,finished=?,error=? WHERE id=?",
@@ -541,9 +610,13 @@ class Registry:
                     raise RuntimeError('系统基础能力加载失败：' + name) from exc
 
     def remove_entries(self, identifier):
+        self.runtime.apis.catalog.remove_owner(identifier)
+        if hasattr(self.runtime, "mcp"):
+            self.runtime.mcp.remove_owner(identifier)
         if identifier in self.runtime.config.managed_owners.values():
             self.runtime.config.replace_managed_models(identifier, [])
         self.speech_handlers.pop(identifier, None)
+        self.managed_voices = {k:v for k,v in self.managed_voices.items() if v["managed_by"] != identifier}
         self.runtime.scripts.sources.remove_owner(identifier)
         self.runtime.deliveries.remove_owner(identifier)
         self.runtime.conversation.remove_owner(identifier)
@@ -559,6 +632,8 @@ class Registry:
 
     async def enable(self, name, start=False):
         name = canonical(name)
+        if name in self.tool_sources:
+            raise ValueError("名称已由框架工具来源使用")
         if self.loaded(name):
             return
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name):
@@ -594,11 +669,14 @@ class Registry:
             if start:
                 await plugin.start()
             self.plugins.append(plugin)
+            if start:
+                self.runtime.mcp.owner_started(plugin)
             self.errors.pop(name, None)
             self.revision = uuid.uuid4().hex
             self.runtime.store.log("info", name, "plugin.enabled")
         except BaseException:
             self.remove_entries(name)
+            await self.runtime.mcp.wait_owner_closed(name)
             await plugin.stop()
             raise
 
@@ -617,6 +695,7 @@ class Registry:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await self.runtime.mcp.wait_owner_closed(identifier)
         await plugin.stop()
         self.runtime.store.log("info", identifier, "plugin.disabled")
 
@@ -683,6 +762,7 @@ class Registry:
         for plugin in list(self.plugins):
             try:
                 await plugin.start()
+                self.runtime.mcp.owner_started(plugin)
             except Exception as exc:
                 await self.disable(plugin.id, internal=True)
                 self.errors[plugin.id] = '启动失败（' + type(exc).__name__ + '）'
@@ -693,5 +773,6 @@ class Registry:
     async def stop(self):
         for plugin in reversed(self.plugins):
             self.remove_entries(plugin.id)
+            await self.runtime.mcp.wait_owner_closed(plugin.id)
             await plugin.stop()
         self.plugins.clear()

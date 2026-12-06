@@ -1,44 +1,8 @@
 {
   "mimo_audio_config": {
-    "returns": "返回 {kind,language} 或 {kind,format,instruction,voice|voice_id}，所有字段为字符串。选中克隆音色时返回 voice_id；预设模式返回 voice，voice_id 可能为空或缺省。",
-    "actions": {
-      "get": "查询当前生效的参数。",
-      "set": "设置 TTS 的 voice 或 voice_id 时默认保存为当前 Agent 或脚本的长期音色，传 temporary=true 仅覆盖本轮。TTS 的 format、instruction 与 ASR 的 language 始终只影响当前执行。空 voice_id 切回预设音色。",
-      "reset": "恢复插件默认音色并清除本轮覆盖。传 temporary=true 只清除当前执行的覆盖，恢复已保存的音色。"
-    },
-    "example": {
-      "call": {
-        "kind": "tts",
-        "action": "set",
-        "voice": "冰糖",
-        "instruction": "用轻快的语气"
-      },
-      "result": {
-        "kind": "tts",
-        "voice": "冰糖",
-        "format": "wav",
-        "instruction": "用轻快的语气"
-      }
-    }
+    "returns": "TTS list 返回 MiMo 插件自己的音色配置 items；get/create/set 返回单项配置；delete 删除未被选为主音色的配置。profile_id 是配置 ID；voice_id 是克隆样本 ID。配置保存在 MiMo 插件，框架仅展示自管理声明。ASR get/set/reset 操作本轮识别语言。"
   },
   "mimo_audio_voice": {
-    "returns": "create 返回 {id:string,name:string,provider_id:string}。list 返回 {items:array}，每项同 create。delete 返回 {deleted:true,id:string}。provider_id 记录创建时的供应商，实际合成使用插件当前选择的供应商。",
-    "actions": {
-      "list": "查询当前 Agent 或脚本的参考音色。临时副本继承原 Agent 的音色库。",
-      "create": "用 name 和 audio 保存 WAV 或 MP3 参考录音，audio 为工作空间相对路径或框架附件 URL。",
-      "delete": "传 voice_id 删除参考音色。若删除当前默认克隆音色，恢复插件预设。"
-    },
-    "example": {
-      "call": {
-        "action": "create",
-        "name": "旁白",
-        "audio": "recordings/narrator.wav"
-      },
-      "result": {
-        "id": "voice-00000000000000000000000000000001",
-        "name": "旁白",
-        "provider_id": "example-provider"
-      }
-    }
+    "returns": "list 返回插件的克隆样本 items；create 返回 {id,name,provider_id}；delete 返回 {deleted,id}。被插件音色配置引用的样本不可删除。"
   }
 }

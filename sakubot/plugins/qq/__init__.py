@@ -84,6 +84,12 @@ class Extension(MainSources, ExternalReplies, Plugin):
         self.tool("qq_send", "向指定 QQ 私聊或群聊发消息。默认本轮来源会话；主人的固定私聊可填 owner。发到已声明主会话源的相同最终文本不会重复投递到该源；其他源仍可接收。",
                   {'type': 'object', 'properties': {'target': {'type': 'string', 'description': 'owner、main、private:QQ号、group:群号；留空使用本轮来源，main 使用当前 QQ 主会话源'}, 'text': {'type': 'string', 'description': '要发送的文字'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'type': {'type': 'string', 'description': '消息段类型，例如 text/image/at'}, 'data': {'type': 'object', 'additionalProperties': True, 'description': '按段类型定义的数据，例如 text.text、at.qq'}}, 'required': ['type', 'data'], 'additionalProperties': True, 'description': '一个列表元素；OneBot 消息段数组；每项包含 type 和按消息类型变化的 data，例如 type=text 时 data.text 为文字'}, 'maxItems': 30, 'description': 'OneBot 消息段数组；每项包含 type 和按消息类型变化的 data，例如 type=text 时 data.text 为文字'}}, 'required': [], 'additionalProperties': False},
                   self.send)
+        self.tool('qq_send_voice', '将文字用框架音色合成为 QQ 语音并发送。target 与 qq_send 相同；省略音色使用当前主音色，可用 speech_voices 查询音色条目 ID。只发送语音，不额外发送正文；成功后不要重复发送同一内容。',
+                  object_schema({
+                      'text': {**text('要朗读并发送的正文'), 'minLength': 1, 'maxLength': 4000},
+                      'voice_id': text('可选框架音色条目 ID，省略使用当前主音色'),
+                      'target': text('owner、main、private:QQ号、group:群号；省略与 qq_send 相同，使用本轮来源'),
+                  }, ('text',)), self.send_voice)
         self.tool("qq_read", "查询当前 OneBot 协议端的 QQ 资料。按真实 ID 识别人，不用昵称作为身份；params 使用对应 OneBot 接口参数。",
                   {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['get_login_info', 'get_friend_list', 'get_group_list', 'get_group_info', 'get_group_member_list', 'get_group_member_info', 'get_stranger_info'], 'description': '只读 OneBot 动作名称，必须来自枚举'}, 'params': {'type': 'object', 'additionalProperties': True, 'description': '所选 OneBot 动作的原生参数对象，例如 group_id/user_id；按 qq_api 文档填写'}}, 'required': ['action'], 'additionalProperties': False},
                   self.read)
@@ -231,12 +237,33 @@ class Extension(MainSources, ExternalReplies, Plugin):
     async def people_records(self, request):
         return self.runtime.store.list_records("people")
 
-    async def send(self, inv, args) :
-        target = args.get("target") or inv.target
-        if target == "owner":
+    def send_target(self, inv, supplied=None):
+        target = supplied or inv.target
+        if target == 'owner':
             target = self.client.owner_target()
-        elif target == "main":
-            target = self.default_main_target(inv if not args.get("target") else None)
+        elif target == 'main':
+            target = self.default_main_target(inv if not supplied else None)
+        return target
+
+    async def send_voice(self, inv, args):
+        import asyncio
+        from sakubot.speech import publish_audio
+        from sakubot.artifacts import media_url
+
+        target = self.send_target(inv, args.get('target'))
+        OneBot.target_params(target)
+        if not self.client.online.is_set():
+            raise ValueError('QQ 未连接，未进行语音合成')
+        rendered = await self.synthesize_speech(inv, args['text'], voice_id=args.get('voice_id', ''))
+        artifact = await asyncio.to_thread(publish_audio, self, rendered['audio'], 'speech.' + rendered['format'])
+        # qq_send records the spoken text for history/deduplication; its explicit
+        # record segment takes precedence over text in the OneBot send payload.
+        result = await self.send(inv, {'target':target, 'text':args['text'],
+            'segments':[{'type':'record', 'data':{'file':media_url(artifact['url'])}}]})
+        return {'target':target, 'voice_id':rendered['voice_id'], 'result':result}
+
+    async def send(self, inv, args):
+        target = self.send_target(inv, args.get('target'))
         segments = args.get("segments")
         content = args.get("text", "")
         if not content.strip() and not segments:

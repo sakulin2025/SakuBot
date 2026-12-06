@@ -1,0 +1,33 @@
+"""Management field declarations shared by the built-in MCP console."""
+FIELDS = [
+    {'key': 'id', 'label': '服务器 ID', 'immutable': True},
+    {'key': 'name', 'label': '名称', 'required': True},
+    {'key': 'enabled', 'label': '启用连接', 'type': 'boolean', 'default': False},
+    {'key': 'transport', 'label': '传输方式', 'type': 'select', 'default': 'streamable-http',
+     'options': [{'value': 'streamable-http', 'label': 'Streamable HTTP'}, {'value': 'stdio', 'label': 'stdio'}]},
+    {'key': 'url', 'label': 'HTTP 地址'},
+    {'key': 'headers_json', 'label': '请求头 · JSON', 'type': 'secret', 'placeholder': '留空保留，{} 清空'},
+    {'key': 'command', 'label': 'stdio 命令'},
+    {'key': 'args_json', 'label': '命令参数 · JSON 数组', 'type': 'text', 'default': '[]'},
+    {'key': 'cwd', 'label': '容器内工作目录'},
+    {'key': 'env_json', 'label': '环境变量 · JSON', 'type': 'secret', 'placeholder': '留空保留，{} 清空'},
+    {'key': 'allowed_agents', 'label': '允许的 Agent · 每行一个 ID，* 为全部', 'type': 'text', 'default': '*'},
+    {'key': 'tools', 'label': '允许的工具 · 每行一个原始名称，* 为全部', 'type': 'text', 'default': '*'},
+    {'key': 'connect_timeout', 'label': '连接超时 · 秒', 'type': 'number', 'default': 30, 'min': 1, 'max': 86400},
+    {'key': 'call_timeout', 'label': '调用超时 · 秒', 'type': 'number', 'default': 120, 'min': 1, 'max': 86400},
+    {'key': 'refresh_interval', 'label': '工具刷新间隔 · 秒', 'type': 'number', 'default': 60, 'min': 1, 'max': 86400},
+]
+SECTIONS = [
+    {'id': 'servers', 'label': '服务器', 'kind': 'table', 'key': 'id', 'create': True, 'edit': True, 'remove': True,
+     'fields': FIELDS,
+     'columns': [{'key': 'name', 'label': '名称'}, {'key': 'transport', 'label': '传输'}, {'key': 'ownership', 'label': '来源'},
+                 {'key': 'enabled', 'label': '启用', 'type': 'boolean'}, {'key': 'status', 'label': '状态'},
+                 {'key': 'tool_count', 'label': '工具数'}, {'key': 'progress', 'label': '进度'}, {'key': 'error', 'label': '错误'}],
+     'row_commands': [{'id': 'toggle', 'label': '启用/停用'}, {'id': 'reconnect', 'label': '重新连接'},
+                      {'id': 'refresh', 'label': '刷新工具'}]},
+    {'id': 'tools', 'label': '工具', 'kind': 'table', 'key': 'id',
+     'columns': [{'key': 'name', 'label': '工具'}, {'key': 'server', 'label': '服务器'},
+                 {'key': 'alias', 'label': '调用名称'}, {'key': 'enabled', 'label': '启用', 'type': 'boolean'},
+                 {'key': 'description', 'label': '描述'}],
+     'row_commands': [{'id': 'toggle', 'label': '启用/停用'}]},
+]

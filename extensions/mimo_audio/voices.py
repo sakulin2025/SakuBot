@@ -1,6 +1,5 @@
-"""Private, owner-scoped reference audio for reusable cloned voices."""
+"""Plugin-private reference audio for reusable cloned voices."""
 
-import hashlib
 import json
 import os
 import re
@@ -34,18 +33,16 @@ class VoiceStore:
     def __init__(self, plugin):
         self.root = plugin.data_dir / 'speech-voices'
 
-    def _owner_dir(self, owner):
-        if not isinstance(owner, str) or not owner:
-            raise ValueError('缺少克隆音色的所属 Agent')
-        folder = self.root / hashlib.sha256(owner.encode('utf-8')).hexdigest()
+    def _directory(self):
+        folder = self.root / 'global'
         if self.root.is_symlink() or folder.is_symlink():
             raise ValueError('克隆音色存储目录无效')
         return folder
 
-    def _folder(self, owner, voice_id):
+    def _folder(self, voice_id):
         if not isinstance(voice_id, str) or not VOICE_ID.fullmatch(voice_id):
             raise ValueError('克隆音色 ID 无效')
-        folder = self._owner_dir(owner) / voice_id
+        folder = self._directory() / voice_id
         if folder.is_symlink() or not folder.is_dir():
             raise ValueError('克隆音色不存在')
         return folder
@@ -65,8 +62,8 @@ class VoiceStore:
         except (OSError, KeyError, TypeError, ValueError):
             raise ValueError('克隆音色记录无法读取') from None
 
-    def list(self, owner):
-        folder = self._owner_dir(owner)
+    def list(self):
+        folder = self._directory()
         try:
             items = list(folder.iterdir())
         except FileNotFoundError:
@@ -82,14 +79,14 @@ class VoiceStore:
                     continue
         return sorted(profiles, key=lambda item: (item['name'].casefold(), item['id']))
 
-    def create(self, owner, name, provider_id, audio):
+    def create(self, name, provider_id, audio):
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
             raise ValueError('克隆音色名称须为 1–100 字符')
         if not isinstance(provider_id, str) or not PROVIDER_ID.fullmatch(provider_id):
             raise ValueError('克隆音色的供应商 ID 无效')
         if not isinstance(audio, bytes) or not audio:
             raise ValueError('参考音频为空')
-        folder = self._owner_dir(owner)
+        folder = self._directory()
         voice_id = 'voice-' + uuid.uuid4().hex
         profile = {'id': voice_id, 'name': name.strip(), 'provider_id': provider_id}
         try:
@@ -105,18 +102,18 @@ class VoiceStore:
             raise ValueError('无法保存克隆音色') from None
         return profile
 
-    def get(self, owner, voice_id):
-        return self._profile(self._folder(owner, voice_id))
+    def get(self, voice_id):
+        return self._profile(self._folder(voice_id))
 
-    def read(self, owner, voice_id):
-        sample = self._folder(owner, voice_id) / 'sample'
+    def read(self, voice_id):
+        sample = self._folder(voice_id) / 'sample'
         try:
             return _read_private(sample)
         except OSError:
             raise ValueError('参考音频无法读取') from None
 
-    def delete(self, owner, voice_id):
-        folder = self._folder(owner, voice_id)
+    def delete(self, voice_id):
+        folder = self._folder(voice_id)
         try:
             with TemporaryDirectory(prefix='.delete-', dir=folder.parent) as staging:
                 folder.rename(Path(staging) / 'voice')

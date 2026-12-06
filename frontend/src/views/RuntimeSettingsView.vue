@@ -16,6 +16,9 @@ const values = reactive({
   compression_notice: '稍等，脑子太乱了，给我点时间让我整理一下思绪',
   compression_enabled: true,
   threshold: 80,
+  idle_threshold: 40,
+  compression_idle_min_minutes: 60,
+  compression_idle_max_minutes: 90,
 })
 const capabilityNames: Record<string, string> = {
   text: '文字',
@@ -132,6 +135,9 @@ watch(
       compression_notice: config.compression_notice,
       compression_enabled: config.compression_enabled,
       threshold: config.compression_threshold * 100,
+      idle_threshold: (config.compression_idle_threshold ?? 0.4) * 100,
+      compression_idle_min_minutes: config.compression_idle_min_minutes ?? 60,
+      compression_idle_max_minutes: config.compression_idle_max_minutes ?? 90,
     })
   },
   { immediate: true },
@@ -139,6 +145,10 @@ watch(
 async function save() {
   if (saving.value || (!dirty.value && !routingDirty.value)) return
   error.value = ''
+  if (values.compression_idle_min_minutes > values.compression_idle_max_minutes) {
+    error.value = '最短闲时不能大于最长闲时'
+    return
+  }
   saving.value = true
   try {
     if (dirty.value) {
@@ -152,6 +162,9 @@ async function save() {
         compression_notice: values.compression_notice,
         compression_enabled: values.compression_enabled,
         compression_threshold: values.threshold / 100,
+        compression_idle_threshold: values.idle_threshold / 100,
+        compression_idle_min_minutes: values.compression_idle_min_minutes,
+        compression_idle_max_minutes: values.compression_idle_max_minutes,
         ...(routingDirty.value ? { conversation: { ...routing, targets: [...routing.targets] } } : {}),
       })
     } else {
@@ -281,7 +294,7 @@ async function changeToken() {
             <SFormItem label="压缩提示消息" for="compression-notice">
               <STextarea id="compression-notice" v-model="values.compression_notice" rows="3" maxlength="2000" />
             </SFormItem>
-            <SFormItem label="上下文压缩触发比例 (%)" for="compression-threshold">
+            <SFormItem label="常规压缩触发比例 (%)" for="compression-threshold">
               <SInput
                 id="compression-threshold"
                 v-model.number="values.threshold"
@@ -293,6 +306,20 @@ async function changeToken() {
                 :disabled="!values.compression_enabled"
               />
             </SFormItem>
+            <SFormItem label="闲时压缩触发比例 (%)" for="idle-compression-threshold">
+              <SInput id="idle-compression-threshold" v-model.number="values.idle_threshold"
+                type="number" min="10" max="95" step="1" required :disabled="!values.compression_enabled" />
+            </SFormItem>
+            <div class="form-row">
+              <SFormItem label="最短闲时（分钟）" for="idle-compression-min">
+                <SInput id="idle-compression-min" v-model.number="values.compression_idle_min_minutes"
+                  type="number" min="1" max="1440" step="any" required :disabled="!values.compression_enabled" />
+              </SFormItem>
+              <SFormItem label="最长闲时（分钟）" for="idle-compression-max">
+                <SInput id="idle-compression-max" v-model.number="values.compression_idle_max_minutes"
+                  type="number" min="1" max="1440" step="any" required :disabled="!values.compression_enabled" />
+              </SFormItem>
+            </div>
           </div>
         </SCard>
       </div>

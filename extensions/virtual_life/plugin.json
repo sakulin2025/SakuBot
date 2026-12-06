@@ -1,7 +1,7 @@
 {
   "name": "virtual_life",
   "label": "虚拟人生",
-  "version": "3.0.4",
+  "version": "3.1.0",
   "icon": "persona",
   "settings": {
     "fields": [
@@ -50,6 +50,14 @@
         "default": "23:00",
         "required": true,
         "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+      },
+      {
+        "key": "main_idle_minutes",
+        "label": "主会话结束后等待（分钟）",
+        "type": "number",
+        "default": 60,
+        "min": 0,
+        "max": 1440
       },
       {
         "key": "interval_min_minutes",

@@ -60,7 +60,7 @@ async def headers(request, call_next):
     response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'"
     if request.url.path.startswith("/extensions/"):
         response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'self'"
-    if request.url.path.startswith(("/api/", "/hooks/")):
+    if request.url.path.startswith(("/api/", "/hooks/", "/endpoints/")):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -250,8 +250,14 @@ async def deliveries():
 
 register_model_api(app, authorize, config, store, runtime, config_lock, apply_config)
 register_speech_api(app, authorize, config, store, runtime)
+from .tts_voice_api import register_tts_voice_api
+register_tts_voice_api(app, authorize, runtime)
 
 register_console_api(app, authorize, config, store, runtime, config_lock)
+from .apis.api import register as register_service_api
+register_service_api(app, authorize, runtime)
+from .mcp_client.api import register as register_mcp_api
+register_mcp_api(app, authorize, runtime)
 
 register_agent_api(app, authorize, config, store, runtime, config_lock)
 

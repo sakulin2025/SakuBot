@@ -15,7 +15,7 @@ COPY extensions/alist_manage/ /preinstalled/alist_manage/
 COPY extensions/ha_control/ /preinstalled/ha_control/
 COPY extensions/minecraft_status/ /preinstalled/minecraft_status/
 COPY extensions/virtual_life/ /preinstalled/virtual_life/
-RUN npm run build
+RUN npx vite build && node build-plugins.mjs
 RUN node build-plugins.mjs /preinstalled
 
 FROM ${RUNTIME_NODE_IMAGE} AS runtime_node

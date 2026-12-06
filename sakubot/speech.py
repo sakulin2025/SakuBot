@@ -212,30 +212,22 @@ def select_model(runtime, invocation, kind, identifier=''):
 
 
 def default_tts_model(runtime, invocation):
-    models = available_models(runtime, None, 'tts')
-    identifier = runtime.config.settings.tts_model_id
-    if identifier:
-        models = [entry for entry in models if entry[1].id == identifier]
-        if not models:
-            raise ValueError('默认 TTS 模型不可用，请在模型库检查模型或重新选择默认 TTS')
-    elif not models:
-        raise ValueError('没有可用的 TTS 模型，请在模型库启用一个语音合成模型')
-    elif len(models) > 1:
-        raise ValueError('有多个可用的 TTS 模型，请在模型库选择默认 TTS')
-    provider, model = models[0]
-    problem = model_issue(runtime, provider, model, 'tts', invocation)
-    if problem:
-        raise ValueError(problem)
-    return provider, model
+    from .tts_voices import get
+    identifier = get(runtime)['model_id']
+    if not identifier:
+        raise ValueError('主音色尚未配置')
+    return select_model(runtime, invocation, 'tts', identifier)
 
 
-async def run(runtime, invocation, provider, model, kind, *inputs):
+async def run(runtime, invocation, provider, model, kind, *inputs, voice_id=None):
     problem = model_issue(runtime, provider, model, kind, invocation)
     if problem:
         raise ValueError(problem)
     owner = runtime.config.managed_owners.get(model.id)
     if owner:
-        task = asyncio.create_task(runtime.registry.speech_handlers[owner][kind](invocation, provider, model, *inputs))
+        handler = runtime.registry.speech_handlers[owner][kind]
+        kwargs = {'voice_id': voice_id} if kind == 'tts' and voice_id is not None else {}
+        task = asyncio.create_task(handler(invocation, provider, model, *inputs, **kwargs))
         pending = runtime.registry.inflight.setdefault(owner, set())
         pending.add(task)
         try:
@@ -247,6 +239,8 @@ async def run(runtime, invocation, provider, model, kind, *inputs):
         finally:
             pending.discard(task)
     adapter = synthesize if kind == 'tts' else transcribe
+    if kind == 'tts' and voice_id is not None:
+        model = model.model_copy(update={'speech': model.speech.model_copy(update={'voice':voice_id})})
     value = await adapter(runtime.model.client, provider, model, *inputs)
     if kind == 'tts':
         audio, _ = value

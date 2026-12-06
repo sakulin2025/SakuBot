@@ -320,6 +320,36 @@ class SSHDevices:
             client_factory=asyncssh.SSHClient if pinned else FirstConnection,
             connect_timeout=10, keepalive_interval=30, keepalive_count_max=3)
 
+    async def open_device(self, reference):
+        """Authenticate a device without creating an interactive terminal/session record."""
+        device = dict(self.device(reference))
+        target = json.dumps([device['address'], device['port']])
+        signature = hashlib.sha256(json.dumps([device['address'], device['port'], device['username']]).encode()).hexdigest()
+        ssh = None
+        try:
+            if target not in self.pins:
+                async with self.pin_locks.setdefault(target, asyncio.Lock()):
+                    if target not in self.pins:
+                        ssh = await self.handshake(device, None)
+                        self.pins[target] = ssh.get_server_host_key().export_public_key().decode().strip()
+                        try:
+                            write_json(self.pins_path, self.pins)
+                        except BaseException:
+                            self.pins.pop(target, None)
+                            raise
+            if ssh is None:
+                ssh = await self.handshake(device, self.pins[target])
+            current = self.devices.get(device['id'])
+            if current is None or any(current[key] != device[key] for key in ('address', 'port', 'username')):
+                raise PluginError('认证期间设备已被修改或移除，请重新选择设备。')
+            return ssh, signature
+        except BaseException:
+            if ssh:
+                ssh.close()
+                with contextlib.suppress(asyncssh.Error, OSError, asyncio.TimeoutError):
+                    await asyncio.wait_for(ssh.wait_closed(), 5)
+            raise
+
     async def connect(self, record, connection):
         if record["id"] not in self.sessions:
             raise PluginError("该会话已删除，请重新建立连接。")
@@ -331,27 +361,11 @@ class SSHDevices:
         if connection.ssh and not connection.ssh.is_closed() and connection.signature == signature and not expired:
             return
         await self.close(connection)
-        ssh = None
-        if target not in self.pins:
-            async with self.pin_locks.setdefault(target, asyncio.Lock()):
-                if target not in self.pins:
-                    ssh = await self.handshake(device, None)
-                    self.pins[target] = ssh.get_server_host_key().export_public_key().decode().strip()
-                    try:
-                        write_json(self.pins_path, self.pins)
-                    except BaseException:
-                        self.pins.pop(target, None)
-                        ssh.close()
-                        await ssh.wait_closed()
-                        raise
-        if ssh is None:
-            ssh = await self.handshake(device, self.pins[target])
-        current_device = self.devices.get(record["device_id"])
-        if record["id"] not in self.sessions or current_device is None or any(
-                current_device[k] != device[k] for k in ("address", "username", "port")):
+        ssh, signature = await self.open_device(device['id'])
+        if record['id'] not in self.sessions:
             ssh.close()
             await ssh.wait_closed()
-            raise PluginError("连接期间设备或会话已被修改或移除，请重新选择设备建立连接。")
+            raise PluginError('该会话已删除，请重新建立连接。')
         connection.ssh, connection.signature = ssh, signature
         connection.cwd = record.get("cwd", "")
         connection.last_used = time.monotonic()

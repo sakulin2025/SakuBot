@@ -34,17 +34,8 @@ class Configuration:
         provider_ids = {provider.id for provider in settings.providers}
         if any(model.provider_id not in provider_ids for model in model_catalog.managed_models.values()):
             raise ValueError('供应商仍被插件管控的模型使用，请先调整插件设置')
-        if settings.tts_model_id and settings.tts_model_id != previous.tts_model_id:
-            from ..speech import model_issue
-            entries = [*settings.models, *model_catalog.managed_models.values()]
-            tts = next((item for item in entries if item.id == settings.tts_model_id
-                        and item.enabled and item.capabilities.tts), None)
-            if not tts:
-                raise ValueError('请选择已启用的 TTS 模型')
-            provider = next((item for item in settings.providers if item.id == tts.provider_id), None)
-            problem = model_issue(self.runtime, provider, tts, 'tts')
-            if problem:
-                raise ValueError(problem)
+        if settings.tts_model_id != previous.tts_model_id:
+            raise ValueError('请通过音色管理修改主音色')
         self.runtime.personas.get(settings.main_persona_id)
         before, after = set(previous.plugins), set(settings.plugins)
         enabling, disabling = sorted(after - before), sorted(before - after)
@@ -80,6 +71,7 @@ class Configuration:
                 raise
             raise ValueError('插件配置未能应用（'+type(exc).__name__+'），已恢复原配置') from None
         self.runtime.agents.changed()
+        self.runtime.idle_compression.wake_arrived()
         if not self.runtime.current_run:
             await self.runtime.sync_main_worker()
         self.runtime.live.publish('conversation.settings', **settings.conversation.model_dump())

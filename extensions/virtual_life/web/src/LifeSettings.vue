@@ -17,11 +17,11 @@ const conditionsDirty = computed(() => !!conditions.value && JSON.stringify(cond
 const dirty = computed(() => configDirty.value || conditionsDirty.value)
 
 function editable(config: LifeConfig) {
-  const { wake_mode, autonomous_enabled, interval_min_minutes, interval_max_minutes, daily_limit,
+  const { wake_mode, autonomous_enabled, main_idle_minutes, interval_min_minutes, interval_max_minutes, daily_limit,
     sleep_start, sleep_end, reflection_time, default_prompt,
     loneliness_rate, loneliness_relief, loneliness_threshold, loneliness_prompt,
     energy_cost, energy_recovery_per_hour } = config
-  return { wake_mode, autonomous_enabled, interval_min_minutes, interval_max_minutes, daily_limit,
+  return { wake_mode, autonomous_enabled, main_idle_minutes, interval_min_minutes, interval_max_minutes, daily_limit,
     sleep_start, sleep_end, reflection_time, default_prompt,
     loneliness_rate, loneliness_relief, loneliness_threshold, loneliness_prompt,
     energy_cost, energy_recovery_per_hour }
@@ -102,6 +102,10 @@ async function save() {
           <label>
             <span>每日上限</span>
             <SInput v-model.number="draft.daily_limit" type="number" min="1" max="48" step="any" required />
+          </label>
+          <label>
+            <span>主会话结束后等待（分钟）</span>
+            <SInput v-model.number="draft.main_idle_minutes" type="number" min="0" max="1440" step="any" required />
           </label>
           <label>
             <span>最小活动间隔（分钟）</span>

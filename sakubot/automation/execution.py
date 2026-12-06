@@ -140,7 +140,8 @@ class Executor:
                     wake_details=packet.get('wake_details', ''),
                     send_result_to_source=packet.get('send_result_to_source', True),
                     meta={'script_id': row['script_id'], 'script_run_id': row['id'],
-                          'script_chain': payload.get('chain', []), 'script_data': packet.get('data')})
+                          'script_chain': payload.get('chain', []), 'script_data': packet.get('data'),
+                          'trigger_event': payload['event']})
             return await self.runtime.emit('notify','scripts',content,target='main',
                 send_result_to_source=packet.get('send_result_to_source',True),include_context=packet.get('include_context',False))
         if op!='call':

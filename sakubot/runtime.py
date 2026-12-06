@@ -8,7 +8,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from .model import Model
-from .plugin import Invocation, Registry, temporary_messages
+from .plugin import Invocation, Registry, ToolResultError, temporary_messages
 from .injections import injection, ordered
 from .context_rows import context_row, describe, requirement, transient_row
 from .wake_messages import event_rows
@@ -30,6 +30,8 @@ from .automation.service import Scripts
 from .control import Control
 from .failed_requests import FailedRequests
 from .status_metrics import StatusMetrics
+from .main_activity import MainActivity
+from .idle_compression import IdleCompression
 
 
 class Runtime:
@@ -46,11 +48,15 @@ class Runtime:
         self.store.on_log = lambda row: self.live.publish('activity', activity=row) if row['run_id'] else None
         self.workspace = Workspace(config.root / 'workspace', store)
         self.skills = Skills(self)
+        from .mcp_client import MCPClientService
+        self.mcp = MCPClientService(self)
         from .calendar import CalendarService
         self.calendar = CalendarService(self)
         self.scripts = Scripts(self)
         from .states import States
         self.states = States(self)
+        from .apis import APIService
+        self.apis = APIService(self)
         from .affect import AffectService
         self.affect = AffectService(self)
         self.agents = Agents(self)
@@ -71,29 +77,41 @@ class Runtime:
         self.control = Control(self)
         self.metrics=StatusMetrics(self)
         self.request_prefix = RequestPrefixDiagnostics()
+        self.main_activity = MainActivity(self)
+        self.idle_compression = IdleCompression(self)
 
     async def start(self, strict=False):
         self.states.pause_events()
+        self.main_activity.recover()
         self.agents.reset()
         self.agent_slots = asyncio.Semaphore(self.config.settings.agent_concurrency)
         self.registry = Registry()
         self.model = Model(self.config.settings)
+        self.apis.catalog.managed.clear()
+        self.apis.catalog.legacy.clear()
+        self.apis.catalog.reindex()
         self.metrics.seed()
         try:
             from .preinstalled import bootstrap
             bootstrap(self.config, self.store)
+            self.registry.tool_sources[self.mcp.id] = "MCP"
             await self.registry.load(self)
+            from .tts_voices import catalog
+            catalog(self)
             await self.registry.start()
+            await self.mcp.start()
             self.states.establish_baseline()
             self.sources_started = True
             self.scripts.start()
             from .artifacts import cleanup_loop
             self.jobs = [asyncio.create_task(self.deliveries.worker(), name="notifications"), asyncio.create_task(cleanup_loop(self.config.root), name="artifact-cleanup")]
+            self.jobs.append(asyncio.create_task(self.idle_compression.run(), name='idle-compression'))
             await self.sync_main_worker()
             self.error = ""
             self.store.log("info", "runtime", "runtime.started", data={"enabled": self.config.settings.enabled})
         except Exception as exc:
             self.states.pause_events()
+            await self.mcp.stop()
             await self.registry.stop()
             self.error = "插件加载失败（" + type(exc).__name__ + "），Agent 已暂停，可在设置页修复"
             self.store.log("error", "runtime", "runtime.failed", data={"error": type(exc).__name__})
@@ -123,6 +141,7 @@ class Runtime:
         self.model.settings = settings
         await self.sync_main_worker()
         self.agents.changed()
+        self.idle_compression.notify()
         self.store.log("info", "agents", "main.enabled" if enabled else "main.disabled")
 
     async def stop_main_run(self, run_id):
@@ -174,6 +193,7 @@ class Runtime:
         return {'ok': True}
 
     async def stop(self):
+        self.apis.requests.interrupt(None, '框架正在停止')
         await self.control.stop()
         if self.main_job is not None:
             self.main_job.cancel()
@@ -187,6 +207,7 @@ class Runtime:
         self.jobs = []
         await self.scripts.stop()
         await self.conversation.stop()
+        await self.mcp.stop()
         await self.registry.stop()
         await self.workspace.shell_runner.stop()
         self.agents.reset()
@@ -255,6 +276,8 @@ class Runtime:
             meta.update(insertion_metadata(self, source, target, meta, insertion))
         row = self.store.event(kind, source, content, actor=actor, label=label, target=target,
             meta=meta, uid=uid, priority=priority, expires=expires)
+        if kind == 'wake' and target == 'main':
+            self.idle_compression.wake_arrived()
         self.changed.set()
         if kind == 'wake':
             self.store.log('info', source, 'event.queued', data={'event_id': row['id'], 'target': target})
@@ -270,6 +293,7 @@ class Runtime:
         if changed:
             self.store.log('info', row['source'], 'event.cancelled', data={'event_id': row['id'], 'uid': row['uid']})
             self.live.publish('event.cancelled', event_id=row['id'], uid=row['uid'])
+            self.idle_compression.notify()
         return {'id': row['id'], 'uid': row['uid'], 'cancelled': bool(changed), 'status': status}
 
     async def deliver_reply(self, invocation, result):
@@ -610,6 +634,8 @@ class Runtime:
                     function = call["function"]
                     result = await self.registry.call(function["name"], function["arguments"], inv, rejection=rejection)
                     content = encode(result)
+                except ToolResultError as exc:
+                    content = encode(exc.result)
                 except Exception as exc:
                     # Tool validation and deliberate ValueErrors may be displayed; never leak remote exception headers.
                     content = encode({"error": str(exc)[:500] if isinstance(exc, (ValueError, RuntimeError)) else type(exc).__name__,
@@ -663,6 +689,9 @@ class Runtime:
 
     async def worker(self):
         while True:
+            if ((self.current_run or {}).get('compression_trigger') == 'idle'
+                    and self.main_activity.has_pending()):
+                self.idle_compression.wake_arrived()
             if not self.config.settings.ready() or self.control.quiescing() or (self.current_run and self.current_run.get('kind') == 'compression'):
                 await asyncio.sleep(.25)
                 continue
@@ -689,7 +718,11 @@ class Runtime:
             install_message_tools(self, inv)
             inv.metadata['reply_target'] = reply_target
             self.store.log("info", "agent", "agent.started", run_id=run_id, data={"event_id": event["id"], "agent_id": "main"})
+            started_at = self.current_run['started']
+            status, error = 'failed', ''
+            self.main_activity.begin(run_id, started_at)
             try:
+                await inv.instance.dispatch("started", {"run_id": run_id, "started_at": started_at, "invocation": inv})
                 self.prepare_agent(inv)
                 messages = self.failed_requests.restore(event, inv)
                 if messages is None:
@@ -697,7 +730,6 @@ class Runtime:
                     event = activate(self, event, inv)
                     inv.metadata['wake_events'][0] = copy.deepcopy(event)
                 self.conversation.process("run.started", run_id=run_id, event_id=event["id"], agent_id="main")
-                await inv.instance.dispatch("started", {"run_id": run_id, "invocation": inv})
                 if messages is None:
                     messages = self.prompt(event, inv)
                     await self.collect_wake_context(inv)
@@ -717,8 +749,10 @@ class Runtime:
                 self.error = ""
                 self.store.log("info", "agent", "agent.completed", run_id=run_id)
                 self.conversation.process("run.completed", run_id=run_id, event_id=event["id"], agent_id="main")
+                status = 'done'
             except BaseException as exc:
                 interrupted = isinstance(exc, asyncio.CancelledError)
+                status = 'interrupted' if interrupted else 'failed'
                 error = "运行被中断，远端操作可能已执行" if interrupted else (
                     str(exc)[:500] if isinstance(exc, (RuntimeError, ValueError)) else type(exc).__name__)
                 for event_id in [event['id'], *inv.metadata.get('absorbed_events', [])]:
@@ -740,7 +774,14 @@ class Runtime:
                 if interrupted:
                     raise
             finally:
+                finished_at = time.time()
+                self.store.execute('UPDATE runs SET finished=? WHERE id=?', (finished_at, run_id))
                 self.current_run = None
+                self.main_activity.finish(run_id, status, finished_at)
+                await inv.instance.dispatch('finished', {
+                    'run_id': run_id, 'started_at': started_at, 'finished_at': finished_at,
+                    'status': status, 'error': error, 'invocation': inv,
+                })
 
     def main_context_usage(self):
         return self.metrics.context_usage()
@@ -751,6 +792,8 @@ class Runtime:
                 "registry_revision": self.registry.revision, "agents_revision": self.agents.revision,
                 "main_session": "main",
                 "main_context_usage": self.main_context_usage(),
+                "main_activity": self.main_activity.snapshot(),
+                "idle_compression": dict(self.idle_compression.record),
                 "running": {key:value for key,value in self.current_run.items() if not key.startswith('_')} if self.current_run else None, "error": self.error,
                 "agent_states": {key:{"busy":value.busy,"resetting":value.resetting} for key,value in self.agents.instances.items()},
                 "plugin_states":availability,
@@ -763,6 +806,6 @@ class Runtime:
         _, model = self.config.settings.selected_model(model_id=profile["effective_model_id"])
         invocation = Invocation("catalog", self.main_target(),
             agent_id=agent_id, persona_id=profile["effective_persona_id"], instance=self.agents.get(agent_id))
-        return [{"name": tool.name, "plugin_id": tool.plugin_id, "source_label": "系统" if required(tool.plugin_id) else tool.plugin_id, "description": tool.description,
+        return [{"name": tool.name, "plugin_id": tool.plugin_id, "source_label": self.registry.tool_sources.get(tool.plugin_id) or ("系统" if required(tool.plugin_id) else tool.plugin_id), "description": tool.description,
             "parameters": tool.parameters, "available": bool(model and model.capabilities.tools)}
             for tool in self.registry.available(invocation)]

@@ -18,7 +18,7 @@ class StatusMetrics:
             trace=json.loads(row['trace'])
             _,model=self.runtime.config.settings.selected_model()
             if not model or trace.get('model_id')!=model.id:return
-            if trace.get('manual_compression') and trace.get('context_after') is not None:
+            if (trace.get('manual_compression') or trace.get('context_maintenance')) and trace.get('context_after') is not None:
                 used,estimated=trace['context_after'],True
             else:
                 usage=(trace.get('usage') or [{}])[-1]

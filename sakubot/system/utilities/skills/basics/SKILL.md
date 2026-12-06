@@ -18,8 +18,8 @@ description: 查询时间、计算数值、解读图片、转写语音或合成�
 
 - `speech_transcribe(audio)` 转写 WAV 或 MP3。传工作空间相对路径或框架附件 URL，返回的 `text` 是识别出的文字。
 - `speech_synthesize(text)` 将 1–4000 字符的正文合成为可播放附件。需要发送时，可调用 `message_send(parts=[{"type": "audio", "url": result["url"], "name": result["name"]}])`。用 `message_sources` 查看会话源支持的消息类型。
-- 合成默认使用模型库中保存的默认 TTS。没有指定默认模型且全局仅有一个可用 TTS 时自动使用它。识别只有一个可用模型时也可直接调用。用 `speech_models()` 查询候选模型及管理它们的插件。
-- `speech_config(kind, action="get")` 查询当前模型。`set` 接收 `speech_models` 返回的 `id` 作为 `model_id`，`reset` 清除选择。选择仅在本轮唤醒或本次脚本执行中生效。
+- `speech_voices()` 查询框架音色列表及 main_voice_id 主音色选择，每项 is_main 标记当前主音色，managed_by 标记自管理来源。`speech_synthesize(text, voice_id=...)` 显式选择音色；省略使用本轮选择，否则主音色。插件停用或音色缺失时明确报错，不自动换声。
+- `speech_config(kind="tts", action="set", voice_id=...)` 选择本轮音色，reset 恢复主音色。ASR 仍通过 speech_models 查询模型并以 model_id 选择。
 - 音色、朗读方式等插件专属功能，请先查阅对应插件的当前技能说明，再调用其配置工具。
 
 ## 历史归档

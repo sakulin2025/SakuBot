@@ -81,7 +81,7 @@ class LifeCore:
             data.update(day=day, energy=100)
             data['next_activity_at'] = now.timestamp() + self.activity_interval(100)
         if changed or 'energy_recovery_since' not in data:
-            data['energy_recovery_since'] = None if self.state.get('pending') else now.timestamp()
+            data['energy_recovery_since'] = None if self.activity_running() else now.timestamp()
             changed = True
         pending_mood = data['next_mood']
         if pending_mood and pending_mood['day'] <= day:
@@ -105,6 +105,95 @@ class LifeCore:
 
     def activity_interval(self, energy):
         return delay_seconds(self.config['interval_min_minutes'], self.config['interval_max_minutes'], energy)
+
+    def activity_running(self):
+        pending = self.state.get('pending')
+        return bool(pending and (pending.get('execution_started_at') or 'accounting_version' not in pending))
+
+    def automatic_pause(self, now=None):
+        now = time.time() if now is None else now
+        activity = self.runtime.main_activity.snapshot()
+        current = self.runtime.current_run
+        if activity['active_run_id'] or current:
+            reason = '上下文整理中' if current and current.get('kind') == 'compression' else '主会话运行中'
+            return {'paused': True, 'pause_reason': reason, 'resume_at': None}
+        resume = self.runtime.main_activity.resume_at(self.config['main_idle_minutes'])
+        if self.runtime.main_activity.has_pending():
+            return {'paused': True, 'pause_reason': '主会话待处理', 'resume_at': resume}
+        paused = resume is not None and now < resume
+        return {'paused': paused, 'pause_reason': '主会话结束后等待' if paused else '', 'resume_at': resume}
+
+    def on_main_started(self, event):
+        pending = self.state.get('pending')
+        if self.activity_matches(event['invocation'], pending):
+            self.begin_pending_activity(pending, datetime.now(ZONE))
+            return
+        self.suspend_automatic()
+
+    def on_main_finished(self, event):
+        self.sync_routine(datetime.now(ZONE))
+
+    def suspend_automatic(self):
+        pending = self.state.get('pending')
+        if not pending or pending['kind'] != 'free' or pending['source'] != 'autonomous':
+            return
+        if pending['mode'] == 'normal':
+            if not self.cancel_wake(pending['uid'])['cancelled']:
+                return
+            if 'accounting_version' not in pending:
+                self.refund_legacy_queue(pending)
+        else:
+            if pending.get('execution_started_at'):
+                return
+            if self._activity_job and not self._activity_job.done():
+                self._activity_job.cancel()
+        self.finish(pending, 'cancelled')
+
+    def refund_legacy_queue(self, pending):
+        """Only old, confirmed-pending normal wakes were charged on enqueue."""
+        now = datetime.now(ZONE)
+        data = self.sync_routine(now)
+        if data['day'] == pending['day']:
+            data['energy'] = min(100, self.energy(now, data) + self.config['energy_cost'])
+            data['energy_recovery_since'] = now.timestamp()
+            data['next_activity_at'] = min(data['next_activity_at'], pending['started'])
+            self.state.set('routine', data)
+        key = 'day:' + pending['day']
+        self.state.set(key, max(0, self.state.get(key, 0) - 1))
+        plan = pending.get('plan')
+        if plan:
+            rows = self.plan_records()
+            for row in rows:
+                usage = row.get('_usage', {})
+                if row['id'] == plan['id'] and usage.get('day') == pending['day']:
+                    usage['count'] = max(0, usage.get('count', 0) - 1)
+            self.state.set('plans', rows)
+
+    def begin_pending_activity(self, pending, now):
+        current = self.state.get('pending')
+        if not current or current['uid'] != pending['uid'] or current.get('execution_started_at'):
+            return
+        current['execution_started_at'] = now.timestamp()
+        if current.get('accounting_version') == 2 and not current.get('charged'):
+            data = self.sync_routine(now)
+            energy = self.energy(now, data)
+            data.update(energy=energy, energy_recovery_since=None)
+            current['day'] = data['day']
+            if current.get('plan'):
+                self.record_plan_use(current['plan']['id'], now)
+            if current['kind'] == 'reflection':
+                data['reflection_day'] = current['day']
+            else:
+                data['energy'] = max(0, energy - self.config['energy_cost'])
+                if current['source'] == 'autonomous':
+                    key = 'day:' + current['day']
+                    self.state.set(key, self.state.get(key, 0) + 1)
+                data['next_activity_at'] = now.timestamp() + self.activity_interval(data['energy'])
+            self.state.set('routine', data)
+            current['charged'] = True
+        self.consume_plan(current.get('plan'))
+        self.state.set('pending', current)
+        self.sync_routine(now)
 
     def on_main_source_wakes(self, invocation, events):
         now = datetime.now(ZONE)
@@ -153,6 +242,8 @@ class LifeCore:
     async def dispatch(self, now, kind, source, *, goal=''):
         if self.state.get('pending'):
             return False
+        if kind == 'free' and source == 'autonomous' and self.automatic_pause(now.timestamp())['paused']:
+            return False
         wake, _, sleep = routine(now, self.config)
         if now >= sleep:
             return False
@@ -168,7 +259,8 @@ class LifeCore:
             goal = goal or '按你自己的兴趣决定此刻要不要做点什么。'
         uid = 'vl:' + uuid.uuid4().hex
         pending = {'uid': uid, 'day': wake.date().isoformat(), 'mode': mode, 'kind': kind, 'source': source,
-                   'started': now.timestamp(), 'expires': sleep.timestamp(), 'plan': plan}
+                   'started': now.timestamp(), 'expires': sleep.timestamp(), 'plan': plan,
+                   'accounting_version': 2, 'charged': False, 'execution_started_at': None}
         self.state.set('pending', pending)
         self.set_state('activity', 'active')
         try:
@@ -181,27 +273,19 @@ class LifeCore:
         except BaseException:
             self.finish(pending, 'failed')
             raise
-        if plan:
-            self.record_plan_use(plan['id'], now)
-        data.update(energy=energy, energy_recovery_since=None)
-        if kind == 'reflection':
-            data['reflection_day'] = pending['day']
-        else:
-            data['energy'] = max(0, energy - self.config['energy_cost'])
-            if source == 'autonomous':
-                self.state.set('day:' + pending['day'], self.state.get('day:' + pending['day'], 0) + 1)
-            data['next_activity_at'] = now.timestamp() + self.activity_interval(data['energy'])
-        self.state.set('routine', data)
-        self.sync_routine(now)
         return True
 
     async def run_virtual(self, pending, goal):
         outcome = 'done'
         try:
+            if pending['source'] == 'autonomous' and self.automatic_pause()['paused']:
+                outcome = 'cancelled'
+                return
             remaining = pending['expires'] - time.time()
             if remaining <= 0:
                 outcome = 'cancelled'
                 return
+            self.begin_pending_activity(pending, datetime.now(ZONE))
             async with asyncio.timeout(min(remaining, WAKE_TIMEOUT)):
                 await self.virtual_wake(goal, timeout=WAKE_TIMEOUT, visible=pending['kind'] != 'reflection',
                                         metadata={'life_activity': pending['uid']})
@@ -230,6 +314,7 @@ class LifeCore:
         self.state.set('activities', (rows + [row])[-200:])
         self.state.set('pending', None)
         data = self.state.get('routine')
+        data['energy'] = self.energy(datetime.fromtimestamp(row['at'], ZONE), data)
         data['energy_recovery_since'] = row['at']
         self.state.set('routine', data)
         self.set_state('activity', 'idle')
@@ -269,6 +354,7 @@ class LifeCore:
             if data['reflection_day'] != data['day']:
                 await self.dispatch(now, 'reflection', 'schedule')
         elif (now.timestamp() >= data['next_activity_at'] and self.conditions_ok()
+              and not self.automatic_pause(now.timestamp())['paused']
               and self.state.get('day:' + wake.date().isoformat(), 0) < self.config['daily_limit']):
             await self.dispatch(now, 'free', 'autonomous')
 
@@ -301,7 +387,7 @@ class LifeCore:
         if not self.activity_matches(invocation, pending):
             return
         invocation.metadata['_life_wake_active'] = True
-        self.consume_plan(pending.get('plan'))
+        self.begin_pending_activity(pending, datetime.now(ZONE))
 
     async def reflect(self, invocation, args):
         pending = self.state.get('pending')

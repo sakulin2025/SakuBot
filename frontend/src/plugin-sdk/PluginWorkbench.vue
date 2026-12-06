@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
+import { api } from '../api'
 import UiIcon from '../components/UiIcon.vue'
 import WorkbenchField from './WorkbenchField.vue'
 import WorkbenchData from './WorkbenchData.vue'
 import { usePluginHost } from './index'
-const props = defineProps<{ filters?: Record<string, { label: string; field: string; value: string; exclude?: (row: any, data: Record<string, any>) => boolean }> }>()
+const props = defineProps<{ endpoint?: string; pollInterval?: number; notify?: (message: string, error: boolean) => void; navigate?: (path: string) => unknown; filters?: Record<string, { label: string; field: string; value: string; exclude?: (row: any, data: Record<string, any>) => boolean }> }>()
 const host = usePluginHost()
+const toast = (message: string, error = false) => props.notify ? props.notify(message, error) : host.toast(message, error)
+let requestEpoch = 0
+let requestInFlight = false
+const request = (body?: unknown): Promise<any> => props.endpoint
+  ? api(props.endpoint + (body === undefined ? '' : '/actions'), { body })
+  : host.api('manage', body)
 const state = ref<any>({ sections: [], data: {} })
 const tab = ref('')
 const query = ref('')
@@ -43,18 +50,25 @@ function fill(row: any = {}) {
       row[field.key] ?? field.default ?? (field.type === 'boolean' ? false : field.type === 'number' ? 0 : '')
 }
 async function load() {
+  if (requestInFlight) return
+  requestInFlight = true
+  const epoch = ++requestEpoch
   loading.value = true
   try {
-    state.value = await host.api('manage')
+    const response = await request()
+    if (epoch !== requestEpoch || dialog.value || removal.value || busy.value) return
+    state.value = response
     tab.value ||= state.value.sections[0]?.id || ''
     if (section.value.kind === 'form') fill(state.value.data[tab.value])
   } catch (e: any) {
-    host.toast(e.message || '加载失败', true)
+    if (epoch === requestEpoch) toast(e.message || '加载失败', true)
   } finally {
+    requestInFlight = false
     loading.value = false
   }
 }
 function edit(row?: any) {
+  if (row?.editable === false) return
   currentKey.value = row?.[section.value.key || 'id'] || ''
   fill(row || {})
   dialog.value = true
@@ -66,6 +80,7 @@ function select(value: string) {
   if (section.value.kind === 'form') fill(state.value.data[value])
 }
 async function act(action: string, value?: any, key?: string, command?: string) {
+  ++requestEpoch
   busy.value = true
   try {
     const payload =
@@ -79,7 +94,8 @@ async function act(action: string, value?: any, key?: string, command?: string) 
               ]),
           )
         : value || {}
-    const result: any = await host.api('manage', {
+    const result: any = await request({
+      revision: state.value.revision,
       section: tab.value,
       action,
       value: payload,
@@ -92,9 +108,9 @@ async function act(action: string, value?: any, key?: string, command?: string) 
     removal.value = null
     if (section.value.kind === 'form') fill(state.value.data[tab.value])
     if (action === 'command' && result.result != null) output.value = result.result
-    host.toast(action === 'remove' ? '已删除' : action === 'command' ? '已完成' : '已保存')
+    toast(action === 'remove' ? '已删除' : action === 'command' ? '已完成' : '已保存')
   } catch (e: any) {
-    host.toast(e.message || '操作失败', true)
+    toast(e.message || '操作失败', true)
   } finally {
     busy.value = false
   }
@@ -151,12 +167,19 @@ function identity(row: any) {
 async function copyText(text: string, label: string) {
   try {
     await navigator.clipboard.writeText(text)
-    host.toast(label + '已复制')
+    toast(label + '已复制')
   } catch {
-    host.toast('复制失败，请手动选择复制', true)
+    toast('复制失败，请手动选择复制', true)
   }
 }
-onMounted(load)
+let poll: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  void load()
+  if (props.pollInterval) poll = setInterval(() => {
+    if (!loading.value && !busy.value && !dialog.value && !removal.value && !output.value) void load()
+  }, props.pollInterval)
+})
+onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
 </script>
 <template>
   <main class="wb-page">
@@ -166,6 +189,7 @@ onMounted(load)
         新增{{ section.label }}
       </SButton>
     </SPageHeader>
+    <div v-if="state.error" class="form-error">{{ state.error }}</div>
     <div v-if="loading && !state.sections.length" class="wb-skeleton"><div v-for="i in 5" :key="i" /></div>
     <template v-else>
       <STabs :model-value="tab" :items="tabs" @update:model-value="select" />
@@ -312,8 +336,12 @@ onMounted(load)
                         >
                           {{ command.label }}
                         </SButton>
+                        <SButton v-if="row.management_url" variant="text"
+                          @click="props.navigate ? props.navigate(row.management_url) : host.navigate(row.management_url)">
+                          管理
+                        </SButton>
                         <SButton
-                          v-if="section.edit"
+                          v-if="section.edit && row.editable !== false"
                           variant="text"
                           icon="edit"
                           :aria-label="'编辑' + identity(row)"
@@ -322,7 +350,7 @@ onMounted(load)
                           编辑
                         </SButton>
                         <SButton
-                          v-if="section.remove"
+                          v-if="section.remove && row.deletable !== false"
                           variant="text"
                           class="wb-delete"
                           icon="trash"

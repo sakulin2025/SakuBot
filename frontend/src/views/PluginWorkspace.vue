@@ -4,8 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import PluginsView from './PluginsView.vue'
 import SkillsView from './SkillsView.vue'
 import FunctionsView from './FunctionsView.vue'
+import MCPView from './MCPView.vue'
 const route = useRoute(), router = useRouter()
-const tabs = [{value:'plugins',label:'插件'}, {value:'skills',label:'技能'}, {value:'functions',label:'函数'}]
+const tabs = [{value:'plugins',label:'插件'}, {value:'skills',label:'技能'}, {value:'functions',label:'函数'}, {value:'mcp',label:'MCP'}]
 const tab = computed({
   get: () => tabs.some(item => item.value === route.query.tab) ? String(route.query.tab) : 'plugins',
   set: value => { void router.push({path:'/plugins',query:{...route.query,tab:value}}) },
@@ -18,7 +19,8 @@ const tab = computed({
       <div :key="tab">
         <PluginsView v-if="tab === 'plugins'" />
         <SkillsView v-else-if="tab === 'skills'" />
-        <FunctionsView v-else embedded />
+        <FunctionsView v-else-if="tab === 'functions'" embedded />
+        <MCPView v-else />
       </div>
     </Transition>
   </STabs>

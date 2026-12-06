@@ -204,10 +204,13 @@ class Scripts:
                 return {'status': 'skipped', 'active_id': skipped, 'duplicate': True}
         store = self.runtime.store
         pending = store.rows(
-            "SELECT id,status,binding_id FROM automation_runs WHERE script_id=? AND status IN ('queued','running') ORDER BY queued,id",
+            "SELECT id,status,binding_id,input FROM automation_runs WHERE script_id=? AND status IN ('queued','running') ORDER BY queued,id",
             (key,))
-        if binding:
-            matching = [row for row in pending if row['binding_id'] == binding['id']]
+        api_requests = getattr(getattr(self.runtime, 'apis', None), 'requests', None)
+        unique_reply = api_requests and api_requests.unique_event(event)
+        if binding and not unique_reply:
+            matching = [row for row in pending if row['binding_id'] == binding['id']
+                        and not (api_requests and api_requests.unique_event(json.loads(row['input']).get('event')))]
             if matching and script['concurrency'] == 'skip':
                 active_id = matching[0]['id']
                 if uid:

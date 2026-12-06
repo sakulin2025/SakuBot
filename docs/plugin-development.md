@@ -245,6 +245,12 @@ self.remove_agent("writer")
 
 ### 生命周期回调
 
+主会话也使用同一内部监听接口：`main = self.get_agent('main')`，通过 `main.on('started', callback)` 和 `main.on('finished', callback)` 订阅。同步和异步回调均可使用，返回的解绑函数可重复调用，插件卸载自动移除监听。`started` 在实际主运行初始化后、异步处理开始前触发；此时 invocation 的模型快照可能尚未准备。`finished` 在最终回复投递、历史保存、已有成功/失败回调和终态收尾之后触发，主会话运行占用已释放。每个实际运行只触发一次，模型请求结束、工具轮次结束和同轮吸收新消息不表示主会话结束。
+
+两类事件都包含 `agent_id`、`run_id`、`started_at`、`invocation`；`finished` 另有 `finished_at`（Unix 秒）、`status`（`done` / `failed` / `interrupted`）、`error`。非主 Agent 也提供 `finished`，临时副本在通知后销毁；原有 `completed`、`failed`、`cancelled` 保持各自语义。回调应快速返回，不要在其中等待目标 Agent 再次完成运行。
+
+需要在插件重载后读取当前状态时，使用 `self.runtime.main_activity.snapshot()`：`active_run_id`、`started_at`、`last_run_id`、`finished_at`、`status`、`revision`。它只记录真实主会话，排除副本、其他 Agent 和上下文压缩维护；成功、失败和中断均从整轮收尾时重新计时。该状态与闲时压缩期限跨重启保存，运行时状态接口同时提供 `main_activity` 和 `idle_compression` 投影。
+
 新增 `agent.on("messages_absorbed", callback)`；payload 包含 `run_id`、`events`（本批原始事件副本）和 `invocation`。该回调仅表示合入当前运行，不会额外触发 started/completed。插件也可实现 `async def on_messages_absorbed(self, invocation, events)`，仅对当前人格可见的已启用插件调用；每个回调获得独立副本，修改不会改变队列。`invocation.metadata["wake_events"]` 保留本轮启动和吸收的全部事件，便于整轮完成后统一处理。回调失败写入日志，不应自行唤醒主 Agent 形成循环。尚未提交消息恢复后可能再次触发回调，涉及外部副作用时应按事件 ID 做幂等处理。
 
 网页 `POST /api/chat/stop` 接收 `{"run_id":"当前运行 ID"}`，仅停止匹配的当前主运行，保留启用状态及待处理队列；过期 ID 不影响后来运行。网络请求或工具等待会收到取消，已经在远端执行的操作可能继续，结果按未知处理。此操作不是发送一条聊天指令。
@@ -255,7 +261,7 @@ async def on_completed(self, event):
     await self.emit("wake", "分析完成：" + event["result"])
 ```
 
-事件包括 `started`、`model_request`、`tool_call`、`tool_round`、`completed`、`failed`、`cancelled`、`compressed`、`waiting`、`resumed`、`reset`。参数始终含 `agent_id`，其他字段随事件不同：
+事件包括 `started`、`model_request`、`tool_call`、`tool_round`、`completed`、`failed`、`cancelled`、`finished`、`compressed`、`waiting`、`resumed`、`reset`。参数始终含 `agent_id`，其他字段随事件不同：
 
 - 工具：`phase=before/after/error`，以及 `name`、`arguments/result/error`、`invocation`、`run_id`。
 - 完成：`result`、`usage`、`invocation`、`run_id`；协作实例另有 `data`、`instance_id`。
@@ -881,8 +887,34 @@ reply_context用于本轮临时位置与关联资料，不作为普通事件正�
 
 ## 系统状态
 
+框架提供统一动态 API 服务与 `manage_apis(entries)` 插件声明，支持只读目录、事件响应和服务 Key 验权。详见 [动态 API 与 Webhook](dynamic-api.md)。
+
 使用 `self.states.declare/read/update/list` 声明属性与读取跨插件状态。参见 [独立系统状态](system-states.md)。日历不再承担状态存储、状态提供者或状态工具。
 
 ### 主会话来源唤醒
 
 可选钩子 `on_main_source_wakes(invocation, events)` 接收本轮实际准备交给主智能体的主会话来源消息，也包括安全位置吸收的消息。每项有 `id`（事件整数 ID）、`source_id`（来源 ID，网页为 `web-chat`）、`trusted`（框架判定的来源信任值）、`is_owner`（已登录网页或可信 QQ 来源中匹配配置的主人账号）、`at`（Unix 秒）、`text`（用户文字）。定时任务、自动化、外部回应唤醒和旧请求重试不属于此钩子。需要写入持久状态的插件应按事件 ID 去重，耗时的处理放到后台。
+
+
+## 系统音色声明
+
+参见 [系统音色接口](tts-voices.md)。`manage_voices(entries)` 动态声明自管理音色；`synthesize_speech(..., voice_id="")` 省略音色时使用列表中被选为主音色的条目。框架只维护模型和音色 ID，不管理插件专属配置。
+
+
+## QQ 语音快捷发送
+
+`qq_send_voice(text, voice_id="", target="")` 将正文合成为 QQ 语音后发送。音色使用 `speech_voices` 返回的框架条目 ID；省略使用当前主音色。目标与 `qq_send` 相同，支持 `owner`、`main`、`private:QQ号`、`group:群号`，省略使用本轮来源。工具只发送语音，正文记为已发送内容以保留上下文并抑制重复最终文本。返回 `{target, voice_id, result}`，result 为原 QQ 发送结果。
+
+
+## 动态工具分组与 MCP 客户端
+
+MCP 是框架内置客户端，通过插件页的 MCP 标签页管理，不依赖插件开关。工具沿用框架校验和审计，详见 [MCP 客户端](mcp-client.md)。
+
+## 插件自管理 MCP 来源
+
+`self.manage_mcp_sources(entries)` 动态替换本插件的完整 MCP 声明列表，框架只读展示其配置、拒绝编辑和删除；配置和凭据仍由插件保存。`open_transport()` 工厂返回异步上下文，进入时建立传输、退出时回收资源。插件准备完成后才连接，卸载时先撤销工具和关闭传输，再执行插件 stop。
+
+声明字段、通用 `stdio_transport(read, write)` 字节通道适配器、权限与显式加载接口见 [MCP 客户端](mcp-client.md)。SSH 预装插件通过同一公共接口接入，并提供 `ssh_mcp` 工具供 Agent 管理。Agent 访问设备优先使用已配置、适用的 MCP，能力不足时再创建 SSH 会话。
+### MCP 传输诊断
+
+`open_transport()` 旧工厂继续可用。需要报告诊断时可声明 `open_transport(*, diagnostics=None)`，框架在声明时检查是否接受该关键字，每次连接只调用一次工厂。`diagnostics` 属于当次连接，可调用 `set_phase(name)`（`ssh_connect/platform_detect/process_start/http_tunnel/mcp_initialize`）、`feed_stderr(bytes, final=False)`、`set_exit_code(code)`；关闭时先收齐 stderr，再调用 `feed_stderr(b'', final=True)`。配置凭据先用 `add_secrets(values)` 注册脱敏。不要跨连接复用诊断对象，不将诊断混入 MCP stdout。框架返回阶段、截止时间和最近 200 行 `stderr_tail`；直到完整工具发现和注册完成后才发布就绪状态。

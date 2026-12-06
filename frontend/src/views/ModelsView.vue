@@ -65,26 +65,7 @@ const draftProvider = computed(() => providers.value.find((provider) => provider
 const voiceCapable = computed(() => draft.capabilities.tts || draft.capabilities.asr)
 const speechKinds: readonly SpeechKind[] = ['tts', 'asr']
 const speechStatus = ref<Record<string, Partial<Record<SpeechKind, SpeechStatus>>>>({})
-const defaultTtsId = computed(() => store.config?.tts_model_id || '')
-const ttsOptions = computed(() => models.value.filter(model => model.capabilities.tts && model.enabled &&
-  providers.value.some(provider => provider.id === model.provider_id && provider.enabled) &&
-  speechStatus.value[model.id]?.tts?.state !== 'needs_configuration'))
-const autoTts = computed(() => ttsOptions.value.length === 1
-  ? `自动（${ttsOptions.value[0].name || ttsOptions.value[0].model_id}）`
-  : '未选择')
 let statusFetch = 0
-
-async function setDefaultTts(id: string) {
-  if (id === defaultTtsId.value) return
-  saving.value = true
-  try {
-    await store.save('model', { tts_model_id: id })
-  } catch {
-    // The store reports the failed save. Keep the last persisted selection.
-  } finally {
-    saving.value = false
-  }
-}
 
 async function loadSpeechStatus() {
   const request = ++statusFetch
@@ -368,12 +349,7 @@ onMounted(async () => {
           {{ provider.name }}
         </option>
       </SSelect>
-      <SSelect v-if="ttsOptions.length || defaultTtsId" class="filter-select" aria-label="默认 TTS"
-        :model-value="defaultTtsId" :disabled="saving" @update:model-value="setDefaultTts">
-        <option value="">默认 TTS · {{ autoTts }}</option>
-        <option v-if="defaultTtsId && !ttsOptions.some(model => model.id === defaultTtsId)" :value="defaultTtsId" disabled>默认 TTS · 当前不可用</option>
-        <option v-for="model in ttsOptions" :key="model.id" :value="model.id">默认 TTS · {{ model.name || model.model_id }}</option>
-      </SSelect>
+
     </div>
     <div v-if="visible.length" class="table-scroll">
       <STable class="data-table model-table">

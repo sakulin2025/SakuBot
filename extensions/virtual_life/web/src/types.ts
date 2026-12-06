@@ -1,6 +1,7 @@
 export interface LifeConfig {
   wake_mode: 'normal' | 'virtual'
   autonomous_enabled: boolean
+  main_idle_minutes: number
   interval_min_minutes: number
   interval_max_minutes: number
   daily_limit: number
@@ -74,6 +75,9 @@ export interface LifeStatus {
   last_reflection: number
   asleep: boolean
   pending: boolean
+  paused: boolean
+  pause_reason: string
+  resume_at: number | null
   conditions_met: boolean
   today: number
   activities: Activity[]

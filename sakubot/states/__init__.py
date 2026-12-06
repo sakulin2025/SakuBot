@@ -77,9 +77,19 @@ class States:
         row=self.db.execute('SELECT * FROM system_states WHERE id=?',(identifier,)).fetchone()
         if not row:raise ValueError('状态不存在：'+str(identifier))
         status='unavailable' if not row['active'] else 'unknown' if row['quality']!='valid' or row['expires'] and row['expires']<=time.time() else 'valid'
-        return {'id':row['id'],'owner':row['owner'],**json.loads(row['spec']),'value':json.loads(row['value']),'status':status,'updated_at':row['updated'],'expires_at':row['expires'] or None,'version':row['version'],'metadata':json.loads(row['metadata'])}
+        return {'id':row['id'],'owner':row['owner'],'origin':'plugin',**json.loads(row['spec']),'value':json.loads(row['value']),'status':status,'updated_at':row['updated'],'expires_at':row['expires'] or None,'version':row['version'],'metadata':json.loads(row['metadata'])}
 
     def list(self):return [self.read(row[0]) for row in self.db.execute('SELECT id FROM system_states ORDER BY id').fetchall()]
+
+    @staticmethod
+    def validate_value(row,value):
+        valid={'string':isinstance(value,str),'boolean':type(value) is bool,'number':type(value) in (int,float) and math.isfinite(value) if isinstance(value,(int,float)) else False,'json':True}[row['type']]
+        if not valid:raise ValueError('状态值类型无效')
+        if row['values'] and (not isinstance(value,(str,int,float,bool)) or
+                str(value) not in row['values'] and json.dumps(value,ensure_ascii=False) not in row['values']):raise ValueError('状态值未在枚举中声明')
+        if row['type']=='number' and (row['minimum'] is not None and value<row['minimum'] or row['maximum'] is not None and value>row['maximum']):raise ValueError('状态值超出范围')
+        try:json.dumps(value,allow_nan=False)
+        except (ValueError,TypeError,RecursionError):raise ValueError('状态值须为有限JSON值') from None
 
     def update(self,identifier,value,*,by,expires_at=None,status='valid',expected_version=None,metadata=None):
         row=self.read(identifier)
@@ -88,10 +98,7 @@ class States:
         if expected_version is not None and expected_version!=row['version']:raise ValueError('状态版本已变化')
         if status not in ('valid','unknown'):raise ValueError('状态有效性无效')
         if status=='valid':
-            valid={'string':isinstance(value,str),'boolean':type(value) is bool,'number':type(value) in (int,float) and math.isfinite(value) if isinstance(value,(int,float)) else False,'json':True}[row['type']]
-            if not valid:raise ValueError('状态值类型无效')
-            if row['values'] and value not in row['values']:raise ValueError('状态值未在枚举中声明')
-            if row['type']=='number' and (row['minimum'] is not None and value<row['minimum'] or row['maximum'] is not None and value>row['maximum']):raise ValueError('状态值超出范围')
+            self.validate_value(row,value)
         raw=encode(value)
         if metadata is not None and not isinstance(metadata,dict):raise ValueError('metadata须为字典')
         meta={**row['metadata'],**(metadata or {})}
