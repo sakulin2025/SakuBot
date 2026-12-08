@@ -135,3 +135,7 @@ Source: [DeepSeek official pricing](https://api-docs.deepseek.com/zh-cn/quick_st
 ## Presentation visibility
 
 Schedule data and instance overrides accept `visible: bool`, default true. Hidden instances remain available to calendar_query and time-boundary automation, but the management calendar and schedule list omit them. This is a presentation property, not enabled/disabled. DeepSeek peak periods currently use a state provider rather than rendered schedules.
+
+<!-- native-skills:start -->
+业务函数使用 `skill_search → skill_read → skill_tool(skill,func,args)`，直接执行，不需要工具加载。逐步交互工具以插件或 MCP 服务器为单位，通过 `tool_search → tool_load(type,id)` 整组加载。
+<!-- native-skills:end -->

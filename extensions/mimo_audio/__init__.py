@@ -24,8 +24,8 @@ class Extension(Plugin):
         self.voices = VoiceStore(self)
         self.voice_lock = asyncio.Lock()
         self.settings_form(FORM, validate=self.validate, on_saved=self.refresh_models)
-        self.function(self.configure_audio, name='mimo_audio_config')
-        self.function(self.voice, name='mimo_audio_voice')
+        self.skill_function(self.configure_audio, name='mimo_audio_config', skill='audio', tool_exposure='internal')
+        self.skill_function(self.voice, name='mimo_audio_voice', skill='audio', tool_exposure='internal')
         self.refresh_models()
         from .migration import migrate
         migrate(self)

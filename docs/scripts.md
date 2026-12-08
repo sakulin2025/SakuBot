@@ -19,6 +19,8 @@ async def main(ctx, event, tools):
 
 ctx、event、tools 均为普通 dict，不支持属性命名空间。ctx 含 run_id、script_id、workspace、data_dir、params；event 含 id、source、at（Unix秒）、data（普通dict）；tools 按完整方法名索引可调用函数，无需插件 ID。插件工具为异步调用。
 
+workspace_shell 的 Agent 入口已合并等待与后台任务，必填 description（一句话用途），wait_seconds 默认10、最大30、0立即后台。脚本调用也遵循同一接口；框架不按参数自动切换旧协议，不保留 workspace_shell_run/start/status 别名。依赖原前台结果的已安装自动化脚本应保存新版本：文件操作直接使用 pathlib 等 Python API；需要同步进程结果时使用 Python subprocess，继承脚本工作目录和进程组，由自动化运行器负责最终清理。自动化脚本不要借用主 Agent 的 workspace_shell_wait 来循环发进度消息。主 Agent 的 workspace_shell_wait 必填 message，按主会话路由提交进度再等待。
+
 运行器本地同步方法：script_log(message, **data)、script_state_get(key, default=None)、script_state_set(key, value)、script_state_delete(key)。异步方法：script_wake(content, data=None, wake_details="", send_result_to_source=True)、script_notify(content, send_result_to_source=True, include_context=False)。这些方法同样通过 tools 字典调用。script_wake 的 content 作为消息正文，data 由 wake_event_info 按需读取。wake_details 仅用于必须直接展示的自然语言资料。直接绑定 wake 的提示词仍是正文，完整触发事件可按需读取。
 
 保存只检查语法和 main(ctx,event,tools) 入口，无类型检查、SDK生成或强制保存。更新须携带 expected_version。工具失败抛异常；返回对象里的 error/success 仅为业务数据，不自动改判调用失败。
@@ -43,3 +45,7 @@ data/scripts/<id> 保存源码、版本和 manifest；data/script_data/<id>/stat
 同脚本串行，不同脚本最多并行8个。merge 保留一个待执行任务并替换最新输入；queue 逐条执行；skip 忽略忙碌时的新事件。重启后排队任务可以继续，运行中任务标记中断，不自动重放。删除需解除绑定并停止任务，历史和产物保留。
 
 失败策略支持仅记录、wake、notify、连续失败阈值和冷却。进程隔离不是安全沙箱，取消和超时不能撤销外部动作。
+
+## 技能内置脚本
+
+即时业务流程优先使用独立技能函数，统一由 skill_tool(skill,func,args) 直接调用；定时与事件自动化继续使用本页的持久注册、版本和绑定。技能函数按发起 Agent 身份执行，脚本使用具名函数与可选 ctx，不使用自动化 tools 字典，不继承 origin=script 的自动化权限。详见 [技能执行与检索](skill-execution.md)。

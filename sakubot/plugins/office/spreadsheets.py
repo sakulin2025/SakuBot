@@ -53,7 +53,7 @@ class Extension(Plugin):
 
     def setup(self):
         for name in ('read', 'create', 'update', 'recalculate', 'errors', 'render'):
-            self.function(getattr(self, name), name='spreadsheet_' + name)
+            self.skill_function(getattr(self, name), name='spreadsheet_' + name, skill='spreadsheets', tool_exposure='internal')
 
     def read(self, path: str, sheet: str = '', range: str = 'A1:L25') :
         """读取 XLSX/XLSM 的工作表列表、指定区域的值、公式与已有缓存；不触发重算，缓存为空不等于零。支持 UTF-8 CSV/TSV，其他旧格式先 spreadsheet_recalculate 转为 XLSX。range 为单个 A1 范围，每次最多2000格、100行、50列。"""

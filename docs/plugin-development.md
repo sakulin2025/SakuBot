@@ -2,6 +2,14 @@
 
 适用版本：0.16.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
 
+## 技能函数与工具组
+
+业务功能优先通过独立技能函数提供：`skill_search → skill_read → skill_tool(skill,func,args)`。技能函数直接调用后端，不要求 tool_load，也不分别暴露给模型。需要模型逐步交互的工具由 `tool_search` 按插件或 MCP 服务器搜索，`tool_load(type,id,lifetime='wake')` 整组加载。lifetime 支持 wake、30m、1h、2h、today（下一次北京时间零点）；定时加载按 Agent 跨轮保存，普通使用不续期，到期须重新加载。
+
+新插件推荐 `self.skill_function(handler, skill='技能目录', name='函数名', tool_exposure=None)`，在 SKILL.md 的 functions 中声明 backend。显式 Schema 使用 `self.skill_handler(...)`。显式 tool_exposure='internal' 可保留旧自动化程序兼容方法；需要同时提供模型工具时设 deferred，按插件整组加载。少量基础入口可用 core。
+
+完整原生注册示例、技能自带 Python 函数、参数和权限契约见 [工具组与技能函数](skill-execution.md)。下面的最小工具示例仍用于确需逐步交互的模型工具；不要用逐工具转发脚本代替技能函数。
+
 ## 1. 安装位置与当前实现
 
 部署目录 `~/ContainerService/napcat/data/sakubot` 挂载为容器 `/data`，与 `~/KeepCoding/sakubot` 源码分离。下文 `data/` 均指此运行数据目录。外部插件从 `/data/plugins` 读取，支持两种形式：
@@ -57,7 +65,7 @@ class Extension(Plugin):
 {"name": "hello", "label": "问好", "icon": "plugins"}
 ```
 
-启用后，在“可用函数”中选择相应 Agent，可以看到函数及来源插件。人格必须允许看见这个插件，模型也必须启用工具使用能力，Agent 才会收到该函数。
+启用后，在“可用函数”中选择相应 Agent，可以看到函数及来源插件。人格必须允许看见这个插件，模型也必须启用工具使用能力，Agent 才能发现并按插件整组加载该工具；exposure="core" 默认常驻。技能函数直接 skill_tool 调用，与工具组加载无关。
 
 清单当前仅用于插件列表展示；`label` 和 `icon` 生效，加载身份取自路径，`name` 不是独立的包管理声明。当前没有依赖、版本或配置表单清单协议。Skill 的独立目录和注册接口见下文。
 
@@ -94,7 +102,7 @@ async def stop(self):
 ## 4. 工具函数与调用信息
 
 ```python
-self.tool(name, description, parameters, handler)
+self.tool(name, description, parameters, handler, exposure="deferred")
 ```
 
 - `name`：全局唯一，匹配 `[A-Za-z0-9_-]{1,64}`。建议以插件 ID 为前缀。
@@ -520,7 +528,7 @@ SDK 新增 `host.upload(path, file)`（PUT 原始文件）与 `host.download(pat
 
 ### Shell（0.10.1）
 
-`await self.workspace.shell(command, cwd='', timeout=60)` 与 workspace_shell 工具共用执行器，命令运行在 SakuBot 容器中。默认工作目录 /data/workspace，初始 cwd 为其相对目录；命令本身没有目录沙箱。返回合并输出、退出码、超时与截断标志。调用是独立进程，结束时清理进程组，不维持后台服务。Shell 写入不使用文件版本保护。skill_read 结果新增 directory，表示技能实际目录，供明确使用 Shell 的脚本操作定位。
+`await self.workspace.shell(command, cwd='', timeout=60)` 保留程序使用的有界前台执行器，命令运行在 SakuBot 容器中。默认工作目录 /data/workspace，初始 cwd 为其相对目录；命令本身没有目录沙箱。返回合并输出、退出码、超时与截断标志。调用是独立进程，结束时清理进程组，不维持后台服务。Shell 写入不使用文件版本保护。 模型侧 workspace_shell 已统一为常驻工具，必填 command、description，wait_seconds 默认10、最大30、0立即后台；timeout 是独立的总运行上限。新式程序入口为 await self.workspace.shell_runner.submit(command, description, cwd="", timeout=3600, wait_seconds=10)。主 Agent 的 workspace_shell_wait(id,message,wait_seconds=10) 先按 message_send 的路由提交进度，再等待，不直接调用平台 API。skill_read 结果新增 directory，表示技能实际目录，供明确使用 Shell 的脚本操作定位。
 
 
 ## 插件可用性（0.11）
@@ -598,6 +606,8 @@ class Extension(Plugin):
 附件输出不依赖源支持情况，先保存到统一历史，再逐项投递；没有实现的接口记录为 `unsupported`，不会使 Agent 失败。远端异常或超时记录 `uncertain`，不自动重试。网页直接呈现 HTTP(S) 图片、视频、语音和文件；URL 需分别可被浏览器和目标服务访问，不会隐式上传本地路径。QQ 源实现文字、图片、视频、文件、语音，未实现流式和工具过程。
 
 `respond_main()` 默认生成响应 ID，也可提供 `response_id` 做幂等输出；同一 ID 不重复发送。传入 `invocation` 时仅接受主 Agent；协作 Agent 应返回结果，由主 Agent 决定输出。框架普通最终文本仍正常投递，工具输出附件后应告知 Agent 避免重复输出相同内容。
+
+主会话输出统一通过 Conversation.deliver：Agent 最终回复和 message_send 先由 respond 保存正文；供应商重试／失败和常规阈值压缩提醒由 notify 保存通知，默认 exclude_context=true。两者共用发送开关、显式回复目标、源内回复位置、消息能力和投递记录，网页总是保留。框架通知使用 notify(text, source=..., invocation=inv, response_id=...)，不要直接 publish('text') 绕过路由；未绑定 Invocation 的全局通知跟随当前主会话源。流式与工具事件仍通过 process，并按源支持的接口发送。手动与闲时压缩仅向网页发布状态，不向源发送提醒或维护过程事件。
 
 管理接口：`GET /api/conversation-sources` 返回动态声明、能力、可用性和持久化当前源；`PUT /api/conversation-sources/current` 接收 `{"id":"example.owner"}` 可手动选择；`PATCH /api/config` 的 `conversation` 分区保存 `conversation={mode,targets,tool_events}`，即时生效且不重启 Agent。
 
@@ -878,7 +888,7 @@ reply_context用于本轮临时位置与关联资料，不作为普通事件正�
 
 运行设置request_retry包含max_retries（默认3，0关闭自动重试）、retry_notice（本轮首次重试提示）、exhausted_notice、fatal_notice；提示可留空关闭。网络超时/断线、408/425/429及5xx可重试，余额/额度、认证和无效请求不可自动重试；上游明确额度错误优先于HTTP429分类。取消不重试。重试仅针对同一模型请求，采用有上限的指数退避及Retry-After，不重新执行已完成工具。模型请求详情逐次保留attempt，临时网络错误记录model.retry，耗尽后保留model.failed。
 
-主智能体的提示在网页保留，但exclude_context=true不进入模型历史；外部投递遵守inv.send_result_to_source，话题沿用当前回复位置。model_retry_last是建议给脚本使用的显式恢复工具；模型主动调用拒绝。网页重试复用原event_id，按失败请求检查点恢复，不追加用户消息；只支持最近一次主智能体模型请求失败，其他失败不自动重跑。
+主智能体的提示在网页保留，但exclude_context=true不进入模型历史；通过统一通知入口投递，遵守inv.send_result_to_source与显式reply_target，话题沿用当前回复位置，不再跳过显式目标。model_retry_last是建议给脚本使用的显式恢复工具；模型主动调用拒绝。网页重试复用原event_id，按失败请求检查点恢复，不追加用户消息；只支持最近一次主智能体模型请求失败，其他失败不自动重跑。
 
 
 ## 日历与日程
@@ -912,9 +922,13 @@ MCP 是框架内置客户端，通过插件页的 MCP 标签页管理，不依�
 
 ## 插件自管理 MCP 来源
 
+自管理 Agent 可用 `agent.with_mcp(server_ids=None)` 独立设置 MCP 来源，None 表示全部允许的来源、空列表禁用远端 MCP 工具；不混用 with_plugins 的插件 ID。专业团队的创建/更新工具对应 visible_mcp，team_get_member 返回 available_mcp。服务器白名单、全局工具开关和插件提供者就绪状态继续生效；副本继承选择，运行期间撤销即时检查。MCP 函数采用可读的 `mcp__来源名称__工具名`，以当前 mcp_tools 返回的 function 为准。
+
 `self.manage_mcp_sources(entries)` 动态替换本插件的完整 MCP 声明列表，框架只读展示其配置、拒绝编辑和删除；配置和凭据仍由插件保存。`open_transport()` 工厂返回异步上下文，进入时建立传输、退出时回收资源。插件准备完成后才连接，卸载时先撤销工具和关闭传输，再执行插件 stop。
 
 声明字段、通用 `stdio_transport(read, write)` 字节通道适配器、权限与显式加载接口见 [MCP 客户端](mcp-client.md)。SSH 预装插件通过同一公共接口接入，并提供 `ssh_mcp` 工具供 Agent 管理。Agent 访问设备优先使用已配置、适用的 MCP，能力不足时再创建 SSH 会话。
 ### MCP 传输诊断
 
 `open_transport()` 旧工厂继续可用。需要报告诊断时可声明 `open_transport(*, diagnostics=None)`，框架在声明时检查是否接受该关键字，每次连接只调用一次工厂。`diagnostics` 属于当次连接，可调用 `set_phase(name)`（`ssh_connect/platform_detect/process_start/http_tunnel/mcp_initialize`）、`feed_stderr(bytes, final=False)`、`set_exit_code(code)`；关闭时先收齐 stderr，再调用 `feed_stderr(b'', final=True)`。配置凭据先用 `add_secrets(values)` 注册脱敏。不要跨连接复用诊断对象，不将诊断混入 MCP stdout。框架返回阶段、截止时间和最近 200 行 `stderr_tail`；直到完整工具发现和注册完成后才发布就绪状态。
+
+技能脚本与工具按需展示的完整契约见 [技能执行与检索](skill-execution.md)。现有 `main(ctx,event,tools)` 自动化入口继续用于持久注册与事件绑定；技能脚本提供普通具名 Python 函数，通过 skill_tool 调用，保留调用者身份，不使用自动化 tools 字典。

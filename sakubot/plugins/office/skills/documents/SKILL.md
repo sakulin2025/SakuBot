@@ -1,7 +1,21 @@
 ---
 name: Word 文档制作与编辑
 description: 创建、读取或修改 DOCX、处理段落和表格、转换旧 Word 文档，以及渲染预览或导出 PDF 时使用。
+# generated skill entries
+functions: {"document_convert": {"backend": "document_convert", "timeout": 120}, "document_create": {"backend": "document_create", "timeout": 120}, "document_read": {"backend": "document_read", "timeout": 120}, "document_render": {"backend": "document_render", "timeout": 120}, "document_replace": {"backend": "document_replace", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="office.documents", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
+
 # Word 文档制作与编辑
 
 本技能使用 python-docx、OOXML、LibreOffice 与 Poppler，文件在共享工作空间内。默认成品保存在 `output/documents/`，脚本放 `tmp/`，预览放 `output/previews/`。保留原件，用新输出名。

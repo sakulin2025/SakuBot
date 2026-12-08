@@ -205,7 +205,44 @@ class Conversation:
             finally:
                 source['queue'].task_done()
 
-    async def respond(self, parts, *, run_id='', response_id=None, exclude=(), delivery_target='', send_to_source=True):
+    @staticmethod
+    def output_route(invocation=None, *, run_id='', delivery_target='', send_to_source=True):
+        if invocation is not None:
+            return {'run_id': invocation.run_id, 'delivery_target': invocation.metadata.get('reply_target', ''),
+                    'send_to_source': invocation.send_result_to_source,
+                    'position': invocation.metadata.get('_reply_location')}
+        return {'run_id': run_id, 'delivery_target': delivery_target, 'send_to_source': send_to_source, 'position': None}
+
+    def deliver(self, parts, response_id, route, *, exclude=()):
+        """One delivery path for replies, explicit sends and framework notices."""
+        if not route['send_to_source']:
+            return
+        for index, part in enumerate(parts):
+            if route['delivery_target']:
+                self.runtime.deliveries.enqueue_part(route['delivery_target'], part, 'response:' + response_id + ':' + str(index))
+            else:
+                location = {'_reply_location': route['position']} if route['position'] is not None else {}
+                self.publish(part['type'], response_id=response_id, run_id=route['run_id'], exclude=exclude,
+                             part_index=index, final=True, **location,
+                             **{key: value for key, value in part.items() if key != 'type'})
+
+    async def notify(self, text, *, source, response_id=None, invocation=None, run_id='',
+                     send_to_source=True, delivery_target='', include_context=False, meta=None):
+        if not isinstance(text, str) or not text.strip() or len(text) > 200000:
+            raise ValueError('通知文字不能为空或超过200000字符')
+        response_id = response_id or uuid.uuid4().hex
+        existing = self.runtime.store.one('SELECT * FROM events WHERE uid=?', (response_id,))
+        if existing:
+            return existing
+        route = self.output_route(invocation, run_id=run_id, delivery_target=delivery_target, send_to_source=send_to_source)
+        row = self.runtime.store.event('notify', source, text, target='main', uid=response_id,
+            meta={**(meta or {}), 'role': 'assistant', 'exclude_context': not include_context,
+                  'run_id': route['run_id'], 'response_id': response_id,
+                  'delivery_target': route['delivery_target'], 'send_result_to_source': route['send_to_source']})
+        self.deliver([{'type': 'text', 'text': text}], response_id, route)
+        return row
+
+    async def respond(self, parts, *, run_id='', response_id=None, exclude=(), delivery_target='', send_to_source=True, invocation=None):
         if isinstance(parts, str):
             parts = [{'type': 'text', 'text': parts}]
         if not isinstance(parts, list) or not parts or len(parts) > 30:
@@ -223,20 +260,12 @@ class Conversation:
         uid = 'response:' + response_id
         if self.runtime.store.one('SELECT id FROM events WHERE uid=?', (uid,)):
             return response_id
+        route = self.output_route(invocation, run_id=run_id, delivery_target=delivery_target, send_to_source=send_to_source)
         text = '\n'.join(part.get('text', '') for part in parts if part['type'] == 'text')
         self.runtime.store.event('context', 'agent', text, target='main', uid=uid,
-            meta={'role': 'assistant', 'run_id': run_id, 'response_id': response_id, 'parts': parts,
-                'delivery_target': delivery_target})
-        if not send_to_source:
-            return response_id
-        if delivery_target:
-            # Explicit destinations use plugin-owned adapters; the web receives the persisted response.
-            for index, part in enumerate(parts):
-                self.runtime.deliveries.enqueue_part(delivery_target, part, 'response:' + response_id + ':' + str(index))
-            return response_id
-        for index, part in enumerate(parts):
-            self.publish(part['type'], response_id=response_id, run_id=run_id, exclude=exclude,
-                part_index=index, final=True, **{key: value for key, value in part.items() if key != 'type'})
+            meta={'role': 'assistant', 'run_id': route['run_id'], 'response_id': response_id, 'parts': parts,
+                  'delivery_target': route['delivery_target'], 'send_result_to_source': route['send_to_source']})
+        self.deliver(parts, response_id, route, exclude=exclude)
         return response_id
 
     def process(self, kind, **data):

@@ -15,3 +15,7 @@
 ## 升级
 
 保留训练去重基线。原具名训练完成绑定迁为新增记录绑定（若没有占用）；单条启用的、无延迟 wake 规则自动迁入直接唤醒绑定。其他旧规则及待提交记录保存在插件 KV `legacy_events_v1`，不会自动重放；多个动作、延迟或通知规则需要手动改为脚本。旧 `sync_completed` 绑定不会再被本插件触发。
+
+<!-- native-skills:start -->
+业务函数使用 `skill_search → skill_read → skill_tool(skill,func,args)`，直接执行，不需要工具加载。逐步交互工具以插件或 MCP 服务器为单位，通过 `tool_search → tool_load(type,id)` 整组加载。
+<!-- native-skills:end -->

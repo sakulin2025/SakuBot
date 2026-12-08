@@ -1,6 +1,6 @@
 # SakuBot 0.23.0
 
-[MCP 客户端](docs/mcp-client.md)：插件页的 MCP 标签页管理外部服务和插件自管理来源，支持 stdio、Streamable HTTP 及 SSH 中介；Agent 可通过工具配置并当轮加载能力。
+[MCP 客户端](docs/mcp-client.md)：插件页的 MCP 标签页管理外部服务和插件自管理来源，支持 stdio、Streamable HTTP、SSE 及 SSH 中介；Agent 可通过工具配置并当轮加载能力。
 
 [插件开发文档](docs/plugin-development.md)：外部插件安装、工具、事件、Agent 单例、消息订阅、管理页面及当前实现边界。
 
@@ -320,3 +320,5 @@ QQ 插件管理页统一提供 NapCat、人物、外部消息回应三个标签�
 - [脚本自动化与插件触发源](docs/scripts.md)
 
 [系统管理与插件开发发布](docs/system-control.md)：可选的主智能体管理能力、持久操作队列、插件增量加载、代码回滚与重启恢复。
+
+业务能力采用技能优先模式：`skill_search → skill_read → skill_tool`；需要逐步交互时 `tool_search → tool_load`。插件和 MCP 的完整函数目录保存在框架，模型按需加载。开发与迁移见 [技能执行与检索](docs/skill-execution.md)。

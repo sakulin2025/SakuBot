@@ -72,7 +72,7 @@ def schema_for(annotation):
     return {}
 
 
-def register_function(plugin, handler, name=None, description=None):
+def describe_function(handler, name=None, description=None):
     signature = inspect.signature(handler)
     try:
         hints = typing.get_type_hints(handler, include_extras=True)
@@ -104,8 +104,12 @@ def register_function(plugin, handler, name=None, description=None):
         result = await handler(**arguments) if inspect.iscoroutinefunction(handler) else await asyncio.to_thread(handler, **arguments)
         # Functions may deliberately return text; no implicit JSON decoding.
         return result
-    plugin.tool(name or handler.__name__, description or doc.split('Args:')[0].strip(),
+    return (name or handler.__name__, description or doc.split('Args:')[0].strip(),
         {'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())}, invoke)
+
+
+def register_function(plugin, handler, name=None, description=None, *, exposure='deferred'):
+    plugin.tool(*describe_function(handler, name, description), exposure=exposure)
     return handler
 
 

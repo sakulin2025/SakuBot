@@ -46,14 +46,14 @@ class Commands:
         self.lock = asyncio.Lock()
 
     def register(self):
-        self.plugin.tool('mattermost_command',
+        self.plugin.skill_handler('mattermost_command',
             '管理由 SakuBot 创建的 Mattermost Slash 指令。save 创建或修改并自动登记令牌；可选 script_id 初始化脚本动作；'
             'list/get 查看；enable/disable 启停；repair 查询远端并修复未完成操作；rotate_token 重置令牌；'
             'delete 删除远端指令和自己的绑定，需 confirm=true。id 为本工具返回的本地 ID。'
             "传 team_id、trigger（不带 /）创建事件入口；可不传 script_id，再用 script_binding 绑定 wake 与 prompt。传 script_id 可绑定脚本；文本参数在事件 data.text。"
             '请求地址统一从 Mattermost 管理页的斜杠命令设置读取，无需提供令牌或请求地址。'
             '不自动执行指令或脚本，不返回令牌。未知结果先 repair，不重复创建。',
-            {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'get', 'save', 'enable', 'disable', 'repair', 'rotate_token', 'delete'], 'description': '本工具要执行的动作；仅接受枚举列出的操作'}, 'id': {'type': 'string', 'description': '本地指令 ID；新建时不填'}, 'team_id': {'type': 'string', 'description': '创建指令的 Mattermost 团队 ID'}, 'trigger': {'type': 'string', 'description': '指令名称，不带 /，字母、数字、下划线或连字符'}, 'display_name': {'type': 'string', 'description': '显示名称，最多 64 字'}, 'description': {'type': 'string', 'description': '自动补全描述，最多 256 字'}, 'hint': {'type': 'string', 'description': '自动补全参数提示，最多 128 字'}, 'script_id': {'type': 'string', 'description': '可选，设置脚本动作；留空保留框架现有动作'}, 'params': {'type': 'object', 'additionalProperties': True, 'description': '传给脚本的固定参数；Slash 参数来自事件 text'}, 'user_id': {'type': 'string', 'description': '可选，仅接受此用户；留空不限'}, 'channel_id': {'type': 'string', 'description': '可选，仅接受此频道；留空不限'}, 'enabled': {'type': 'boolean', 'description': '是否启用此托管命令；停用不删除远端记录'}, 'confirm': {'type': 'boolean', 'description': 'delete 时仅在明确确认删除远端指令和本地绑定后为true'}, 'remote': {'type': 'boolean', 'description': 'list 时同时查询团队的远端指令，需 team_id'}}, 'required': ['action'], 'additionalProperties': False}, self.invoke)
+            {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'get', 'save', 'enable', 'disable', 'repair', 'rotate_token', 'delete'], 'description': '本工具要执行的动作；仅接受枚举列出的操作'}, 'id': {'type': 'string', 'description': '本地指令 ID；新建时不填'}, 'team_id': {'type': 'string', 'description': '创建指令的 Mattermost 团队 ID'}, 'trigger': {'type': 'string', 'description': '指令名称，不带 /，字母、数字、下划线或连字符'}, 'display_name': {'type': 'string', 'description': '显示名称，最多 64 字'}, 'description': {'type': 'string', 'description': '自动补全描述，最多 256 字'}, 'hint': {'type': 'string', 'description': '自动补全参数提示，最多 128 字'}, 'script_id': {'type': 'string', 'description': '可选，设置脚本动作；留空保留框架现有动作'}, 'params': {'type': 'object', 'additionalProperties': True, 'description': '传给脚本的固定参数；Slash 参数来自事件 text'}, 'user_id': {'type': 'string', 'description': '可选，仅接受此用户；留空不限'}, 'channel_id': {'type': 'string', 'description': '可选，仅接受此频道；留空不限'}, 'enabled': {'type': 'boolean', 'description': '是否启用此托管命令；停用不删除远端记录'}, 'confirm': {'type': 'boolean', 'description': 'delete 时仅在明确确认删除远端指令和本地绑定后为true'}, 'remote': {'type': 'boolean', 'description': 'list 时同时查询团队的远端指令，需 team_id'}}, 'required': ['action'], 'additionalProperties': False}, self.invoke, skill='mattermost', tool_exposure='deferred')
         self.plugin.api('commands', self.catalog_api)
         self.plugin.api('commands', self.action_api, methods=('POST',))
         self.plugin.api('command-settings', self.settings_api, methods=('POST',))

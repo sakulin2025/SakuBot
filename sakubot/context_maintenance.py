@@ -23,7 +23,8 @@ def begin(runtime, *, trigger='manual'):
         raise ValueError('没有可压缩的上下文')
     run_id = uuid.uuid4().hex
     inv = Invocation(run_id, 'main', instance=instance)
-    inv.send_result_to_source = trigger == 'manual'
+    # Maintenance remains visible in the console without messaging a conversation source.
+    inv.send_result_to_source = False
     runtime.prepare_agent(inv)
     settings = inv.metadata['_model_settings']
     _, model = settings.selected_model(model_id=inv.model_id)
@@ -84,8 +85,8 @@ def idle_can_commit(runtime, inv):
 def settle(runtime, inv, trigger, status, error, outcome=None):
     runtime.store.execute('UPDATE runs SET status=?,finished=?,error=? WHERE id=?',
                            (status, time.time(), error, inv.run_id))
-    runtime.conversation.process('run.completed' if status == 'done' else 'run.failed',
-                                 run_id=inv.run_id, agent_id='main', error=error)
+    runtime.live.publish('run.completed' if status == 'done' else 'run.failed',
+                         run_id=inv.run_id, agent_id='main', error=error)
     if runtime.current_run and runtime.current_run['id'] == inv.run_id:
         runtime.current_run = None
     if trigger == 'idle':
@@ -97,8 +98,8 @@ def settle(runtime, inv, trigger, status, error, outcome=None):
 async def execute(runtime, messages, inv, tools, trigger):
     status, error = 'done', ''
     outcome = None
-    runtime.conversation.process('run.started', run_id=inv.run_id,
-                                 event_id=runtime.current_run['event_id'], agent_id='main')
+    runtime.live.publish('run.started', run_id=inv.run_id,
+                         event_id=runtime.current_run['event_id'], agent_id='main')
     try:
         async with inv.instance.lock:
             guard = (lambda: idle_can_commit(runtime, inv)) if trigger == 'idle' else None

@@ -5,7 +5,7 @@ import uuid
 import weakref
 
 from .configuration import validate, names
-from .connection import Connection, alias
+from .connection import Connection
 from .sources import manual_source, plugin_source
 from .streams import stdio_transport
 
@@ -137,28 +137,45 @@ class MCPClientService:
     def allowed(self, source, invocation):
         if self.sources().get(source.id) is not source:
             return False
-        registry = self.runtime.registry
-        if source.owner and source.owner_id not in registry.authorized_plugin_ids(invocation):
-            return False
         if invocation.origin in ('dashboard', 'script'):
             return True
-        actor = self.runtime.agents.source_of(invocation.agent_id)
+        agents = self.runtime.agents
+        actor = agents.source_of(invocation.agent_id)
         allowed = names(source.row['allowed_agents'])
-        return '*' in allowed or actor in allowed
+        if '*' not in allowed and actor not in allowed:
+            return False
+        selected = agents.visible_mcp(actor)
+        profile = invocation.metadata.get('agent_profile')
+        initial = profile.get('_visible_mcp') if profile else agents.visible_mcp(invocation.agent_id)
+        return ((selected is None or source.id in selected)
+                and (initial is None or source.id in initial))
+
+    def visibility_catalog(self, agent_id='main'):
+        actor = self.runtime.agents.source_of(agent_id)
+        result = []
+        for source in self.sources().values():
+            connection = self.connections.get(source.id)
+            allowed = names(source.row['allowed_agents'])
+            result.append({'id': source.id, 'name': source.row['name'],
+                           'enabled': self.effective_enabled(source),
+                           'ready': bool(connection and connection.ready),
+                           'allowed': '*' in allowed or actor in allowed,
+                           'managed_by': source.owner_id if source.owner else ''})
+        return result
 
     def publish(self, connection, entries):
         if self.connections.get(connection.source.id) is not connection:
             return
         if entries and (not connection.active or not self.effective_enabled(connection.source)):
             return
-        self.runtime.registry.replace_tools(connection.source.owner_id, entries, group=connection.source.group)
+        self.runtime.registry.replace_tools(self.id, entries, group=connection.source.group)
 
     def retire(self, identifier):
         connection = self.connections.pop(identifier, None)
         if not connection:
             return
         connection.active = False
-        self.runtime.registry.replace_tools(connection.source.owner_id, [], group=connection.source.group)
+        self.runtime.registry.replace_tools(self.id, [], group=connection.source.group)
         task = asyncio.create_task(connection.stop(), name='mcp-close:' + identifier)
         tasks = self.closing.setdefault(connection.source.owner_id, set())
         tasks.add(task)

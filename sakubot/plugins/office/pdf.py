@@ -11,7 +11,7 @@ class Extension(Plugin):
 
     def setup(self):
         for name in ('read', 'create', 'render', 'merge', 'form'):
-            self.function(getattr(self, name), name='pdf_' + name)
+            self.skill_function(getattr(self, name), name='pdf_' + name, skill='pdf', tool_exposure='internal')
 
     def read(self, path: str, start_page: int = 1, page_count: int = 3, tables: bool = False) :
         """读取工作空间 PDF 的文字、页数和可选表格。页码从1开始，一次最多5页；扫描件没有文本时需要渲染识别，不能据此断言空白。表格提取不保证视觉布局。"""

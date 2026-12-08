@@ -291,7 +291,7 @@ async function changeToken() {
                 @change="dirty = true"
               />
             </div>
-            <SFormItem label="压缩提示消息" for="compression-notice">
+            <SFormItem label="常规阈值压缩提示消息" for="compression-notice">
               <STextarea id="compression-notice" v-model="values.compression_notice" rows="3" maxlength="2000" />
             </SFormItem>
             <SFormItem label="常规压缩触发比例 (%)" for="compression-threshold">

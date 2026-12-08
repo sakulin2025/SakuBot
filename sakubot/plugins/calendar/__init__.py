@@ -17,7 +17,7 @@ class Extension(CalendarTools,Plugin):
             categories=['holiday','statutory','adjusted_rest','makeup_work','weekend'])
         self.calendar_provider('ics_url','ICS 订阅',ics.generate,parameters={'type':'object','properties':{'url':{'type':'string','description':'HTTP/HTTPS ICS 地址'}},'required':['url'],'additionalProperties':False},categories=['ics'])
         self.calendar_provider('ics_snapshot','ICS 导入',lambda sub,a,b:ics.parse(sub['data']['params']['content']),parameters={'type':'object','properties':{'content':{'type':'string','description':'UTF-8 ICS 全文'}},'required':['content'],'additionalProperties':False},categories=['ics'])
-        for name,method in [('calendar_manage',self.manage),('calendar_schedule',self.schedule),('calendar_subscription',self.subscription),('calendar_data',self.data),('calendar_query',self.query)]:self.function(method,name=name)
+        for name,method in [('calendar_manage',self.manage),('calendar_schedule',self.schedule),('calendar_subscription',self.subscription),('calendar_data',self.data),('calendar_query',self.query)]:self.skill_function(method,name=name, skill='usage', tool_exposure='internal')
         self.page('manage','日历与日程',Path(__file__).parent/'web'/'dist',icon='clock',order=5,group_id='system')
         self.api('state',self.page_state)
         self.api('action',self.page_action,methods=('POST',))

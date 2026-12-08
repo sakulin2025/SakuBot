@@ -1,6 +1,6 @@
 # PDF 编程参考
 
-运行环境已安装 reportlab、pdfplumber、pypdf、Pillow、Poppler。使用 `workspace_shell` 执行 Python，长任务用 `workspace_shell_start`，不用额外安装包。
+运行环境已安装 reportlab、pdfplumber、pypdf、Pillow、Poppler。使用 `workspace_shell` 执行 Python，长任务使用 `workspace_shell(wait_seconds=0, description="一句话用途", command=...)`，不用额外安装包。
 
 ## 快速构建
 

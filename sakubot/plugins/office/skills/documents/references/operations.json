@@ -1,0 +1,17 @@
+{
+  "document_convert": {
+    "returns": "返回值: object\n返回值.path: string；产物工作空间相对路径\n返回值.bytes: integer；文件字节数\n返回值.artifact: object；发布的附件信息\n返回值.artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值.artifact.name: string；文件显示名称\n返回值.artifact.mime: string；MIME 内容类型\n返回值.artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值.recalculated: boolean（可省略）；是否已完成表格重算"
+  },
+  "document_create": {
+    "returns": "返回值: object\n返回值.path: string；产物工作空间相对路径\n返回值.bytes: integer；文件字节数\n返回值.artifact: object；发布的附件信息\n返回值.artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值.artifact.name: string；文件显示名称\n返回值.artifact.mime: string；MIME 内容类型\n返回值.artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值.recalculated: boolean（可省略）；是否已完成表格重算"
+  },
+  "document_read": {
+    "returns": "返回值: object\n返回值.path: string；文档路径\n返回值.blocks: array；本页正文块\n返回值.blocks[]: object\n返回值.blocks[].index: integer；正文块序号\n返回值.blocks[].type: string；paragraph/table\n返回值.blocks[].style: string（可省略）；段落样式名\n返回值.blocks[].text: string（可省略）；段落文字\n返回值.blocks[].rows_total: integer（可省略）；表格总行数\n返回值.blocks[].columns_total: integer（可省略）；表格总列数\n返回值.blocks[].rows: array（可省略）；表格单元格文字\n返回值.blocks[].rows[]: array\n返回值.blocks[].rows[][]: string\n返回值.blocks[].truncated: boolean；该块是否截断\n返回值.total_blocks: integer；正文块总数\n返回值.next_offset（分支1）: integer\n返回值.next_offset（分支2）: null"
+  },
+  "document_render": {
+    "returns": "返回值: object\n返回值.total_pages: integer；文档总页数\n返回值.previews: array；本次渲染的页面\n返回值.previews[]: object\n返回值.previews[].page: integer；1起始页码\n返回值.previews[].path: string；预览图片路径\n返回值.previews[].bytes: integer；图片字节数\n返回值.previews[].artifact: object（可省略）；可发布的预览附件\n返回值.previews[].artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值.previews[].artifact.name: string；文件显示名称\n返回值.previews[].artifact.mime: string；MIME 内容类型\n返回值.previews[].artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值.vision: object；是否已把图片提交给当前视觉模型；queued=false 时含原因\n返回值.vision 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值.pdf: object（可省略）；先转换得到的 PDF 资料\n返回值.pdf.path: string；产物工作空间相对路径\n返回值.pdf.bytes: integer；文件字节数\n返回值.pdf.artifact: object；发布的附件信息\n返回值.pdf.artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值.pdf.artifact.name: string；文件显示名称\n返回值.pdf.artifact.mime: string；MIME 内容类型\n返回值.pdf.artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值.pdf.recalculated: boolean（可省略）；是否已完成表格重算"
+  },
+  "document_replace": {
+    "returns": "返回值: object\n返回值.path: string；产物工作空间相对路径\n返回值.bytes: integer；文件字节数\n返回值.artifact: object；发布的附件信息\n返回值.artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值.artifact.name: string；文件显示名称\n返回值.artifact.mime: string；MIME 内容类型\n返回值.artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值.recalculated: boolean（可省略）；是否已完成表格重算"
+  }
+}

@@ -48,9 +48,9 @@ def validate(value, previous=None):
         row[key] = row[key].strip()
     if not row['name'] or len(row['name']) > 100 or type(row['enabled']) is not bool:
         raise ValueError('请填写服务器名称和启用状态')
-    if row['transport'] not in ('stdio', 'streamable-http'):
+    if row['transport'] not in ('stdio', 'streamable-http', 'sse'):
         raise ValueError('传输方式无效')
-    if row['transport'] == 'streamable-http':
+    if row['transport'] in ('streamable-http', 'sse'):
         try:
             url = urlsplit(row['url'])
             valid = url.scheme in ('http', 'https') and url.hostname and not (url.username or url.password or url.fragment)

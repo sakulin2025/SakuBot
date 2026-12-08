@@ -79,21 +79,23 @@ class Agents:
         self.runtime.store.log("info", plugin, "agent.declared", data={"agent_id": row["id"]})
         return row["id"]
 
-    def cancel(self, identifiers):
+    def cancel(self, identifiers, *, preserve_leases=False):
         for identifier in identifiers:
+            if not preserve_leases:
+                self.runtime.tool_leases.clear_agent(identifier)
             instance = self.instances.pop(identifier, None)
             if instance:
                 instance.dispose()
             for task in list(self.runtime.agent_jobs.get(identifier, set())):
                 task.cancel()
 
-    def remove(self, plugin, identifier=None):
+    def remove(self, plugin, identifier=None, *, preserve_leases=False):
         if identifier is None:
             for instance in self.instances.values():
                 instance.remove_owner(plugin)
         removed = {key for key, row in self.declarations.items()
             if row["plugin_id"] == plugin and (identifier is None or row["local_id"] == identifier)}
-        self.cancel(removed)
+        self.cancel(removed, preserve_leases=preserve_leases)
         self._purge_ephemeral(removed)
         self.declarations = {key: row for key, row in self.declarations.items() if key not in removed}
         self.changed()
@@ -144,6 +146,7 @@ class Agents:
             instance.history = copy.deepcopy(([working_summary(memo['text'])] if memo['text'] else []) + candidates)
         instance.managed_prompt = source_instance.managed_prompt
         instance.managed_plugins = copy.deepcopy(source_instance.managed_plugins)
+        instance.managed_mcp = copy.deepcopy(source_instance.managed_mcp)
         checkpoint = self.runtime.store.kv_get('compression:checkpoint:' + source)
         if checkpoint is not None:
             self.runtime.store.kv_set('compression:checkpoint:' + identifier, checkpoint)
@@ -155,6 +158,7 @@ class Agents:
         row = self.declarations.get(identifier)
         if not row or not row.get('ephemeral'):
             return
+        self.runtime.tool_leases.clear_agent(identifier)
         del self.declarations[identifier]
         instance = self.instances.pop(identifier, None)
         if instance:
@@ -227,6 +231,13 @@ class Agents:
             return copy.deepcopy(instance.managed_plugins) if instance else []
         return copy.deepcopy(self.runtime.personas.get(row['effective_persona_id']).get('visible_plugins'))
 
+    def visible_mcp(self, identifier):
+        row = self.raw(identifier)
+        if row['persona_mode'] in ('managed', 'fork'):
+            instance = self.instances.get(identifier)
+            return copy.deepcopy(instance.managed_mcp) if instance else []
+        return None
+
     def snapshot(self, identifier):
         row = copy.deepcopy(self.profile(identifier))
         if not row['ready']:
@@ -236,6 +247,7 @@ class Agents:
         else:
             row['prompt'] = self.instances[identifier].managed_prompt if row['persona_mode'] == 'managed' else self.runtime.personas.get(row['effective_persona_id'])['prompt']
         row['_visible_plugins'] = self.visible_plugins(identifier)
+        row['_visible_mcp'] = self.visible_mcp(identifier)
         return row
 
     def persona_in_use(self, identifier):

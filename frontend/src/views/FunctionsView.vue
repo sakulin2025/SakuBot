@@ -48,12 +48,14 @@ watch([() => store.status?.registry_revision, () => store.status?.agents_revisio
       <STable class="functions-table">
         <colgroup>
           <col class="function-name-column" />
+          <col style="width: 80px" />
           <col />
           <col class="function-action-column" />
         </colgroup>
         <thead>
           <tr>
             <th>函数</th>
+            <th>展示</th>
             <th>描述</th>
             <th></th>
           </tr>
@@ -66,6 +68,7 @@ watch([() => store.status?.registry_revision, () => store.status?.agents_revisio
                 <strong>{{ fn.name }}</strong>
               </div>
             </td>
+            <td>{{ { core: '常驻', deferred: '按需', internal: '程序' }[fn.exposure] || '按需' }}</td>
             <td>
               <div class="function-description">{{ fn.description || '—' }}</div>
             </td>
@@ -85,6 +88,8 @@ watch([() => store.status?.registry_revision, () => store.status?.agents_revisio
     <dl class="detail-grid">
       <dt>描述</dt>
       <dd>{{ detail?.description }}</dd>
+      <dt>展示</dt>
+      <dd>{{ detail ? { core: '常驻', deferred: '按需', internal: '程序' }[detail.exposure] : '' }}</dd>
     </dl>
     <h3>参数</h3>
     <pre class="json-block">{{ JSON.stringify(detail?.parameters, null, 2) }}</pre>

@@ -42,3 +42,7 @@ Mattermost 是内置插件，运行程序位于 `/app/sakubot/plugins/mattermost
 ## 原生交互与Webhook
 
 mattermost_send新增原生body模式；其他路径使用mattermost_request。mattermost_webhook创建通用HTTP入口，事件为mattermost.webhook.<入口ID>，可绑定脚本、wake或临时监听。回调地址复用斜杠命令页的SakuBot基础地址，无需启用Slash。详细字段、返回、原生按钮示例与身份边界见skills/mattermost/references/webhooks.md。旧专用按钮登记、mattermost_actions和mattermost.action.*.*入口已移除，不自动迁移旧按钮或旧绑定；用新Webhook URL更新消息即可。
+
+<!-- native-skills:start -->
+业务函数使用 `skill_search → skill_read → skill_tool(skill,func,args)`，直接执行，不需要工具加载。逐步交互工具以插件或 MCP 服务器为单位，通过 `tool_search → tool_load(type,id)` 整组加载。
+<!-- native-skills:end -->

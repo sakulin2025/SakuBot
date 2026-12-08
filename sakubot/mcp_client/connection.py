@@ -1,9 +1,7 @@
 """One task owns each SDK connection and all of its context managers."""
 import asyncio
 import contextlib
-import hashlib
 import json
-import re
 import time
 
 import anyio
@@ -16,12 +14,8 @@ from sakubot.plugin import Tool, ToolResultError
 from .configuration import names
 from .results import convert
 from .diagnostics import Diagnostics
-
-
-def alias(server, name):
-    stem = re.sub(r'[^A-Za-z0-9_-]', '_', server + '_' + name)[:42]
-    digest = hashlib.sha256((server + '\0' + name).encode()).hexdigest()[:16]
-    return 'mcp_' + stem + '_' + digest
+from .naming import tool_names
+from .sse import sse_transport
 
 
 class Connection:
@@ -34,6 +28,7 @@ class Connection:
         self.attempted = asyncio.Event()
         self.catalog = []
         self.handlers = {}
+        self.function_names = {}
         self.status = '未连接'
         self.error = ''
         self.protocol = ''
@@ -55,6 +50,7 @@ class Connection:
         return self.base_selected(name) and name not in policy.get('excluded_tools', []) and ('*' in selected or name in selected)
 
     def sync_tools(self):
+        self.function_names = tool_names(self.service.sources().values(), self.source, self.catalog)
         entries = []
         for item in self.catalog:
             if not self.selected(item.name):
@@ -63,10 +59,13 @@ class Connection:
                 async def handler(invocation, arguments, name=item.name):
                     return await self.call(name, arguments, invocation)
                 self.handlers[item.name] = handler
-            entries.append(Tool(alias(self.row['id'], item.name),
+            entries.append(Tool(self.function_name(item.name),
                 '[' + self.row['name'] + '] ' + (item.description or item.name), item.input_schema,
-                self.handlers[item.name], plugin_id=self.source.owner_id, group=self.source.group, visible=self.allowed))
+                self.handlers[item.name], plugin_id=self.service.id, group=self.source.group, visible=self.allowed))
         self.service.publish(self, entries)
+
+    def function_name(self, name):
+        return self.function_names[name]
 
     async def discover(self, client):
         catalog, cursors = [], set()
@@ -82,12 +81,12 @@ class Connection:
             cursors.add(cursor)
         if len({item.name for item in catalog}) != len(catalog):
             raise ValueError('MCP 服务器返回重复工具名')
-        previous = self.catalog
+        previous = self.catalog, self.function_names
         self.catalog = catalog
         try:
             self.sync_tools()
         except BaseException:
-            self.catalog = previous
+            self.catalog, self.function_names = previous
             raise
 
     async def watch(self, client):
@@ -135,6 +134,8 @@ class Connection:
                         transport = StdioServerParameters(command=self.row['command'],
                             args=json.loads(self.row['args_json']), env=json.loads(self.row['env_json']),
                             cwd=self.row['cwd'] or None)
+                    elif self.row['transport'] == 'sse':
+                        transport = sse_transport(self.row)
                     else:
                         http = await stack.enter_async_context(httpx2.AsyncClient(
                             headers=json.loads(self.row['headers_json']),

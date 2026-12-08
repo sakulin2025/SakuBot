@@ -32,7 +32,7 @@ class Listeners:
         return {**row,'active':active,'status':status}
 
     def register(self,plugin):
-        plugin.tool('event_listen',
+        plugin.skill_handler('event_listen',
             '临时监听事件并唤醒主智能体。create/list/get/update/delete；source支持具体ID和*通配，允许尚未声明的来源；'
             'once=true默认命中一次后失效，false持续到期。expires_in默认3600秒。source_params使用来源文档的筛选/订阅参数。'
             'block_scripts=true仅阻止匹配事件启动自动化脚本，不阻止其他wake绑定、其他监听或已经运行的脚本。'
@@ -49,7 +49,7 @@ class Listeners:
                 'block_scripts':{'type':'boolean','description':'匹配时阻止自动化脚本触发，默认false'},
                 'send_result_to_source':{'type':'boolean','description':'本次唤醒是否向当前主会话源报告；默认继承创建时的本轮设置'},
                 'enabled':{'type':'boolean','description':'是否启用，默认true'}},
-             'required':['action'],'additionalProperties':False},self.manage,audience='main')
+             'required':['action'],'additionalProperties':False},self.manage,audience='main',skill='script-automation',tool_exposure='internal')
 
     async def manage(self,inv,args):
         records=self.records()

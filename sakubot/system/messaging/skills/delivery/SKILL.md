@@ -1,7 +1,21 @@
 ---
 name: 主对话消息与附件
 description: 主 Agent 发送文字、图片、语音、视频、文件，或确认当前主对话源时使用。
+# generated skill entries
+functions: {"message_select_source": {"backend": "message_select_source", "timeout": 120}, "message_send": {"backend": "message_send", "timeout": 120}, "message_set_source_trust": {"backend": "message_set_source_trust", "timeout": 120}, "message_sources": {"backend": "message_sources", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="messaging.delivery", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
+
 # 主对话消息与附件
 
 - 普通最终回复直接回答；需要多媒体或主动发送一组内容时调用 message_send。

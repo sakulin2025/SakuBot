@@ -16,7 +16,7 @@ class GalleryPolling:
         self.poll_running=False
         self.poll_advance_requested=False
         self.poll_ignore_quiet=False
-        self.function(self.push_now,name="gallery_push_now")
+        self.skill_function(self.push_now,name="gallery_push_now", skill='usage', tool_exposure='internal')
         self.trigger_source('push_received','收到图库推送',
             event_schema={'description':'已从图库领取并本地持久保存的图片ID批次，不代表图片已经发送给用户。',
                 'properties':{'batch_id':{'type':'string','description':'持久批次ID，用于去重'},

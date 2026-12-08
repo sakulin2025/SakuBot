@@ -48,6 +48,8 @@ class Runtime:
         self.store.on_log = lambda row: self.live.publish('activity', activity=row) if row['run_id'] else None
         self.workspace = Workspace(config.root / 'workspace', store)
         self.skills = Skills(self)
+        from .tool_leases import ToolLeases
+        self.tool_leases = ToolLeases(self)
         from .mcp_client import MCPClientService
         self.mcp = MCPClientService(self)
         from .calendar import CalendarService
@@ -186,6 +188,7 @@ class Runtime:
             ):
                 self.store.db.execute('INSERT OR REPLACE INTO kv(key,value) VALUES (?,?)', (key, encode(value)))
         self.compression.clear_agent("main")
+        self.tool_leases.clear_agent('main')
         instance.history, instance.pending = [], []
         self.store.log('warning', 'agents', 'context.cleared', data={'agent_id': 'main', 'cutoff': cutoff})
         self.live.models.clear()
@@ -254,12 +257,12 @@ class Runtime:
         if kind == 'notify':
             if not content.strip():
                 raise ValueError('通知文字不能为空')
+            if target == 'main':
+                row = await self.conversation.notify(content, source=source, response_id='notify:' + uid,
+                    send_to_source=send_result_to_source, include_context=include_context, meta=meta)
+                return {'id': row['id'], 'uid': uid, 'kind': kind}
             row = self.store.event('notify', source, content, target=target, uid='notify:' + uid,
                 meta={**(meta or {}), 'role': 'assistant', 'exclude_context': not include_context, 'send_result_to_source': send_result_to_source})
-            if target == 'main':
-                if send_result_to_source:
-                    self.conversation.publish('text', response_id='notify:' + uid, text=content, final=True)
-                return {'id': row['id'], 'uid': uid, 'kind': kind}
             delivery_id = 'notify:' + uid
             self.deliveries.enqueue(target, content, delivery_id)
             return {'id': row['id'], 'uid': uid, 'kind': kind, 'delivery_id': delivery_id}
@@ -297,9 +300,7 @@ class Runtime:
         return {'id': row['id'], 'uid': row['uid'], 'cancelled': bool(changed), 'status': status}
 
     async def deliver_reply(self, invocation, result):
-        await self.conversation.respond(result, run_id=invocation.run_id,
-            send_to_source=invocation.send_result_to_source,
-            delivery_target=invocation.metadata.get('reply_target', ''),
+        await self.conversation.respond(result, invocation=invocation,
             response_id=invocation.metadata.get('response_id', invocation.run_id + ':final'), exclude=[source for source, texts in invocation.metadata.get('sent_source_texts', {}).items() if result in texts])
 
     def prepare_agent(self, inv):
@@ -571,11 +572,8 @@ class Runtime:
                 if text:
                     try:
                         response_id='model-notice:'+inv.run_id+':'+kind
-                        self.store.event('notify','model',text,target='main',uid=response_id,
-                            meta={'role':'assistant','exclude_context':True,'run_id':inv.run_id,'model_notice':kind,
-                                  'send_result_to_source':inv.send_result_to_source})
-                        if inv.send_result_to_source and not inv.metadata.get('reply_target'):
-                            self.conversation.publish('text',response_id=response_id,run_id=inv.run_id,text=text,final=True)
+                        await self.conversation.notify(text, source='model', response_id=response_id,
+                                                       invocation=inv, meta={'model_notice': kind})
                     except Exception as problem:
                         self.store.log('warning','model','retry.notice.failed',run_id=inv.run_id,data={'error':type(problem).__name__})
             async def retry_attempt(attempt):
@@ -643,7 +641,7 @@ class Runtime:
                 if not rejection:
                     progress.completed(call['function']['name'], time.monotonic() - tool_started, result)
                 if require_first_send and call_index == 0 and not (isinstance(result, dict) and result.get('submitted') is True):
-                    rejection = '本工具未执行：本批首项 message_send 未成功提交进展消息，请先修正发送参数并重试。'
+                    rejection = '本工具未执行：本批首项未成功提交进展消息，请先修正 message_send 或 workspace_shell_wait 的参数并重试。'
                 content = content[:20000]
                 if call_index == len(calls) - 1:
                     reminder = progress.reminder()
@@ -807,5 +805,5 @@ class Runtime:
         invocation = Invocation("catalog", self.main_target(),
             agent_id=agent_id, persona_id=profile["effective_persona_id"], instance=self.agents.get(agent_id))
         return [{"name": tool.name, "plugin_id": tool.plugin_id, "source_label": self.registry.tool_sources.get(tool.plugin_id) or ("系统" if required(tool.plugin_id) else tool.plugin_id), "description": tool.description,
-            "parameters": tool.parameters, "available": bool(model and model.capabilities.tools)}
+            "parameters": tool.parameters, "exposure": tool.exposure, "available": bool(model and model.capabilities.tools)}
             for tool in self.registry.available(invocation)]

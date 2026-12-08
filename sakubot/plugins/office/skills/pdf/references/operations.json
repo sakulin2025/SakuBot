@@ -1,0 +1,17 @@
+{
+  "pdf_create": {
+    "returns": "返回值: object\n返回值.path: string；产物工作空间相对路径\n返回值.bytes: integer；文件字节数\n返回值.artifact: object；发布的附件信息\n返回值.artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值.artifact.name: string；文件显示名称\n返回值.artifact.mime: string；MIME 内容类型\n返回值.artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值.recalculated: boolean（可省略）；是否已完成表格重算"
+  },
+  "pdf_form": {
+    "returns": "返回值（分支1）: object\n返回值（分支1）.path: string；产物工作空间相对路径\n返回值（分支1）.bytes: integer；文件字节数\n返回值（分支1）.artifact: object；发布的附件信息\n返回值（分支1）.artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值（分支1）.artifact.name: string；文件显示名称\n返回值（分支1）.artifact.mime: string；MIME 内容类型\n返回值（分支1）.artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值（分支1）.recalculated: boolean（可省略）；是否已完成表格重算\n返回值（分支2）: object\n返回值（分支2）.fields: array；PDF 表单字段\n返回值（分支2）.fields[]: object\n返回值（分支2）.fields[].name: string；表单字段名\n返回值（分支2）.fields[].type: string；PDF /FT 字段类型\n返回值（分支2）.fields[].value: string；当前文本值\n返回值（分支2）.fields[].options: array；可选项\n返回值（分支2）.fields[].options[]: string"
+  },
+  "pdf_merge": {
+    "returns": "返回值: object\n返回值.path: string；产物工作空间相对路径\n返回值.bytes: integer；文件字节数\n返回值.artifact: object；发布的附件信息\n返回值.artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值.artifact.name: string；文件显示名称\n返回值.artifact.mime: string；MIME 内容类型\n返回值.artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值.recalculated: boolean（可省略）；是否已完成表格重算"
+  },
+  "pdf_read": {
+    "returns": "返回值: object\n返回值.path: string；源 PDF 路径\n返回值.total_pages: integer；总页数\n返回值.pages: array；本页读取的页面\n返回值.pages[]: object\n返回值.pages[].page: integer；1起始页码\n返回值.pages[].text: string；提取文本，扫描件可能为空\n返回值.pages[].tables: array（可省略）；抽取的表格：表格/行/单元格，单元格可能为空\n返回值.pages[].tables[]: array\n返回值.pages[].tables[][]: array\n返回值.pages[].tables[][][]（分支1）: string\n返回值.pages[].tables[][][]（分支2）: null\n返回值.next_page（分支1）: integer\n返回值.next_page（分支2）: null"
+  },
+  "pdf_render": {
+    "returns": "返回值: object\n返回值.total_pages: integer；文档总页数\n返回值.previews: array；本次渲染的页面\n返回值.previews[]: object\n返回值.previews[].page: integer；1起始页码\n返回值.previews[].path: string；预览图片路径\n返回值.previews[].bytes: integer；图片字节数\n返回值.previews[].artifact: object（可省略）；可发布的预览附件\n返回值.previews[].artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值.previews[].artifact.name: string；文件显示名称\n返回值.previews[].artifact.mime: string；MIME 内容类型\n返回值.previews[].artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值.vision: object；是否已把图片提交给当前视觉模型；queued=false 时含原因\n返回值.vision 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值.pdf: object（可省略）；先转换得到的 PDF 资料\n返回值.pdf.path: string；产物工作空间相对路径\n返回值.pdf.bytes: integer；文件字节数\n返回值.pdf.artifact: object；发布的附件信息\n返回值.pdf.artifact.url: string；框架附件 URL，有时效，不是工作空间路径\n返回值.pdf.artifact.name: string；文件显示名称\n返回值.pdf.artifact.mime: string；MIME 内容类型\n返回值.pdf.artifact.expires: number；附件过期时间，Unix 秒，UTC 基准\n返回值.pdf.recalculated: boolean（可省略）；是否已完成表格重算"
+  }
+}

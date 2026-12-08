@@ -1,0 +1,11 @@
+{
+  "team_create_member": {
+    "returns": "返回值: object\n返回值.id: string；成员本地 ID\n返回值.name: string；名称\n返回值.description: string；职责\n返回值.persona.prompt: string；完整自管理人格\n返回值.persona.visible_plugins: array<string> | null；插件 ID，null 为全部插件\n返回值.persona.visible_mcp: array<string> | null；独立的 MCP 服务器 ID，null 为全部 MCP，[] 禁用 MCP 工具\n返回值.model_id: string；插件模型默认值，空字符串继承\n返回值.agent.id: string；完整 Agent ID\n返回值.agent.model_source: string；生效模型来源\n返回值.agent.model_name: string；生效模型名称"
+  },
+  "team_get_member": {
+    "returns": "返回值: object\n返回值.id: string；成员本地 ID\n返回值.name: string；名称\n返回值.description: string；职责\n返回值.persona.prompt: string；完整自管理人格\n返回值.persona.visible_plugins: array<string> | null；插件 ID，null 为全部插件\n返回值.persona.visible_mcp: array<string> | null；独立的 MCP 服务器 ID，null 为全部 MCP，[] 禁用 MCP 工具\n返回值.model_id: string；插件模型默认值，空字符串继承\n返回值.agent.id: string；完整 Agent ID\n返回值.agent.model_source: string；生效模型来源\n返回值.agent.model_name: string；生效模型名称\n返回值.available_plugins: array<object>；真实插件选项，含 id、name、required、available；不可将 MCP ID 填入 visible_plugins\n返回值.available_mcp: array<object>；MCP 服务器选项，含 id、name、enabled、ready、allowed、managed_by；id 填入 visible_mcp，allowed 表示服务器白名单是否允许该成员"
+  },
+  "team_update_member": {
+    "returns": "返回值: object\n返回值.id: string；成员本地 ID\n返回值.name: string；名称\n返回值.description: string；职责\n返回值.persona.prompt: string；完整自管理人格\n返回值.persona.visible_plugins: array<string> | null；插件 ID，null 为全部插件\n返回值.persona.visible_mcp: array<string> | null；独立的 MCP 服务器 ID，null 为全部 MCP，[] 禁用 MCP 工具\n返回值.model_id: string；插件模型默认值，空字符串继承\n返回值.agent.id: string；完整 Agent ID\n返回值.agent.model_source: string；生效模型来源\n返回值.agent.model_name: string；生效模型名称"
+  }
+}

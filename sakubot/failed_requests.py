@@ -15,7 +15,7 @@ class FailedRequests:
             '重试主智能体最近一次失败的模型请求；仅当最后一次主智能体运行因模型请求失败且当前空闲时有效。'
             '建议仅在自动化脚本中调用。智能体主动调用必定失败，因为正在调用工具说明当前模型已成功返回。'
             '复用原消息和已完成工具结果，不重新执行已完成工具，不新增唤醒消息。',
-            {'type':'object','properties':{},'additionalProperties':False},self.tool)
+            {'type':'object','properties':{},'additionalProperties':False},self.tool,exposure='internal')
 
     async def tool(self,inv,args):
         if inv.origin=='agent':raise ValueError('智能体正在成功执行工具，不能重试；该工具建议仅供脚本调用')

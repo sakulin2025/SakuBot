@@ -1,7 +1,20 @@
 ---
 name: mattermost
 description: 使用 Mattermost 查询用户、团队、频道、消息或话题，发送消息与文件，管理 Slash 事件入口和动作绑定，发送交互按钮、绑定点击事件，或调用 Mattermost 官方 API。
+# generated skill entries
+functions: {"mattermost_channels": {"backend": "mattermost_channels", "timeout": 120}, "mattermost_command": {"backend": "mattermost_command", "timeout": 120}, "mattermost_file": {"backend": "mattermost_file", "timeout": 120}, "mattermost_lookup": {"backend": "mattermost_lookup", "timeout": 120}, "mattermost_post_action": {"backend": "mattermost_post_action", "timeout": 120}, "mattermost_read_posts": {"backend": "mattermost_read_posts", "timeout": 120}, "mattermost_request": {"backend": "mattermost_request", "timeout": 120}, "mattermost_send": {"backend": "mattermost_send", "timeout": 120}, "mattermost_webhook": {"backend": "mattermost_webhook", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="mattermost.mattermost", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
 
 # Mattermost
 

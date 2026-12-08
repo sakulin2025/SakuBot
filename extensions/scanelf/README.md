@@ -15,3 +15,7 @@ Scanner 断连或上游观测超过 60 秒时停止判断；恢复或重新连�
 原生 WS 单帧最多包含 500 台设备。仅在变化快照被截断时，通过分页 HTTP 补齐当前设备列表；不是定时轮询，也不把缺失条目当作下线。事件来自状态快照比较，极短时间内的多次变化可能被服务端合并；要查询完整已记录历史，使用 `scanelf_device_timeline`。
 
 触发只执行绑定脚本，不自动向主上下文注入数据；是否通知或唤醒智能体由脚本和失败策略决定。现有触发源 ID、参数和绑定保持兼容。
+
+<!-- native-skills:start -->
+业务函数使用 `skill_search → skill_read → skill_tool(skill,func,args)`，直接执行，不需要工具加载。逐步交互工具以插件或 MCP 服务器为单位，通过 `tool_search → tool_load(type,id)` 整组加载。
+<!-- native-skills:end -->

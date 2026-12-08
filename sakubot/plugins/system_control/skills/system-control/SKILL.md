@@ -1,7 +1,20 @@
 ---
 name: system-control
 description: 管理 SakuBot、动态加载或重载插件、开发和发布第三方插件，以及安排重启后继续任务。
+# generated skill entries
+functions: {"plugin_project": {"backend": "plugin_project", "timeout": 120}, "system_config": {"backend": "system_config", "timeout": 120}, "system_operations": {"backend": "system_operations", "timeout": 120}, "system_plugins": {"backend": "system_plugins", "timeout": 120}, "system_restart": {"backend": "system_restart", "timeout": 120}, "system_startup_wake": {"backend": "system_startup_wake", "timeout": 120}, "system_status": {"backend": "system_status", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="system_control.system-control", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
 
 通过 system_status、system_plugins、system_config、plugin_project、system_operations、system_restart 和 system_startup_wake 操作框架。只有主智能体可调用这些管理函数。
 

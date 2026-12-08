@@ -22,7 +22,7 @@ class Extension(Management, Plugin):
         self.last_info = {}
         self.timeline_page = {}
         self.fields = [field('base_url','URL',required=True),field('token','Token','secret')]
-        for name, method in [('scanelf_devices',self.query_devices),('scanelf_device_memory',self.device_memory),('scanelf_device_timeline',self.device_timeline),('scanelf_device_manage',self.device_manage)]: self.function(method,name=name)
+        for name, method in [('scanelf_devices',self.query_devices),('scanelf_device_memory',self.device_memory),('scanelf_device_timeline',self.device_timeline),('scanelf_device_manage',self.device_manage)]: self.skill_function(method,name=name, skill='usage', tool_exposure='internal')
         self.management('ScanElf',[collection('upstream','设备管理',[
             field('mac','MAC',required=True,immutable=True,placeholder='AA:BB:CC:DD:EE:FF'),
             field('name','ScanElf 名称',max_length=80,placeholder='例如：书房电脑'),

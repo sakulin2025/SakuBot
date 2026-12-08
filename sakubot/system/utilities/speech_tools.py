@@ -71,17 +71,17 @@ def register(plugin):
     async def voices(invocation, args):
         return {'items': tts_voices.listing(runtime, invocation), 'main_voice_id':tts_voices.catalog(runtime)['main_voice_id']}
 
-    plugin.tool('speech_voices', '查询框架音色列表、主音色选择及自管理来源。', object_schema(), voices)
-    plugin.tool('speech_models', '查询可用的语音识别和合成模型。返回模型条目 ID 与管理插件。',
-                object_schema(), models)
-    plugin.tool('speech_config', '查询、选择或重置本轮语音配置。TTS 选择 voice_id，ASR 选择 model_id。',
+    plugin.skill_handler('speech_voices', '查询框架音色列表、主音色选择及自管理来源。', object_schema(), voices, skill='basics', tool_exposure='internal')
+    plugin.skill_handler('speech_models', '查询可用的语音识别和合成模型。返回模型条目 ID 与管理插件。',
+                object_schema(), models, skill='basics', tool_exposure='internal')
+    plugin.skill_handler('speech_config', '查询、选择或重置本轮语音配置。TTS 选择 voice_id，ASR 选择 model_id。',
                 object_schema({
                     'kind': {'type': 'string', 'enum': list(KINDS), 'description': '合成或识别'},
                     'action': {'type': 'string', 'enum': ['get', 'set', 'reset'], 'description': '默认 get'},
                     'model_id': {**text('ASR 模型 ID'), 'minLength': 1},
                     'voice_id': {**text('TTS 使用 speech_voices 返回的 ID'), 'minLength': 1},
-                }, ('kind',)), configure)
-    plugin.tool('speech_transcribe', '转写工作空间或框架附件中的 WAV 或 MP3。',
-                object_schema({'audio': {**text('工作空间相对路径或框架附件 URL'), 'minLength': 1}}, ('audio',)), transcribe)
-    plugin.tool('speech_synthesize', '将正文合成为音频附件。生成的附件可交给支持音频的消息工具。',
-                object_schema({'text': {**text('要朗读的正文'), 'minLength': 1, 'maxLength': 4000}, 'voice_id': text('音色 ID；省略使用本轮选择或主音色')}, ('text',)), synthesize)
+                }, ('kind',)), configure, skill='basics', tool_exposure='internal')
+    plugin.skill_handler('speech_transcribe', '转写工作空间或框架附件中的 WAV 或 MP3。',
+                object_schema({'audio': {**text('工作空间相对路径或框架附件 URL'), 'minLength': 1}}, ('audio',)), transcribe, skill='basics', tool_exposure='internal')
+    plugin.skill_handler('speech_synthesize', '将正文合成为音频附件。生成的附件可交给支持音频的消息工具。',
+                object_schema({'text': {**text('要朗读的正文'), 'minLength': 1, 'maxLength': 4000}, 'voice_id': text('音色 ID；省略使用本轮选择或主音色')}, ('text',)), synthesize, skill='basics', tool_exposure='internal')

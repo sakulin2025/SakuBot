@@ -1,5 +1,7 @@
 # PDF、文档和表格技能移植（0.19.0）
 
+> 当前使用 `skill_search → skill_read → skill_tool` 读取并执行 office.documents、office.pdf 和 office.spreadsheets；底层函数默认按需展示。完整执行契约见 [技能执行与检索](skill-execution.md)。
+
 > 0.20.0 更新：基础能力改由系统自动提供；PDF、Word、表格现合并为一个 office 文档处理插件。当前架构见 [系统能力与扩展](system-and-extensions.md)。
 
 将当前会话的 pdf、documents、spreadsheets 工作流程移植成三个 SakuBot 内置插件，使用公共 Plugin API 注册工具和只读 Skill。不是复制 Codex 专用运行时、云端连接或引用指令；没有新增平台/会话权限控制。

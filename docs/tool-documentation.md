@@ -35,3 +35,7 @@
 Mattermost原生查询过大可返回truncated/preview/hint；preview是片段而非完整JSON。脚本执行详情的input/output已解析，tool_calls内arguments/output仍为JSON文本，这两层不能混用。
 
 这些资料来自源码阅读，没有设备调用、模型调用或接口实测；不把文档覆盖等同于运行验证。
+
+## 技能优先接口
+
+业务操作优先通过 skill_search、skill_read 和 skill_tool(skill,func,args)。技能函数独立注册，不要求 tool_load；参数来自当前原生后端或文件函数 parameters。模型工具才使用 core/deferred/internal，并按插件或 MCP 整组加载；返回契约仍由本文件约定的 tool_documentation.json 维护，迁移副本位于技能 references/operations.json。接口变更时同步技能资料。开发方法见 [技能执行与检索](skill-execution.md)。

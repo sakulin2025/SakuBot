@@ -6,8 +6,8 @@ from pathlib import Path
 
 from sakubot.plugin import Invocation, Plugin, object_schema, text
 from sakubot.store import encode
-from sakubot.personas import managed_persona
 from .confirmations import Confirmations
+from .visibility import migrate as migrate_visibility, validate as validate_visibility, options as visibility_options
 
 
 class Extension(Confirmations, Plugin):
@@ -46,7 +46,7 @@ class Extension(Confirmations, Plugin):
                     persona = self.personas.get(self.runtime.config.settings.main_persona_id)
                 member = {**member, 'persona_mode': 'managed', 'persona_id': '',
                     'persona': {'prompt': persona['prompt'], 'visible_plugins': persona.get('visible_plugins')}}
-            migrated.append(member)
+            migrated.append(migrate_visibility(self, member))
         if migrated != members:
             self.runtime.store.kv_set('team:members', migrated)
         self.sync_agents(migrated)
@@ -57,25 +57,28 @@ class Extension(Confirmations, Plugin):
         self.api("members/{identifier}", self.delete_member, methods=("DELETE",))
         self.api("tasks", self.page_tasks)
         self.api("tasks", self.page_task_action, methods=("POST",))
-        self.tool("team_members", "查看专业团队的 Agent 名称、职责、ID 及可用状态。先选择适合任务的成员，再用 team_delegate 委派。返回人格来源、模型和当前状态；完整人格用 team_get_member 查看。可用 team_create_member 动态创建成员，无须重载插件。",
-            {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}, self.list_members)
-        self.tool("team_delegate", "把分析或调查委派给专业团队中的指定 Agent，立即返回任务 ID。独立任务可并行，完成后通过 wake 回报主 Agent。成员使用各自的人格、模型与可见插件函数。",
-            {'type': 'object', 'properties': {'agent_id': {'type': 'string', 'description': 'team_members 返回的 Agent ID'}, 'goal': {'type': 'string', 'description': '任务目标与完成标准'}, 'context': {'type': 'string', 'description': '必需资料'}, 'resources': {'type': 'array', 'items': {'type': 'string', 'description': '一个列表元素；本任务占用的资源标识列表，冲突资源不能同时操作'}, 'maxItems': 10, 'description': '本任务占用的资源标识列表，冲突资源不能同时操作'}, 'timeout': {'type': 'integer', 'minimum': 30, 'maximum': 3600, 'description': '成员任务的执行超时秒数，不含等待确认时间'}}, 'required': ['agent_id', 'goal'], 'additionalProperties': False}, self.delegate)
-        self.tool("team_tasks", "查看专业团队任务、最新进度和结果，或取消未完成任务。主 Agent 读到完成/失败结果后自动取消仍在排队的对应完成通知，无需再次处理。中断任务不会自动重新执行。",
-            {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'get', 'cancel'], 'description': '本工具要执行的动作；仅接受枚举列出的操作'}, 'id': {'type': 'string', 'description': '团队任务 ID，不是智能体 ID'}}, 'required': ['action'], 'additionalProperties': False}, self.manage)
+        self.skill_handler("team_members", "查看专业团队的 Agent 名称、职责、ID 及可用状态。先选择适合任务的成员，再用 team_delegate 委派。返回人格来源、模型和当前状态；完整人格用 team_get_member 查看。可用 team_create_member 动态创建成员，无须重载插件。",
+            {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}, self.list_members, skill='collaboration', tool_exposure='deferred')
+        self.skill_handler("team_delegate", "把分析或调查委派给专业团队中的指定 Agent，立即返回任务 ID。独立任务可并行，完成后通过 wake 回报主 Agent。成员使用各自的人格、模型、可见插件和 MCP 工具。",
+            {'type': 'object', 'properties': {'agent_id': {'type': 'string', 'description': 'team_members 返回的 Agent ID'}, 'goal': {'type': 'string', 'description': '任务目标与完成标准'}, 'context': {'type': 'string', 'description': '必需资料'}, 'resources': {'type': 'array', 'items': {'type': 'string', 'description': '一个列表元素；本任务占用的资源标识列表，冲突资源不能同时操作'}, 'maxItems': 10, 'description': '本任务占用的资源标识列表，冲突资源不能同时操作'}, 'timeout': {'type': 'integer', 'minimum': 30, 'maximum': 3600, 'description': '成员任务的执行超时秒数，不含等待确认时间'}}, 'required': ['agent_id', 'goal'], 'additionalProperties': False}, self.delegate, skill='collaboration', tool_exposure='deferred')
+        self.skill_handler("team_tasks", "查看专业团队任务、最新进度和结果，或取消未完成任务。主 Agent 读到完成/失败结果后自动取消仍在排队的对应完成通知，无需再次处理。中断任务不会自动重新执行。",
+            {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'get', 'cancel'], 'description': '本工具要执行的动作；仅接受枚举列出的操作'}, 'id': {'type': 'string', 'description': '团队任务 ID，不是智能体 ID'}}, 'required': ['action'], 'additionalProperties': False}, self.manage, skill='collaboration', tool_exposure='deferred')
 
         visible_schema = {'anyOf': [{'type': 'array', 'items': {'type': 'string'}, 'maxItems': 100}, {'type': 'null'}],
-            'description': '可见插件 ID；null 表示所有插件，空数组表示不提供插件工具。团队待确认和报告函数需要包含 team。'}
-        self.tool('team_create_member', '创建持久化团队 Agent。提供独立的人格提示词，固定自管理人格；立即声明并可委派，不重载插件，不影响其他成员。先查看现有成员，避免重复创建。model_id 留空继承默认模型。',
-            {'type': 'object', 'properties': {'name': {'type': 'string', 'description': '成员名称'}, 'description': {'type': 'string', 'description': '职责和适用任务'}, 'prompt': {'type': 'string', 'description': '完整人格和工作方式，不要把一次性任务当成人格'}, 'visible_plugins': {'anyOf': [{'type': 'array', 'items': {'type': 'string', 'description': '一个列表元素；元素结构由该参数定义'}, 'maxItems': 100}, {'type': 'null'}], 'description': '可见插件 ID；null 表示所有插件，空数组表示不提供插件工具。团队待确认和报告函数需要包含 team。'}, 'model_id': {'type': 'string', 'description': '框架模型条目 ID，留空继承默认'}}, 'required': ['name', 'description', 'prompt'], 'additionalProperties': False}, self.create_member_tool)
-        self.tool('team_get_member', '读取团队成员完整配置、插件持有的人格、可见插件及模型覆盖信息。编辑前先读取。',
-            {'type': 'object', 'properties': {'agent_id': {'type': 'string', 'description': '团队 Agent ID'}}, 'required': ['agent_id'], 'additionalProperties': False}, self.get_member_tool)
-        self.tool('team_update_member', '修改现有团队成员，未传字段保持不变。人格或模型修改从下一次任务开始生效，保留当前运行和上下文；人格和可见插件由专业团队通过实例接口控制；Agent 管理中的模型覆盖仍优先。',
-            {'type': 'object', 'properties': {'agent_id': {'type': 'string', 'description': '团队 Agent ID'}, 'name': {'type': 'string', 'description': '更新后的成员显示名；省略保留'}, 'description': {'type': 'string', 'description': '更新后的职责描述；省略保留'}, 'prompt': {'type': 'string', 'description': '自管理人格完整内容'}, 'visible_plugins': {'anyOf': [{'type': 'array', 'items': {'type': 'string', 'description': '一个列表元素；元素结构由该参数定义'}, 'maxItems': 100}, {'type': 'null'}], 'description': '可见插件 ID；null 表示所有插件，空数组表示不提供插件工具。团队待确认和报告函数需要包含 team。'}, 'model_id': {'type': 'string', 'description': '框架模型条目 ID，空字符串继承默认'}}, 'required': ['agent_id'], 'additionalProperties': False}, self.update_member_tool)
+            'description': 'available_plugins 中的插件 ID，不能填写 MCP 服务器 ID。null 表示全部插件，[] 仅保留系统必需能力。团队报告和待确认需要 team。'}
+        mcp_schema = {'anyOf': [{'type': 'array', 'items': {'type': 'string'}, 'maxItems': 100}, {'type': 'null'}],
+            'description': 'team_get_member 返回的 available_mcp[].id；与 visible_plugins 独立。创建时省略或 null 表示全部 MCP，更新时省略保留；[] 不提供远端 MCP 工具，仍受服务器 Agent 白名单限制。'}
+        self.skill_handler('team_create_member', '创建持久化团队 Agent。提供独立的人格提示词，固定自管理人格；立即声明并可委派，不重载插件，不影响其他成员。先查看现有成员，避免重复创建。model_id 留空继承默认模型。visible_plugins 选择插件，visible_mcp 独立选择 MCP 服务器；先用 mcp_manage(action="list") 查询 MCP ID，不能把 MCP ID 填入插件列表。',
+            {'type': 'object', 'properties': {'name': {'type': 'string', 'description': '成员名称'}, 'description': {'type': 'string', 'description': '职责和适用任务'}, 'prompt': {'type': 'string', 'description': '完整人格和工作方式，不要把一次性任务当成人格'}, 'visible_plugins': visible_schema, 'visible_mcp': mcp_schema, 'model_id': {'type': 'string', 'description': '框架模型条目 ID，留空继承默认'}}, 'required': ['name', 'description', 'prompt'], 'additionalProperties': False}, self.create_member_tool, skill='create-agent', tool_exposure='deferred')
+        self.skill_handler('team_get_member', '读取团队成员完整配置、人格、可见插件、可见 MCP、模型覆盖，以及 available_plugins / available_mcp 可选 ID。编辑前先读取；两类 ID 不能混用。',
+            {'type': 'object', 'properties': {'agent_id': {'type': 'string', 'description': '团队 Agent ID'}}, 'required': ['agent_id'], 'additionalProperties': False}, self.get_member_tool, skill='create-agent', tool_exposure='deferred')
+        self.skill_handler('team_update_member', '修改现有团队成员，未传字段保持不变。先用 team_get_member 获取 available_plugins 和 available_mcp；插件 ID 填 visible_plugins，MCP 服务器 ID 填 visible_mcp。人格或模型变更从下一任务生效；收紧工具可见性立即撤销后续访问。保留上下文和当前任务；Agent 管理中的模型覆盖仍优先。',
+            {'type': 'object', 'properties': {'agent_id': {'type': 'string', 'description': '团队 Agent ID'}, 'name': {'type': 'string', 'description': '更新后的成员显示名；省略保留'}, 'description': {'type': 'string', 'description': '更新后的职责描述；省略保留'}, 'prompt': {'type': 'string', 'description': '自管理人格完整内容'}, 'visible_plugins': visible_schema, 'visible_mcp': mcp_schema, 'model_id': {'type': 'string', 'description': '框架模型条目 ID，空字符串继承默认'}}, 'required': ['agent_id'], 'additionalProperties': False}, self.update_member_tool, skill='create-agent', tool_exposure='deferred')
 
     def configure_member(self, member):
         agent = self.get_agent(member['id'])
         agent.set_persona(member['persona']['prompt']).with_plugins(member['persona'].get('visible_plugins'))
+        agent.with_mcp(member['persona'].get('visible_mcp'))
         return agent
 
     def bind_member(self, member):
@@ -111,9 +114,7 @@ class Extension(Confirmations, Plugin):
             raise ValueError('团队成员数量已达上限')
         record = {**(old or {}), **data, 'id': identifier, 'persona_mode': 'managed', 'persona_id': ''}
         persona = record.get('persona')
-        if not isinstance(persona, dict) or set(persona) - {'prompt', 'visible_plugins'}:
-            raise ValueError('自管理人格无效')
-        persona = managed_persona(persona.get('prompt'), persona.get('visible_plugins'))
+        persona = validate_visibility(self, persona, (old or {}).get('persona'))
         normalized = self.runtime.agents.definition(self.id, {key: value for key, value in record.items() if key != 'persona'})
         model_id = normalized['model_id']
         if model_id:
@@ -142,13 +143,12 @@ class Extension(Confirmations, Plugin):
         return {**member, 'agent': self.runtime.agents.profile(self.id + ':' + identifier)}
 
     async def get_member_tool(self, inv, args) :
-        return {**self.member_record(args['agent_id']), 'available_plugins': [
-            {'id': plugin.id, 'available': self.runtime.registry.availability(plugin.id)['available']}
-            for plugin in self.runtime.registry.plugins]}
+        record = self.member_record(args['agent_id'])
+        return {**record, **visibility_options(self, record['agent']['id'])}
 
     async def create_member_tool(self, inv, args) :
         return self.save_member_record({'name': args['name'], 'description': args['description'],
-            'persona': {'prompt': args['prompt'], 'visible_plugins': args.get('visible_plugins')},
+            'persona': {'prompt': args['prompt'], 'visible_plugins': args.get('visible_plugins'), 'visible_mcp': args.get('visible_mcp')},
             'model_id': args.get('model_id', '')})
 
     async def update_member_tool(self, inv, args) :
@@ -156,8 +156,8 @@ class Extension(Confirmations, Plugin):
         old = self.member_record(identifier)
         data = {key: value for key, value in args.items() if key in ('name', 'description', 'model_id')}
         data['id'] = identifier
-        if 'prompt' in args or 'visible_plugins' in args:
-            data['persona'] = {**(old.get('persona') or {}), **{key: args[key] for key in ('prompt', 'visible_plugins') if key in args}}
+        if any(key in args for key in ('prompt', 'visible_plugins', 'visible_mcp')):
+            data['persona'] = {**(old.get('persona') or {}), **{key: args[key] for key in ('prompt', 'visible_plugins', 'visible_mcp') if key in args}}
         return self.save_member_record(data)
 
     async def report_result(self, invocation, args) :
@@ -192,7 +192,8 @@ class Extension(Confirmations, Plugin):
             self.runtime.store.execute("UPDATE tasks SET data=json_set(data,'$.agent_completed',1) WHERE id=?", (inv.task_id,))
 
     async def page_members(self, request):
-        return {"items": [self.member_record(row["id"]) for row in self.members()], "revision": self.runtime.agents.revision}
+        return {"items": [self.member_record(row["id"]) for row in self.members()], "revision": self.runtime.agents.revision,
+                'mcp_sources': self.runtime.mcp.visibility_catalog()}
 
     async def save_member(self, request):
         record = self.save_member_record(await request.json())

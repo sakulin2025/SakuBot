@@ -1,7 +1,21 @@
 ---
 name: 专业团队协作
 description: 把复杂任务交给专业团队、并行安排成员、维护共享项目文件以及处理待确认请求时使用。
+# generated skill entries
+functions: {"team_delegate": {"backend": "team_delegate", "timeout": 600}, "team_members": {"backend": "team_members", "timeout": 120}, "team_requests": {"backend": "team_requests", "timeout": 120}, "team_resolve": {"backend": "team_resolve", "timeout": 120}, "team_tasks": {"backend": "team_tasks", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="team.collaboration", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
+
 # 专业团队协作
 
 使用 team_members 选择成员，以 team_delegate 委派明确目标和必要上下文。每个成员是持久单例，同一成员的任务串行，不同成员可并行。

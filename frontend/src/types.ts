@@ -248,6 +248,7 @@ export interface Persona {
 }
 export interface FunctionInfo extends ToolInfo {
   source_label?: string
+  exposure: 'core' | 'deferred' | 'internal'
   parameters: Record<string, unknown>
   available: boolean
 }

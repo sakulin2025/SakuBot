@@ -28,7 +28,7 @@ class Extension(Polling, Plugin):
                 ('freereps_activity', self.activity), ('freereps_metrics', self.metrics),
                 ('freereps_sleep', self.sleep), ('freereps_status', self.status),
                 ('freereps_workout_report', self.workout_report)]:
-            self.function(method, name=name)
+            self.skill_function(method, name=name, skill='freereps-activity', tool_exposure='internal')
         self.fields = [field('base_url', 'FreeReps 地址', required=True, format='http-url', default='http://freereps:8080'),
             field('poll_enabled', '轮询', 'boolean', default=False),
             field('poll_interval_minutes', '轮询间隔 · 分钟', 'number', min=1, max=1440, required=True, default=5),

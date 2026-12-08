@@ -1,27 +1,70 @@
+"""The small, permanent discovery and execution surface for agents."""
 from sakubot.plugin import Plugin, object_schema, text
+from sakubot.skill_search import lexical_score
+from sakubot.tool_leases import lifetime_schema
 
 
 class Extension(Plugin):
-    
-    
     name = 'skills'
 
     def setup(self):
-        self.tool('skill_list', '搜索或分页列出当前人格可见的 Skill。需要操作指南、工作流程时查找相关技能，再用 skill_read 读取。', {'type': 'object', 'properties': {'query': {'type': 'string', 'description': '名称、ID或描述关键词'}, 'offset': {'type': 'integer', 'minimum': 0, 'description': '从0开始的技能条目偏移'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'description': '最多返回的技能条目数，默认50'}}, 'required': [], 'additionalProperties': False}, self.list)
-        self.tool('skill_read', '按完整技能 ID 读取 SKILL.md 及附属文件索引，理解后再使用相关工具；不会自动执行脚本。', {'type': 'object', 'properties': {'id': {'type': 'string', 'description': '例如 workspace.files、team.collaboration 或 local.example'}}, 'required': ['id'], 'additionalProperties': False}, self.read)
-        self.tool('skill_read_file', '读取技能目录中的附属参考资料或脚本正文，支持按行分页；不会执行文件。', {'type': 'object', 'properties': {'id': {'type': 'string', 'description': '完整技能 ID，例如 team.collaboration'}, 'path': {'type': 'string', 'description': '相对于技能目录的路径'}, 'offset': {'type': 'integer', 'minimum': 0, 'description': '从0开始的行偏移'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 500, 'description': '本次读取的最大行数，默认200'}}, 'required': ['id', 'path'], 'additionalProperties': False}, self.read_file)
+        self.tool('skill_search', '按任务搜索技能，优先通过技能完成功能。mode=hybrid 默认结合关键词和语义，keyword 为简单匹配，semantic 为语义匹配；向量服务不可用时返回关键词降级说明。命中后 skill_read 读取当前流程与入口。',
+                  object_schema({'query': {**text('自然语言任务、名称或关键词'), 'minLength': 1, 'maxLength': 2000},
+                    'mode': {'type': 'string', 'enum': ['keyword', 'semantic', 'hybrid']},
+                    'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}, ('query',)), self.search, exposure='core')
+        self.tool('skill_read', '读取技能当前正文、附属文件索引、functions 函数及参数定义。先阅读流程，再用 skill_tool 直接调用，无需 tool_load；available=false 表示后端不可用或未授权。读取不执行。',
+                  object_schema({'id': text('完整技能 ID，如 office.documents、qweather.usage')}, ('id',)), self.read, exposure='core')
+        self.tool('skill_read_file', '按行读取技能参考资料或脚本；path 相对于技能目录，读取不执行。',
+                  object_schema({'id': text('完整技能 ID'), 'path': text('技能内相对路径'),
+                    'offset': {'type': 'integer', 'minimum': 0}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 500}}, ('id', 'path')),
+                  self.read_file, exposure='core')
+        self.tool('skill_tool', '统一调用技能函数，不需要 tool_load，也不把技能函数分别暴露给模型。先 skill_search、skill_read 取得 functions 的函数名与参数，再传 skill、func、args。直接执行后端，遵守当前 Agent 权限；失败或结果未知不自动重放。',
+                  object_schema({'skill': text('完整技能 ID，如 qweather.usage'), 'func': text('functions 中的实际函数名'),
+                    'args': {'type': 'object', 'additionalProperties': True, 'description': '该技能函数的参数，采用 skill_read 返回的 parameters'}}, ('skill', 'func')),
+                  self.skill_tool, exposure='core')
+        self.tool('tool_search', '按插件或 MCP 服务器搜索工具组，返回组 ID、用途、工具数量和相关技能，不逐个搜索函数。query 留空浏览；技能函数直接 skill_tool，无需加载工具组。',
+                  object_schema({'query': {**text('插件、设备、服务名或用途，可留空'), 'maxLength': 2000},
+                    'type': {'type': 'string', 'enum': ['plugin', 'mcp']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 30}}),
+                  self.tool_search, exposure='core')
+        self.tool('tool_load', '按插件或 MCP 服务器整组加载当前有权使用的模型工具。type、id 使用 tool_search 返回值，不接受单个函数名。下一次模型请求后调用；lifetime 默认 wake，支持30m、1h、2h、today（下一次北京时间零点），定时有效期跨轮保存，仅当前 Agent 使用。重复加载覆盖有效期，不因调用续期；到期需重新加载，权限仍实时复核。技能函数直接 skill_tool。',
+                  object_schema({'type': {'type': 'string', 'enum': ['plugin', 'mcp']}, 'id': text('实际插件 ID 或 MCP server_id'), 'lifetime': lifetime_schema()}, ('type', 'id')),
+                  self.tool_load, exposure='core')
+        self.tool('skill_list', '兼容的技能分页目录；日常任务优先 skill_search 检索，再 skill_read 阅读。',
+                  object_schema({'query': text(), 'offset': {'type': 'integer', 'minimum': 0},
+                    'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}}), self.list)
 
     def visible(self, invocation):
         return self.runtime.registry.visible_plugin_ids(invocation)
 
-    async def list(self, invocation, args) :
+    async def search(self, invocation, args):
+        result = await self.runtime.skills.search(args['query'], self.visible(invocation),
+                                                 mode=args.get('mode', 'hybrid'), limit=args.get('limit', 5))
+        visible_ids = {row['id'] for row in self.runtime.skills.catalog(self.visible(invocation))}
+        result['items'] = [row for row in result['items'] if row['id'] in visible_ids]
+        result['total'] = min(result['total'], len(visible_ids))
+        return result
+
+    async def list(self, invocation, args):
         query = args.get('query', '').casefold()
-        rows = [row for row in self.runtime.skills.catalog(self.visible(invocation)) if query in (row['id'] + row['name'] + row['description']).casefold()]
-        offset, limit = args.get('offset', 0), args.get('limit', 50)
+        rows = [row for row in self.runtime.skills.catalog(self.visible(invocation))
+                if not query or lexical_score(query, row['id'], row['name'], row['description'], row['keywords']) > 0]
+        offset, limit = args.get('offset', 0), args.get('limit', 20)
         return {'items': rows[offset:offset + limit], 'total': len(rows), 'has_more': offset + limit < len(rows)}
 
-    async def read(self, invocation, args) :
-        return self.runtime.skills.read(args['id'], self.visible(invocation))
+    async def read(self, invocation, args):
+        return self.runtime.skills.read(args['id'], self.visible(invocation), invocation=invocation)
 
-    async def read_file(self, invocation, args) :
+    async def read_file(self, invocation, args):
         return self.runtime.skills.read_file(args['id'], args['path'], args.get('offset', 0), args.get('limit', 200), self.visible(invocation))
+
+    async def skill_tool(self, invocation, args):
+        return await self.runtime.skills.call(invocation, args['skill'], args['func'], args.get('args', {}))
+
+    async def tool_search(self, invocation, args):
+        from sakubot.tool_groups import catalog
+        return catalog(self.runtime, invocation, query=args.get('query', '').strip(),
+                       kind=args.get('type', ''), limit=args.get('limit', 5))
+
+    async def tool_load(self, invocation, args):
+        from sakubot.tool_groups import load
+        return await load(self.runtime, invocation, args['type'], args['id'], args.get('lifetime', 'wake'))

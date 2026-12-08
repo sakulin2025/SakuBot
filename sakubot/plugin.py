@@ -45,6 +45,7 @@ class Invocation:
     send_result_to_source: bool = True
     temporary_tools: dict = field(default_factory=dict)
     _model_tools: dict | None = field(default=None, init=False, repr=False)
+    _tool_group_loads: dict = field(default_factory=dict, init=False, repr=False)
 
     def inject_temporary(self, content, *, source='plugin', category='reminder', priority=0):
         """Supply a reminder to the next model request of this invocation only."""
@@ -73,6 +74,7 @@ class Tool:
     audience: str = "all"
     group: str = ""
     visible: object = None
+    exposure: str = "deferred"
 
     def schema(self):
         return {"type": "function", "function": {
@@ -158,9 +160,22 @@ class Plugin:
     def settings_form(self, fields, *, validate=None, on_saved=None):
         self._settings_form = {'fields': fields, 'validate': validate, 'on_saved': on_saved}
 
-    def function(self, handler, *, name=None, description=None):
+    def function(self, handler, *, name=None, description=None, exposure="deferred"):
         from .plugin_support import register_function
-        return register_function(self, handler, name, description)
+        return register_function(self, handler, name, description, exposure=exposure)
+
+    def skill_function(self, handler, *, skill, name=None, description=None, tool_exposure=None, audience='all'):
+        """Register a native skill function; an optional legacy tool preserves programs."""
+        from .plugin_support import describe_function
+        self.skill_handler(*describe_function(handler, name, description), skill=skill,
+                           tool_exposure=tool_exposure, audience=audience)
+        return handler
+
+    def skill_handler(self, name, description, parameters, handler, *, skill, tool_exposure=None, audience='all'):
+        parameters = parameters or object_schema()
+        self.runtime.skills.register_function(self.id, skill, name, description, parameters, handler, audience=audience)
+        if tool_exposure is not None:
+            self.tool(name, description, parameters, handler, audience=audience, exposure=tool_exposure)
 
     def management(self, title, sections, state, action, *, icon='plugins', order=50, group_id='extensions'):
         from .plugin_support import management
@@ -249,15 +264,12 @@ class Plugin:
     async def respond_main(self, parts, *, invocation=None, response_id=None):
         if invocation and invocation.agent_id != 'main' and invocation.origin != 'script':
             raise ValueError('仅主 Agent 可输出主对话响应')
-        return await self.runtime.conversation.respond(parts,
-            delivery_target=invocation.metadata.get('reply_target', '') if invocation else '',
-            send_to_source=invocation.send_result_to_source if invocation else True,
-            run_id=invocation.run_id if invocation else '', response_id=response_id)
+        return await self.runtime.conversation.respond(parts, invocation=invocation, response_id=response_id)
 
-    def tool(self, name, description, parameters, handler, *, audience="all"):
+    def tool(self, name, description, parameters, handler, *, audience="all", exposure="deferred"):
         if audience not in ("all", "main"):
             raise ValueError("函数使用范围无效")
-        self.runtime.registry.add(Tool(name, description, parameters or object_schema(), handler, plugin_id=self.id, audience=audience))
+        self.runtime.registry.add(Tool(name, description, parameters or object_schema(), handler, plugin_id=self.id, audience=audience, exposure=exposure))
 
     def get_agent(self, identifier):
         full_id = identifier if identifier == "main" or ":" in identifier else self.id + ":" + identifier
@@ -314,8 +326,7 @@ class Plugin:
         return self.runtime.skills.declare(self.id, identifier, directory)
 
     def remove_skill(self, identifier):
-        self.runtime.skills.declarations.pop(self.id + '.' + identifier, None)
-        self.runtime.registry.revision = uuid.uuid4().hex
+        self.runtime.skills.remove(self.id, identifier)
 
     async def call_tool(self, name, arguments):
         invocation = Invocation("dashboard:" + uuid.uuid4().hex, self.runtime.main_target(),
@@ -407,6 +418,8 @@ class Registry:
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", tool.name) or tool.name in self.tools:
             raise ValueError(f"工具名称无效或重复：{tool.name}")
         jsonschema.Draft202012Validator.check_schema(tool.parameters)
+        if tool.exposure not in ('core', 'deferred', 'internal'):
+            raise ValueError('工具展示方式无效')
         self.tools[tool.name] = tool
 
     def replace_tools(self, owner, entries, *, group=""):
@@ -421,6 +434,7 @@ class Registry:
             if (not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", tool.name)
                     or tool.name in retained or tool.name in replacement
                     or tool.audience not in ("all", "main")
+                    or tool.exposure not in ('core', 'deferred', 'internal')
                     or (tool.visible is not None and not callable(tool.visible))):
                 raise ValueError("工具名称或声明无效：" + tool.name)
             jsonschema.Draft202012Validator.check_schema(tool.parameters)
@@ -497,16 +511,22 @@ class Registry:
     def model_tools(self, inv):
         """Pin presentation at the first request while allowing live revocation."""
         eligible = self._eligible_tools(inv)
+        leased = self.runtime.tool_leases.names(inv, eligible)
+        def included(name, tool):
+            return tool.exposure == 'core' or (tool.exposure != 'internal' and
+                (name in leased or name in inv.temporary_tools or (inv.instance and name in inv.instance.tools)))
         if inv._model_tools is None:
             inv._model_tools = {
                 name: (tool, replace(tool, parameters=self._ordered_schema(tool.parameters)))
                 for name, tool in sorted(eligible.items())
+                if included(name, tool)
             }
         else:
             inv._model_tools = {
                 name: (original, presented)
                 for name, (original, presented) in inv._model_tools.items()
                 if self._unchanged_tool(eligible.get(name), original, presented)
+                and included(name, original)
             }
         return [presented for _, presented in inv._model_tools.values()]
 
@@ -515,7 +535,7 @@ class Registry:
         self.model_tools(inv)
         eligible = self._eligible_tools(inv)
         requested = sorted(set(names))
-        if any(name not in eligible for name in requested):
+        if any(name not in eligible or eligible[name].exposure == 'internal' for name in requested):
             raise ValueError("工具已撤销或当前 Agent 不可见")
         for name in requested:
             tool = eligible[name]
@@ -523,16 +543,24 @@ class Registry:
                 inv._model_tools[name] = (tool, replace(tool, parameters=self._ordered_schema(tool.parameters)))
 
     def _tool_for_call(self, name, inv):
+        if inv.origin == 'agent' and inv._model_tools is None:
+            self.model_tools(inv)
         tool = self._eligible_tools(inv).get(name)
         if tool is None:
             if inv._model_tools is not None:
                 inv._model_tools.pop(name, None)
             raise ValueError("函数不存在或当前人格不可见")
         if inv._model_tools is not None:
+            previous = inv._model_tools.get(name)
+            # A model response can arrive after a deadline. Check again at dispatch,
+            # including the second check after an asynchronous before-call hook.
+            self.model_tools(inv)
             entry = inv._model_tools.get(name)
+            if previous and not entry and self._unchanged_tool(tool, *previous):
+                raise ValueError('工具组有效期已结束，请重新 tool_load，并在下一次模型请求后调用')
             if not entry or not self._unchanged_tool(tool, *entry):
                 inv._model_tools.pop(name, None)
-                raise ValueError("函数声明已变更或未在本轮提供，请在下一次唤醒重试")
+                raise ValueError("工具未加载、已过期或定义已变更，请重新 tool_load，并在下一次模型请求后调用")
             snapshots = inv.metadata.get("function_snapshots")
             if snapshots and not any(row.get("function") == entry[1].schema()["function"]
                                      for row in snapshots[-1].get("functions", [])):
@@ -544,6 +572,19 @@ class Registry:
                     raise ValueError("函数所属插件尚未完成设置")
                 raise ValueError("函数所属插件当前不可用")
         return tool
+
+    def resolve_skill_call(self, inv, name, record, func=''):
+        resolution = {'skill': record['id'], 'name': record['name'], 'func': func}
+        self.resolve_call(inv, name, resolution)
+
+    def resolve_call(self, inv, name, resolution):
+        """Persist lookup identity before execution; failures keep this identity."""
+        updated = self.runtime.store.execute("""UPDATE tool_calls SET resolution=?
+            WHERE id=(SELECT id FROM tool_calls WHERE run_id=? AND call_id=? AND tool_name=? ORDER BY id DESC LIMIT 1)
+            AND status='running' AND resolution='{}'""", (encode(resolution), inv.run_id, inv.call_id, name))
+        if updated.rowcount:
+            self.runtime.live.publish('tool.resolved', run_id=inv.run_id, call_id=inv.call_id,
+                                      agent_id=inv.agent_id, name=name, resolution=resolution)
 
     async def call(self, name, arguments, inv, *, rejection=None):
         store = self.runtime.store
@@ -566,7 +607,7 @@ class Registry:
                 await inv.instance.dispatch("tool_call", {"run_id": inv.run_id, "phase": "before", "name": name, "arguments": args, "invocation": inv})
                 if self._tool_for_call(name, inv) is not tool:
                     raise ValueError("函数声明已变更，请在下一次唤醒重试")
-            self.runtime.conversation.process('tool.started', run_id=inv.run_id, call_id=inv.call_id, agent_id=inv.agent_id, name=name, arguments=args)
+            self.runtime.conversation.process('tool.started', run_id=inv.run_id, call_id=inv.call_id, agent_id=inv.agent_id, name=name, plugin_id=plugin, arguments=args)
             task = asyncio.create_task(tool.handler(inv, args))
             self.inflight.setdefault(plugin, set()).add(task)
             result = await task
@@ -609,7 +650,7 @@ class Registry:
                 if required(name):
                     raise RuntimeError('系统基础能力加载失败：' + name) from exc
 
-    def remove_entries(self, identifier):
+    def remove_entries(self, identifier, *, preserve_leases=False):
         self.runtime.apis.catalog.remove_owner(identifier)
         if hasattr(self.runtime, "mcp"):
             self.runtime.mcp.remove_owner(identifier)
@@ -624,7 +665,7 @@ class Registry:
         self.runtime.calendar.remove_owner(identifier)
         self.runtime.affect.remove_owner(identifier)
         self.runtime.states.remove_owner(identifier)
-        self.runtime.agents.remove(identifier)
+        self.runtime.agents.remove(identifier, preserve_leases=preserve_leases)
         self.tools = {name: tool for name, tool in self.tools.items() if tool.plugin_id != identifier}
         self.pages = {key: page for key, page in self.pages.items() if page["plugin_id"] != identifier}
         self.apis = [api for api in self.apis if api["plugin_id"] != identifier]
@@ -772,7 +813,7 @@ class Registry:
 
     async def stop(self):
         for plugin in reversed(self.plugins):
-            self.remove_entries(plugin.id)
+            self.remove_entries(plugin.id, preserve_leases=True)
             await self.runtime.mcp.wait_owner_closed(plugin.id)
             await plugin.stop()
         self.plugins.clear()

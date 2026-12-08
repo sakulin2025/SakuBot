@@ -119,6 +119,13 @@ class AgentHandle:
         instance.ensure_managed()
         return self.with_plugins([*(instance.managed_plugins or []), identifier])
 
+    def with_mcp(self, identifiers=None):
+        instance = self.instance
+        instance.ensure_managed()
+        instance.managed_mcp = managed_persona('validate', visible_mcp=identifiers)['visible_mcp']
+        instance.service.changed()
+        return self
+
     def with_tools(self, enabled=True):
         if not isinstance(enabled, bool):
             raise ValueError('工具开关必须是布尔值')
@@ -204,6 +211,7 @@ class AgentInstance:
         self.active, self.resetting = True, False
         self.managed_prompt = ''
         self.managed_plugins = None
+        self.managed_mcp = None
         self.tools_enabled = True
         self.plugin_context_enabled = True
         self.generation = uuid.uuid4().hex
@@ -242,6 +250,7 @@ class AgentInstance:
 
     def _clear_context(self):
         self.runtime.compression.clear_agent(self.id)
+        self.runtime.tool_leases.clear_agent(self.id)
         self.history, self.pending = [], []
         self.save_history()
         self.save_pending()

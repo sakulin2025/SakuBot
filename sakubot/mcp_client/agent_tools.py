@@ -3,7 +3,6 @@ import asyncio
 
 from ..plugin import Tool, object_schema
 from .actions import source_row
-from .connection import alias
 
 
 def source_info(service, source):
@@ -45,7 +44,7 @@ def register(service):
 
     registry.add(Tool('mcp_manage', '管理框架手动 MCP 连接：list/get/add/update/remove/connect/disconnect/reconnect/refresh/set_tools。'
         '插件自管理连接只能查询、启停、重连和刷新，配置请交给返回的 management_tool。'
-        'details 使用 name、transport(stdio/streamable-http)、url 或 command、args_json(JSON数组字符串)、cwd、env_json/headers_json(JSON对象字符串)、allowed_agents、tools、超时字段。'
+        'details 使用 name、transport(stdio/streamable-http/sse)、url 或 command、args_json(JSON数组字符串)、cwd、env_json/headers_json(JSON对象字符串)、allowed_agents、tools、超时字段。SSE 使用完整事件流端点 URL（如 /sse），由服务提供消息提交端点。'
         '新增默认停用；需要立即连接时设 enabled=true。空密钥字段保留，{} 字符串清空。先查询实际 ID，已有配置直接复用，结果隐藏凭据。set_tools 使用 details.tools 设置逐行工具原名或 *，插件来源只收紧范围。'
         '连接后使用 mcp_tools(action="load") 在本轮加载工具。',
         object_schema({'action': {'type': 'string', 'enum': ['list', 'get', 'add', 'update', 'remove', 'connect', 'disconnect', 'reconnect', 'refresh', 'set_tools']},
@@ -65,35 +64,23 @@ def register(service):
         if action not in ('list', 'load'):
             raise ValueError('工具动作仅支持 list/load')
         if action == 'load':
-            if invocation.origin != 'agent':
-                raise ValueError('本轮工具加载仅用于 Agent 模型调用')
-            await service.reconcile()
+            from ..tool_groups import load
+            return await load(service.runtime, invocation, 'mcp', identifier, arguments.get('lifetime', 'wake'))
         connection = service.connections.get(identifier)
-        if action == 'load':
-            if not connection:
-                raise ValueError('MCP 连接已停用或所属插件尚未就绪')
-            try:
-                await asyncio.wait_for(connection.attempted.wait(), source.row['connect_timeout'] + 1)
-            except TimeoutError:
-                raise RuntimeError(connection.error or ('MCP 尚未就绪：' + connection.diagnostic_state().get('progress', '请查询连接状态'))) from None
-            if not connection.ready or not connection.client:
-                raise RuntimeError(connection.error or 'MCP 未连接，请查询状态')
-        selected = arguments.get('names') or []
         items = [item for item in (connection.catalog if connection and connection.ready else []) if connection.selected(item.name)]
-        if selected:
-            unknown = set(selected) - {item.name for item in items}
-            if unknown:
-                raise ValueError('工具不存在或未启用：' + ', '.join(sorted(unknown)))
-            items = [item for item in items if item.name in selected]
-        if action == 'load':
-            aliases = [alias(identifier, item.name) for item in items]
-            service.runtime.registry.extend_model_tools(invocation, aliases)
-            return {'server_id': identifier, 'loaded': aliases}
-        return {'server': source_info(service, source), 'tools': [
-            {'name': item.name, 'function': alias(identifier, item.name), 'description': item.description or ''} for item in items]}
+        query = arguments.get('query', '').casefold()
+        if query:
+            items = [item for item in items if query in (item.name + ' ' + (item.description or '')).casefold()]
+        offset, limit = arguments.get('offset', 0), arguments.get('limit', 10)
+        info = source_info(service, source)
+        return {'server': {key: info[key] for key in ('id', 'name', 'enabled', 'ready', 'status', 'tool_count') if key in info},
+            'total': len(items), 'has_more': offset + limit < len(items),
+            'next_offset': offset + limit if offset + limit < len(items) else None, 'tools': [
+            {'name': item.name, 'function': connection.function_name(item.name), 'description': (item.description or '')[:400]}
+            for item in items[offset:offset + limit]]}
 
-    registry.add(Tool('mcp_tools', '列出或显式加载 MCP 工具。先查询 mcp_servers 或 action=list 获取真实 server_id 和原始工具名；'
-        'action=load 会等待连接首次发现完成，把 names 指定的原始工具名加入本轮后续工具列表，names 省略则加载该源全部已启用工具。'
-        '权限和工具开关仍即时检查；不会执行远端工具，也不会重放失败调用。',
+    from sakubot.tool_leases import lifetime_schema
+    registry.add(Tool('mcp_tools', '按 MCP 服务器分页查看工具目录，或 action=load 整组加载该服务器当前授权的工具，lifetime 与 tool_load 相同。常规发现优先 tool_search(type="mcp")、tool_load(type="mcp",id=...)。加载不执行工具，下一次模型请求后调用。',
         object_schema({'action': {'type': 'string', 'enum': ['list', 'load']}, 'server_id': {'type': 'string'},
-                       'names': {'type': 'array', 'items': {'type': 'string'}}}), tools, plugin_id='mcp'))
+                       'query': {'type': 'string'}, 'offset': {'type': 'integer', 'minimum': 0},
+                       'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}, 'lifetime': lifetime_schema()}), tools, plugin_id='mcp'))

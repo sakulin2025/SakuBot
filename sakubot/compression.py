@@ -241,14 +241,16 @@ class Compression:
                 'input_tokens_estimated':used,'status':'running','phase':'compact','chunks':[]}
         inv.metadata.setdefault('compressions',[]).append(record)
         def event(kind,**data):
-            self.runtime.conversation.process('compression.'+kind,run_id=inv.run_id,agent_id=inv.agent_id,compression_id=record['id'],**data)
+            publish = self.runtime.live.publish if trigger in ('manual', 'idle') else self.runtime.conversation.process
+            publish('compression.'+kind,run_id=inv.run_id,agent_id=inv.agent_id,compression_id=record['id'],**data)
         self.runtime.store.log('info','agents','compression.started',run_id=inv.run_id,data={'id':record['id'],'input_tokens_estimated':used})
         self.persist(inv);event('started')
-        # The notice is a process message, not an assistant reply or a persistent instruction.
-        if inv.agent_id == 'main' and inv.send_result_to_source and not inv.metadata.get('reply_target') and settings.compression_notice.strip():
+        # Only foreground threshold compression interrupts the conversation with a notice.
+        if trigger == 'threshold' and inv.agent_id == 'main' and settings.compression_notice.strip():
             try:
-                self.runtime.conversation.publish('text',text=settings.compression_notice.strip(),
-                    response_id='compression:'+record['id'],run_id=inv.run_id,part_index=0,final=True)
+                await self.runtime.conversation.notify(settings.compression_notice.strip(), source='agents',
+                    response_id='compression:'+record['id'], invocation=inv,
+                    meta={'compression_id': record['id'], 'compression_trigger': trigger})
             except Exception as exc:
                 record['notice_error']=type(exc).__name__
         try:

@@ -2,7 +2,6 @@
 import copy
 
 from .configuration import public, validate
-from .connection import alias
 from .management import SECTIONS
 
 
@@ -38,9 +37,9 @@ def state(service):
         if sources.get(connection.source.id) is not connection.source or not connection.ready:
             continue
         for item in connection.catalog:
-            tools.append({'id': alias(connection.source.id, item.name), 'name': item.name,
+            tools.append({'id': connection.function_name(item.name), 'name': item.name,
                           'server': connection.row['name'], 'server_id': connection.source.id,
-                          'alias': alias(connection.source.id, item.name), 'enabled': connection.selected(item.name),
+                          'alias': connection.function_name(item.name), 'enabled': connection.selected(item.name),
                           'managed_by': connection.source.owner_id if connection.source.owner else '',
                           'description': item.description or '', 'parameters': item.input_schema})
     return {'revision': service.revision, 'title': 'MCP', 'sections': SECTIONS,
@@ -60,7 +59,7 @@ async def action(service, payload):
         try:
             if section == 'tools' and operation == 'command' and command == 'toggle':
                 found = next(((connection, item) for connection in service.connections.values() for item in connection.catalog
-                              if alias(connection.source.id, item.name) == key), None)
+                              if connection.function_name(item.name) == key), None)
                 if found is None:
                     raise ValueError('工具已变化，请刷新')
                 connection, item = found

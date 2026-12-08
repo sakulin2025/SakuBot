@@ -1,0 +1,141 @@
+# 工具组与技能函数
+
+工作空间文件与 Shell 工具属于常驻 core 能力，无需加载。其余能力采用以下路径。框架提供两条独立的能力路径。需要模型逐步交互的操作作为工具，以插件或 MCP 服务器为单位加载。封装业务和脚本函数通过唯一的 `skill_tool(skill, func, args)` 直接调用，不单独注册为模型工具，也不依赖 tool_load。
+
+## Agent 使用
+
+```text
+技能：skill_search(query) → skill_read(id) → skill_tool(skill, func, args)
+工具：tool_search(query, type?) → tool_load(type, id, lifetime?) → 下一次请求调用组内工具
+```
+
+skill_search 支持 keyword、semantic、hybrid，默认混合检索；模型不可用时降级关键词并返回 warning。只返回当前有权读取的技能摘要。skill_read 的 functions 列出具名函数、参数 Schema、用途和 available，作为按需文档提供，不注入模型工具列表。
+
+```json
+{"skill":"qweather.usage","func":"qweather_weather","args":{"service":"now"}}
+```
+
+示意中的函数参数必须以当前 skill_read 文档为准，不能凭记忆补字段。调用技能不需要加载天气插件工具组。
+
+主会话对已命中的技能调用显示星星图标：skill_tool 显示实际函数名，skill_read 显示“读取 … 技能”。命中信息在技能或可用函数解析后独立保存，并通过 tool.resolved 推送；后续参数校验或执行失败仍保留名称与错误标签。tool_calls.resolution 保存这项展示信息，不改变调用状态或模型结果；旧记录仅从成功返回的结构化结果恢复名称，不推断失败记录是否命中。
+
+tool_load 同样在确认工具组可见后保存命中信息，显示“加载 … 插件”或“加载 … MCP”，采用插件声明或 MCP 连接的实际名称。后续连接或加载失败不抹去命中信息。加载操作使用包裹图标，MCP 调用使用连接图标；历史记录与实时展示一致。
+
+## 工具按组发现与加载
+
+`tool_search(query='', type?, limit=5)` 返回插件组和 MCP 服务器组，包含 type、id、name、description、tool_count、ready 和关联技能 ID。type 为 plugin 或 mcp；不返回逐个函数搜索结果。纯技能插件也可被发现，tool_count=0 表示业务通过技能提供。
+
+`tool_load(type='plugin', id='ssh_devices')` 整组提供该插件当前授权且可用于模型的工具；`tool_load(type='mcp', id='实际服务器ID')` 等待首次连接发现后整组加载该服务器当前授权的工具。没有逐函数 names 参数，也不再设置“每次最多20个函数”的限制。internal 函数仍不进入模型工具组。纯技能插件加载返回空 loaded 与关联技能，不会把技能函数变成模型工具。
+
+加载不执行工具，必须等下一次模型请求提供定义后再调用。默认 lifetime=wake，工具组仅属于当前完整唤醒轮；可选30m、1h、2h、today，定时加载跨轮和服务重启保留。稳定人格、关系、计划、记忆和单主上下文不因此分会话。权限收紧、插件停用或函数替换即时阻止后续调用；成员的 MCP 选择与服务器白名单继续取交集。
+
+### 加载有效期
+
+`tool_load(type, id, lifetime='wake')` 和 `mcp_tools(action='load', server_id=..., lifetime='wake')` 共用规则：
+
+| lifetime | 过期时机 |
+| --- | --- |
+| wake | 当前完整 Agent 唤醒轮结束，默认值 |
+| 30m | 加载成功后30分钟 |
+| 1h | 加载成功后1小时 |
+| 2h | 加载成功后2小时 |
+| today | 下一次北京时间（Asia/Shanghai）零点 |
+
+返回 lifetime、loaded_at、expires_at（Unix秒；wake 为 null）、expires_at_iso（带北京时间偏移；wake 为 null）、timezone。today 按日历日期计算，不是24小时后，也不是已经过去的当天零点。
+
+记录按实际 Agent ID 和插件／MCP组保存，不使用 source_of 合并分身；其他成员与分身不继承加载状态。定时记录存于 kv 的 tool-group-leases:<agent_id>，默认wake只在 Invocation 内保存。重置 Agent、清空主上下文或删除 Agent 清理该 Agent 的记录；正常服务重启保留未到期的定时记录。
+
+同组重复加载以本次参数覆盖，可延长或缩短；指定wake会撤销该组的定时保留。普通调用不续期。吸收消息、一次LLM请求结束、自动重试和上下文压缩不提前结束当前唤醒轮。
+
+每次模型请求与工具分发前复查过期及当前权限；到期从后续工具列表移除。若模型回复到达时已过期，拒绝尚未开始的调用，重新tool_load后等待下一次模型请求。执行中的工具不因过期被取消。常驻core和技能函数不受加载有效期影响。保留本轮工具定义固定与撤销检查，不凭历史定义恢复权限。
+
+self.tool/self.function 仍用于模型工具。exposure 支持 core（少量常驻工具）、deferred（按所属组加载）和 internal（仅供可信程序调用）。MCP 远端工具默认 deferred。mcp_tools 保留按服务器分页查看目录与整组加载的兼容入口。
+
+## 原生技能后端
+
+原生技能函数存放在独立注册表，不经 Registry.call，不读取工具加载快照。推荐注册普通 Python 方法：
+
+```python
+from sakubot.plugin import Plugin
+
+class Extension(Plugin):
+    name = 'hello'
+
+    def setup(self):
+        self.skill_function(self.greet, skill='greeting', name='greet', tool_exposure=None)
+
+    async def greet(self, name: str):
+        """向指定名字生成问候。"""
+        return {'greeting': '你好，' + name}
+```
+
+`skills/greeting/SKILL.md`：
+
+```yaml
+---
+name: 问好
+description: 需要向指定名字生成问候时使用。
+keywords: [问候, 打招呼]
+functions:
+  greet:
+    backend: greet
+    timeout: 30
+---
+生成问候不代表已经发送消息。
+```
+
+Agent 直接调用 `skill_tool(skill='hello.greeting', func='greet', args={'name':'小明'})`。
+
+`skill_function(handler, skill, name=None, description=None, tool_exposure=None, audience='all')` 从签名和 docstring 生成参数文档，支持同步或异步 Python 方法，可选 invocation 参数由框架提供。`skill_handler(name, description, parameters, handler, skill, tool_exposure=None, audience='all')` 接受显式参数 Schema 和 async handler(invocation, arguments)。两者都直接注册技能后端；skill 为所属技能目录 ID，完整 ID 由插件 ID 自动限定。
+
+tool_exposure 默认 None，完全不创建同名工具。显式 internal 可额外保留同名程序方法，供旧自动化和管理页兼容，不向模型暴露，也不是技能调用的依赖。确需同时作为逐步交互工具时明确设 deferred；少量基础通信、记忆入口以及工作空间工具保留 core。仓库已将现有业务注册迁移到上述技能接口，直接绑定业务处理器，不再生成逐工具转发脚本。
+
+## 技能自带 Python 函数
+
+独立技能或需要单独脚本模块的技能可声明文件函数：
+
+```yaml
+functions:
+  summarize:
+    path: scripts/report.py
+    callable: summarize
+    description: 汇总传入的数值。
+    parameters:
+      type: object
+      properties:
+        values: {type: array, items: {type: number}}
+      required: [values]
+      additionalProperties: false
+    timeout: 30
+```
+
+`scripts/report.py`：
+
+```python
+def summarize(values):
+    return {'count': len(values), 'total': sum(values)}
+```
+
+skill_tool 选择这个具名函数并直接传入 args 字典中的参数；无需 main(ctx,event,tools)，没有 tools 字典，也不加载模型函数。脚本文件放在技能 scripts/ 中，支持同步/异步函数，最多256 KiB；拒绝路径穿越和符号链接。callable 默认等于 functions 中的函数名。文件函数应显式提供 object 根 parameters；省略时仅接受空对象。
+
+需要运行资料时可声明可选 ctx 参数。框架注入 ctx.skill、func、agent_id、run_id、workspace、data_dir、state、save_state(values)、log(message)。state 按技能与函数隔离，最多64 KiB。ctx 不是用户参数。
+
+脚本组合其他插件后端时，functions 条目用 requires 明确声明 `插件ID.技能目录:后端函数名`。脚本中 `await ctx.call('插件ID.技能目录', '后端函数名', {'参数': '值'})` 直接调用授权的原生后端，不走工具注册表，也不要求 tool_load。每次桥接都会复查授权与函数身份。脚本不能使用模型工具名或旧脚本的 script_wake/script_notify 特权。
+
+## 权限、结果与生命周期
+
+技能可用性取决于所属插件是否启用、就绪，以及当前 Agent 的插件授权；与该插件工具组是否加载无关。audience='main' 限主 Agent 及其合法副本。全局工具禁用开关仍同时禁止能力调用。技能执行保留调用者身份，不转换为 dashboard 或特权自动化脚本身份。撤销技能、插件卸载或替换后端会阻止后续调用。
+
+每个技能函数串行，顶层技能调用最多并行8个，执行超时1～600秒，并受外层 Agent 剩余预算约束。脚本在受监督进程执行，取消或超时清理进程组；原生异步后端按其正常取消规则处理。可信 Python 和进程隔离不是操作系统安全沙箱，取消不能撤销已发生的外部动作。失败、超时和重启不自动重放。
+
+结果通常是 `{run_id,skill,func,result}`。超过12000字符时，完整结果保存在工作空间 skill_results/<id>/result.json，返回 result_path、result_chars、truncated、preview；preview 不是完整JSON。业务 error/success 字段保持原语义，后端返回不等于外部异步任务完成。
+
+继续使用 skill_runs 保存技能、函数、调用者、父运行、版本、状态、结果与错误。表中 entry 列是函数名，沿用原字段以保留历史。技能状态在 skill:state:*，原自动化状态仍在 automation:state:*；原状态表、事件与自动化脚本不迁移、不清空。旧定时自动化继续 main(ctx,event,tools) 协议和原调用身份，属于独立系统。
+
+## 发现恢复与维护
+
+包插件 skills/*/SKILL.md 自动发现；显式 self.skill 优先。首次读取失败保留候选，后续目录查询、检索或读取自动重试。失败原因显示在技能管理页，恢复后清除；错误日志按变化去重。辅助目录不当作技能，显式撤销和插件卸载不会被扫描恢复。
+
+开发时维护三份契约：参数来自当前后端声明或文件函数 parameters；返回和动作说明位于 tool_documentation.json；操作流程位于 SKILL.md，引用资料在 references/。`scripts/migrate-plugin-skills.py` 可静态迁移旧插件注册为独立技能后端并更新带标记的文档块，保留业务正文和旧自动化兼容方法。迁移时只删除框架生成的转发脚本，不删除作者脚本。
+
+管理 API 沿用原认证：GET /api/tool-groups 按 Agent 查看插件/MCP 工具组；GET /api/skills、GET /api/skills/{id}、GET /api/skills/{id}/file；GET/PATCH /api/skills/settings 选择语义模型，留空沿用记忆模型；GET /api/skills/runs 和 GET /api/skills/runs/{run_id} 查询执行记录。管理接口不提供绕过 Agent 权限执行技能的旁路。

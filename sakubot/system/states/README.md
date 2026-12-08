@@ -35,3 +35,7 @@ DeepSeek Balance declares readonly `deepseek_balance.pricing_period` (peak/off_p
 Virtual Life declares readonly `virtual_life.activity`. Affect dimensions use the same state store, e.g. `virtual_life.affect_vl_mood`. The affect API/UI remains a presentation adapter with backwards-compatible field names, not a second value store. Legacy numeric/text values and timestamps migrate on declaration; old history remains readable. Diaries remain calendar records.
 
 Old calendar-state values are transferred idempotently; original object data is retained in state metadata. Known IDs map to the IDs above, other legacy IDs map to `calendar_legacy.<old_id>` and remain unavailable until a provider declares them. Old DeepSeek subscriptions are archived/disabled. Existing matching calendar-state bindings are translated to the new event IDs without discarding actions; scripts using the removed `calendar_state` tool must switch to `system_state`. Legacy affect tables are retained read-only for historical records. Source data and calendar documents are not deleted as part of migration.
+
+<!-- native-skills:start -->
+业务函数使用 `skill_search → skill_read → skill_tool(skill,func,args)`，直接执行，不需要工具加载。逐步交互工具以插件或 MCP 服务器为单位，通过 `tool_search → tool_load(type,id)` 整组加载。
+<!-- native-skills:end -->

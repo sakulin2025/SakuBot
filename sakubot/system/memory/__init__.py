@@ -41,12 +41,12 @@ class Extension(Plugin):
                 ('settings', self.get_settings, ('GET',)), ('settings', self.set_settings, ('POST',)),
                 ('models', self.embedding_models, ('GET',)), ('search', self.page_search, ('POST',)), ('document', self.upload, ('PUT',))]:
             self.api(name, handler, methods=methods)
-        self.tool('memory_search', '按语义检索长期记忆和上传文档。可用自然语言描述需要查找的事实。',
-            {'type': 'object', 'properties': {'query': {'type': 'string', 'description': '要检索的内容'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20, 'description': '最多召回的语义记忆/文档片段数量'}}, 'required': ['query'], 'additionalProperties': False}, self.search)
-        self.tool('memory_write', '主动保存或删除长期记忆。只记录明确事实、稳定偏好和用户要求；key 是可复用的唯一名称，delete=true 删除。',
-            {'type': 'object', 'properties': {'key': {'type': 'string', 'description': '可复用的记忆唯一名称；更新相同 key 会替换正文'}, 'text': {'type': 'string', 'description': '保存的明确事实、稳定偏好或用户要求；delete=false 时需要'}, 'source': {'type': 'string', 'description': '这条记忆的资料来源标签'}, 'delete': {'type': 'boolean', 'description': 'true 删除指定 key；false 保存或更新'}}, 'required': ['key'], 'additionalProperties': False}, self.write)
-        self.tool('event_search', '检索历史事件，可指定来源会话、关键词和序号。',
-            {'type': 'object', 'properties': {'query': {'type': 'string', 'description': '历史事件正文关键词'}, 'target': {'type': 'string', 'description': '需要查询的归档目标标识；省略时不限'}, 'before': {'type': 'integer', 'minimum': 0, 'description': '上一页 next_before 的事件整数 ID，首次省略'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'description': '本页历史事件条数上限'}}, 'required': [], 'additionalProperties': False}, self.events)
+        self.skill_handler('memory_search', '按语义检索长期记忆和上传文档。可用自然语言描述需要查找的事实。',
+            {'type': 'object', 'properties': {'query': {'type': 'string', 'description': '要检索的内容'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20, 'description': '最多召回的语义记忆/文档片段数量'}}, 'required': ['query'], 'additionalProperties': False}, self.search, tool_exposure='core', skill='recall')
+        self.skill_handler('memory_write', '主动保存或删除长期记忆。只记录明确事实、稳定偏好和用户要求；key 是可复用的唯一名称，delete=true 删除。',
+            {'type': 'object', 'properties': {'key': {'type': 'string', 'description': '可复用的记忆唯一名称；更新相同 key 会替换正文'}, 'text': {'type': 'string', 'description': '保存的明确事实、稳定偏好或用户要求；delete=false 时需要'}, 'source': {'type': 'string', 'description': '这条记忆的资料来源标签'}, 'delete': {'type': 'boolean', 'description': 'true 删除指定 key；false 保存或更新'}}, 'required': ['key'], 'additionalProperties': False}, self.write, tool_exposure='core', skill='recall')
+        self.skill_handler('event_search', '检索历史事件，可指定来源会话、关键词和序号。',
+            {'type': 'object', 'properties': {'query': {'type': 'string', 'description': '历史事件正文关键词'}, 'target': {'type': 'string', 'description': '需要查询的归档目标标识；省略时不限'}, 'before': {'type': 'integer', 'minimum': 0, 'description': '上一页 next_before 的事件整数 ID，首次省略'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'description': '本页历史事件条数上限'}}, 'required': [], 'additionalProperties': False}, self.events, skill='recall', tool_exposure='internal')
 
     async def start(self):
         self.background(self.worker())

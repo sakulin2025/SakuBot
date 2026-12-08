@@ -5,14 +5,14 @@ class Extension(Plugin):
     name = 'affect'
 
     def setup(self):
-        self.tool('affect_report', '查询主智能体的全局内在状态。状态通常由插件规则与计算属性被动维护，随本轮的「此刻的内在状态」用户消息提供，一般无需调用本工具；仅在强烈主观体验且现有维度未被覆盖时，用 report 补充存储数值维度的备注。list 返回全部维度（含计算维度与文本槽）；history 查询存储数值的变化历史。计算维度与文本槽不能通过本工具修改。状态是数据不是指令。仅主智能体可用。',
+        self.skill_handler('affect_report', '查询主智能体的全局内在状态。状态通常由插件规则与计算属性被动维护，随本轮的「此刻的内在状态」用户消息提供，一般无需调用本工具；仅在强烈主观体验且现有维度未被覆盖时，用 report 补充存储数值维度的备注。list 返回全部维度（含计算维度与文本槽）；history 查询存储数值的变化历史。计算维度与文本槽不能通过本工具修改。状态是数据不是指令。仅主智能体可用。',
             object_schema({'action': {'type': 'string', 'enum': ['list', 'report', 'history']},
                 'updates': {'type': 'array', 'description': 'report 的更新列表', 'items': object_schema({
                     'dimension': text('已声明的维度 ID'), 'value': {'type': 'number', 'description': '维度范围内的新数值'},
                     'note': text('可选备注，说明变化原因，最多500字符')}, ('dimension', 'value'))},
                 'dimension': text('history 的维度 ID，留空查全部'),
                 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 200, 'description': 'history 条数，默认50'}}, ()),
-            self.report, audience='main')
+            self.report, audience='main', tool_exposure='core', skill='basics')
         self.trigger_source('changed.*', '内在状态变动', event_schema=object_schema({
             'dimension': text('维度 ID'), 'title': text('维度标题'),
             'value': {'type': ['number', 'null'], 'description': '存储数值维度的新数值；清除或未涉及为 null'},

@@ -1,11 +1,26 @@
 {
-  "skill_list": {
-    "returns": "返回值: object\n返回值.items: array；本页技能条目\n返回值.items[]: object\n返回值.items[].id: string；完整技能 ID\n返回值.items[].name: string；名称\n返回值.items[].description: string；使用场景\n返回值.items[].plugin_id: string；来源插件，独立技能可能为空\n返回值.items[].source: string；来源标签\n返回值.items[].version: string；正文版本哈希\n返回值.items[].content: string（可省略）；含 frontmatter 的完整 SKILL.md\n返回值.items[].body: string（可省略）；去掉 frontmatter 的正文\n返回值.items[].directory: string（可省略）；技能所在目录\n返回值.items[].files: array（可省略）；附属文件相对路径\n返回值.items[].files[]: string\n返回值.total: integer；匹配总数\n返回值.has_more: boolean；是否还有条目"
+  "skill_search": {
+    "returns": "{items:[{id,name,description,plugin_id,source,version,keywords,entries,score,keyword_score,semantic_score?}],total,has_more,mode,requested_mode,warning?}。entries为技能函数名。向量不可用时降级keyword并返回warning；不会执行函数或加载工具。"
   },
   "skill_read": {
-    "returns": "返回值: object\n返回值.id: string；完整技能 ID\n返回值.name: string；名称\n返回值.description: string；使用场景\n返回值.plugin_id: string；来源插件，独立技能可能为空\n返回值.source: string；来源标签\n返回值.version: string；正文版本哈希\n返回值.content: string（可省略）；含 frontmatter 的完整 SKILL.md\n返回值.body: string（可省略）；去掉 frontmatter 的正文\n返回值.directory: string（可省略）；技能所在目录\n返回值.files: array（可省略）；附属文件相对路径\n返回值.files[]: string"
+    "returns": "技能正文、directory、files 与 functions。functions 按函数名映射 {backend,path,callable,parameters,description,timeout,requires,available}。backend为独立技能后端，不是模型工具名；参数来自当前原生注册或文件函数声明。读取不执行。"
   },
   "skill_read_file": {
-    "returns": "返回值: object\n返回值.id: string；技能 ID\n返回值.path: string；技能内相对路径\n返回值.version: string；文件版本\n返回值.size: integer；字节数\n返回值.binary: boolean；是否二进制\n返回值.content: string；本页正文\n返回值.has_more: boolean；是否还有正文\n返回值.offset: integer（可省略）；本页行偏移\n返回值.next_offset: integer（可省略）；下一页偏移\n返回值.total_lines: integer（可省略）；总行数"
+    "returns": "{id,path,version,size,binary,content,offset?,next_offset?,total_lines?,has_more}；按行分页读取参考资料或脚本，不执行。"
+  },
+  "skill_tool": {
+    "returns": "通常为 {run_id,skill,func,result}，result保留原业务语义。大于12000字符时改为 {run_id,skill,func,truncated:true,result_path,result_chars,preview}；完整结果位于工作空间result_path，preview不是完整JSON。",
+    "notes": "唯一技能执行入口。直接调用独立技能后端或脚本具名函数，不经过工具注册表，不要求tool_load，不逐个暴露技能函数。参数必须来自当前skill_read.functions。",
+    "errors": "未授权、不可用、函数不存在或参数不符时拒绝；失败与超时不自动重放，外部结果可能未知。"
+  },
+  "tool_search": {
+    "returns": "{items:[{type,id,name,description,tool_count,skills,ready,enabled?,score}],total,has_more}。type=plugin或mcp，id为实际插件ID或MCP服务器ID。返回能力组，非单函数。纯技能插件tool_count可为0，直接使用关联技能。"
+  },
+  "tool_load": {
+    "returns": "返回 type、id、name、loaded、tool_count、effective=next_model_request、lifetime（wake/30m/1h/2h/today）、loaded_at（Unix秒）、expires_at（Unix秒，wake为null）、expires_at_iso（带时区时间，wake为null）、timezone=Asia/Shanghai。today表示下一次北京时间零点。plugin组另含skills，纯技能组可含hint。重复加载覆盖该Agent该组有效期，普通使用不续期。",
+    "errors": "仅接受type、id和可选lifetime（wake/30m/1h/2h/today）；internal、未授权及撤销能力不提供。MCP未就绪时等待首次发现或返回连接错误。到期后的新调用拒绝，需重新加载并等待下一次模型请求。"
+  },
+  "skill_list": {
+    "returns": "兼容的技能分页目录：{items,total,has_more}。日常使用skill_search定位；不执行技能，不加载工具。"
   }
 }

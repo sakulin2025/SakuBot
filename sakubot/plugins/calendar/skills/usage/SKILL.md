@@ -1,7 +1,20 @@
 ---
 name: calendar_and_schedules
 description: 管理日历、重复日程、订阅及日期资料，建立日程事件的脚本或唤醒绑定。
+# generated skill entries
+functions: {"calendar_data": {"backend": "calendar_data", "timeout": 120}, "calendar_manage": {"backend": "calendar_manage", "timeout": 120}, "calendar_query": {"backend": "calendar_query", "timeout": 120}, "calendar_schedule": {"backend": "calendar_schedule", "timeout": 120}, "calendar_subscription": {"backend": "calendar_subscription", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="calendar.usage", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
 
 每次开发或修改脚本先重新查阅当前插件文档，不凭历史经验猜字段。工具函数就是脚本暴露的方法，`main(ctx,event,tools)` 各参数均为字典。
 

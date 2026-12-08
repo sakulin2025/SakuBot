@@ -6,6 +6,33 @@ from urllib.parse import urlsplit
 from fastapi import Depends, Query, Request, WebSocket, WebSocketDisconnect
 
 
+def tool_resolution(tool, runtime):
+    resolution = json.loads(tool['resolution'])
+    if resolution or tool['status'] != 'done' or tool['tool_name'] not in ('skill_tool', 'skill_read', 'tool_load'):
+        return resolution
+    # Older successful calls have no lookup marker; their structured result is evidence.
+    try:
+        result = json.loads(tool['output'])
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(result, dict):
+        return {}
+    if tool['tool_name'] == 'skill_tool' and result.get('skill') and result.get('func'):
+        return {'skill': result['skill'], 'func': result['func']}
+    if tool['tool_name'] == 'skill_read' and result.get('id') and result.get('name'):
+        return {'skill': result['id'], 'name': result['name']}
+    if tool['tool_name'] == 'tool_load' and result.get('id') and result.get('type') in ('plugin', 'mcp'):
+        name = result.get('name')
+        if not name and result['type'] == 'plugin':
+            from .tool_groups import plugin_info
+            name, _ = plugin_info(runtime, result['id'])
+        elif not name:
+            source = runtime.mcp.sources().get(result['id'])
+            name = source.row['name'] if source else result['id']
+        return {'type': result['type'], 'id': result['id'], 'name': name}
+    return {}
+
+
 class Chat:
     def __init__(self, runtime):
         self.runtime = runtime
@@ -72,20 +99,20 @@ class Chat:
                             entry.update(status='failed' if log['event'] == 'compression.failed' else 'done', finished=log['at'], error=data.get('error', ''))
                         else:
                             entries.append({'key': key, 'kind': 'compression', 'at': log['at'], 'status': 'failed' if log['event'] == 'compression.failed' else 'done', 'error': data.get('error', '')})
-                for tool in self.runtime.store.rows('SELECT call_id,tool_name,status,arguments,output,error,started,finished FROM tool_calls WHERE run_id=? ORDER BY id', (run['id'],)):
+                for tool in self.runtime.store.rows('SELECT call_id,tool_name,plugin_id,status,arguments,output,error,started,finished,resolution FROM tool_calls WHERE run_id=? ORDER BY id', (run['id'],)):
                     try:
                         arguments = json.loads(tool['arguments'])
                     except (ValueError, TypeError):
                         arguments = tool['arguments']
                     entries.append({'key': 'tool:' + tool['call_id'], 'kind': 'tool', 'at': tool['started'], 'name': tool['tool_name'],
-                        'status': tool['status'], 'finished': tool['finished'], 'arguments': arguments, 'output': tool['output'][:20000], 'error': tool['error']})
+                        'plugin_id': tool['plugin_id'], 'status': tool['status'], 'finished': tool['finished'], 'arguments': arguments, 'output': tool['output'][:20000], 'error': tool['error'], 'resolution': tool_resolution(tool, self.runtime)})
                 entries.sort(key=lambda entry: entry['at'])
                 processes.append({'id': run['id'], 'event_id': run['event_id'], 'status': run['status'], 'entries': entries})
         tools = []
         if self.runtime.current_run:
             for item in self.runtime.store.rows('SELECT * FROM tool_calls WHERE run_id=? ORDER BY id LIMIT 100', (self.runtime.current_run['id'],)):
                 tools.append({'key': item['run_id'] + ':' + item['call_id'], 'name': item['tool_name'], 'status': item['status'],
-                    'arguments': json.loads(item['arguments']), 'output': item['output'], 'error': item['error'], 'agent_id': 'main'})
+                    'plugin_id': item['plugin_id'], 'arguments': json.loads(item['arguments']), 'output': item['output'], 'error': item['error'], 'agent_id': 'main', 'resolution': tool_resolution(item, self.runtime)})
         return {'context_revision': boundary['revision'], 'context_cutoff': boundary['cutoff'], 'messages': [self.row(row) for row in reversed(rows)], 'before': rows[-1]['id'] if rows else None,
             'has_more': len(rows) == limit, 'live': list(self.runtime.live.models.values()),
             'tools': tools, 'processes': processes,

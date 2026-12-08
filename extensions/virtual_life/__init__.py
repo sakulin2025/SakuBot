@@ -45,25 +45,25 @@ class Extension(LifeCore, LifePlans, Plugin):
         self.api('start', self.start_api, methods=('POST',))
         self.api('conditions', self.save_conditions, methods=('POST',))
         self.page('manage', '虚拟人生', ROOT / 'web' / 'dist', icon='persona', group_id='productivity')
-        self.tool('virtual_life_start', '在清醒时立即开始一次主动活动，可指定这次的目标。手动启动无需等候间隔，不计入每日自动活动数。',
+        self.skill_handler('virtual_life_start', '在清醒时立即开始一次主动活动，可指定这次的目标。手动启动无需等候间隔，不计入每日自动活动数。',
                   object_schema({'goal': text('可选目标。留空时使用一条有效规划或默认提示。')}),
-                  self.start_activity, audience='main')
-        self.tool('virtual_life_reflect', '仅限本轮睡前反思。记录起床后生效的情绪和心情分。',
+                  self.start_activity, audience='main', skill='basics', tool_exposure='internal')
+        self.skill_handler('virtual_life_reflect', '仅限本轮睡前反思。记录起床后生效的情绪和心情分。',
                   object_schema({
                       'mood': text('次日情绪名称，例如平静、期待或专注'),
                       'intensity': {'type': 'integer', 'minimum': 0, 'maximum': 100,
                                     'description': '次日心情分，50 中性，越高越愉悦'},
                       'note': text('可选，简短记录缘由'),
-                  }, required=('mood', 'intensity')), self.reflect, audience='main')
-        self.tool('virtual_life_status', '查看作息、当前精力、孤独感、情绪、待生效情绪与活动状态。情绪分数属于个人内在参考，不向任何人透露，包括主人。',
-                  object_schema(), self.status_tool, audience='main')
-        self.tool('virtual_life_diary', '读取以前保存在虚拟人生日历中的日记。',
+                  }, required=('mood', 'intensity')), self.reflect, audience='main', skill='basics', tool_exposure='internal')
+        self.skill_handler('virtual_life_status', '查看作息、当前精力、孤独感、情绪、待生效情绪与活动状态。情绪分数属于个人内在参考，不向任何人透露，包括主人。',
+                  object_schema(), self.status_tool, audience='main', skill='basics', tool_exposure='internal')
+        self.skill_handler('virtual_life_diary', '读取以前保存在虚拟人生日历中的日记。',
                   object_schema({
                       'action': {'type': 'string', 'enum': ['list', 'read']},
                       'id': text('read 使用的日记 ID'),
                       'query': text('list 的关键词'),
                       'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
-                  }), self.diary_tool, audience='main')
+                  }), self.diary_tool, audience='main', skill='basics', tool_exposure='internal')
         self.trigger_source('activity.completed', '生活活动完成', event_schema=object_schema({
             'uid': text('活动 ID'), 'kind': text('free 自主活动 / reflection 睡前反思'),
             'source': text('autonomous / schedule / manual'), 'mode': text('normal / virtual'),

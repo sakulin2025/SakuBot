@@ -1,7 +1,21 @@
 ---
 name: PDF 读取与制作
 description: 读取或生成 PDF、提取表格、合并文档、填写普通 AcroForm 表单以及检查页面布局时使用。
+# generated skill entries
+functions: {"pdf_create": {"backend": "pdf_create", "timeout": 120}, "pdf_form": {"backend": "pdf_form", "timeout": 120}, "pdf_merge": {"backend": "pdf_merge", "timeout": 120}, "pdf_read": {"backend": "pdf_read", "timeout": 120}, "pdf_render": {"backend": "pdf_render", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="office.pdf", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
+
 # PDF 读取与制作
 
 使用工作空间相对路径。默认把交付文件保存在 `output/pdf/`，中间预览在 `output/previews/`，脚本放 `tmp/`。保留输入文件，输出用新名字。

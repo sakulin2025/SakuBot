@@ -32,10 +32,10 @@ class Extension(GalleryPolling,Plugin):
             self.config.save()
         self.client=GalleryClient(self.config)
         self.lock=asyncio.Lock()
-        self.function(self.fetch,name='fetch_anime_image')
-        self.function(self.pending,name='count_pending_images')
-        self.function(self.send,name='gallery_send')
-        self.function(self.image_link,name='gallery_image_link')
+        self.skill_function(self.fetch,name='fetch_anime_image', skill='usage', tool_exposure='internal')
+        self.skill_function(self.pending,name='count_pending_images', skill='usage', tool_exposure='internal')
+        self.skill_function(self.send,name='gallery_send', skill='usage', tool_exposure='internal')
+        self.skill_function(self.image_link,name='gallery_image_link', skill='usage', tool_exposure='internal')
         self.register_admin()
         self.setup_polling()
         self.management('图库',[
@@ -49,7 +49,7 @@ class Extension(GalleryPolling,Plugin):
     def register_admin(self):
         exists=self.runtime.registry.tools.get('gallery_api')
         if self.config.get('password'):
-            if not exists:self.function(self.api_call,name='gallery_api')
+            if not exists:self.skill_function(self.api_call,name='gallery_api', skill='usage', tool_exposure='internal')
         elif exists and exists.plugin_id==self.id:
             del self.runtime.registry.tools['gallery_api']
 

@@ -69,3 +69,7 @@ MCP 声明保存在插件数据目录的 mcp.json，设备和会话仍在 state.
 框架 MCP 页将这些连接标记为插件自管理，不能编辑或删除。框架可暂停、恢复、重连及收紧工具范围；框架暂停不会被插件重声明清除。恢复框架暂停使用 mcp_manage connect，修改声明使用 ssh_mcp。
 
 进程关闭按 stdin EOF、限时等待、终止进程/通道的顺序尽力清理，不保证清除已主动脱离的远端后台进程。连接失败可以重新建立通道，已提交的工具调用不会自动重放。
+
+<!-- native-skills:start -->
+业务函数使用 `skill_search → skill_read → skill_tool(skill,func,args)`，直接执行，不需要工具加载。逐步交互工具以插件或 MCP 服务器为单位，通过 `tool_search → tool_load(type,id)` 整组加载。
+<!-- native-skills:end -->

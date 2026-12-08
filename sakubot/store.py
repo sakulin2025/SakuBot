@@ -65,6 +65,8 @@ class Store:
             self.db.execute("ALTER TABLE main_context_turns ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
         if "summary" not in {row["name"] for row in self.db.execute("PRAGMA table_info(runs)")}:
             self.db.execute("ALTER TABLE runs ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
+        if "resolution" not in {row["name"] for row in self.db.execute("PRAGMA table_info(tool_calls)")}:
+            self.db.execute("ALTER TABLE tool_calls ADD COLUMN resolution TEXT NOT NULL DEFAULT '{}'")
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS main_context_position ON main_context_turns(position) WHERE position>0")
         self.db.execute("CREATE INDEX IF NOT EXISTS main_context_run ON main_context_turns(run_id) WHERE run_id!=''")
         self.db.execute("CREATE INDEX IF NOT EXISTS main_context_response ON main_context_turns(response_id) WHERE response_id!=''")

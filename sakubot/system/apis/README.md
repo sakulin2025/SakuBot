@@ -15,3 +15,7 @@ await tools['api_respond'](request_id=event['data']['request_id'], body={'ok':Tr
 ```
 
 编写脚本前照常重新读取 script-automation 技能并调用 script_development。创建端点本身不执行脚本或调用模型。已创建端点可以通过 get 查询完整文档与事件请求记录。
+
+<!-- native-skills:start -->
+业务函数使用 `skill_search → skill_read → skill_tool(skill,func,args)`，直接执行，不需要工具加载。逐步交互工具以插件或 MCP 服务器为单位，通过 `tool_search → tool_load(type,id)` 整组加载。
+<!-- native-skills:end -->

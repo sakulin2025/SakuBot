@@ -22,7 +22,7 @@ class Extension(Plugin):
 
     def setup(self):
         for name in ('read', 'create', 'replace', 'convert', 'render'):
-            self.function(getattr(self, name), name='document_' + name)
+            self.skill_function(getattr(self, name), name='document_' + name, skill='documents', tool_exposure='internal')
 
     def read(self, path: str, offset: int = 0, limit: int = 30) :
         """按正文顺序读取 DOCX 段落和表格，分页返回样式与表格行列信息。offset 从0开始；不把文字提取当作版式检查。旧 .doc 或 .odt 先 document_convert 为 DOCX。批注、修订和页眉页脚需按 Skill 使用 OOXML 读取，不保证出现在正文提取里。"""

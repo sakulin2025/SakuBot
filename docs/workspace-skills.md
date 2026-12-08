@@ -61,21 +61,21 @@ self.skill("example", Path(__file__).parent / "guides" / "example")
 self.remove_skill("example")
 ```
 
-加载包插件时自动扫描 skills 的直接子目录，显式同 ID 声明优先。插件停用、删除或重载时自动撤销声明，重新启用再注册。加载后新增目录需要重载插件或显式调用 self.skill；现有 SKILL.md 的修改在后续读取时生效。独立技能目录按需扫描，无需重启。
+加载包插件时自动扫描 skills 的直接子目录，显式同 ID 声明优先。插件停用、删除或重载时自动撤销声明，重新启用再注册。加载后新增目录在下次技能目录查询、检索或读取时自动发现；现有 SKILL.md 的修改在后续读取时生效。启动时的目录或文件读取失败保留为候选，后续访问自动重试，不需要重载整个插件。失败项目在管理页显示原因与待重试状态，恢复后自动清除。显式 remove_skill 的撤销不会被重扫恢复。独立技能目录按需扫描，无需重启。
 
 内置工作空间插件附带 workspace.files；专业团队插件附带 team.collaboration。管理页“能力 / 技能”列出当前已启用插件声明的技能和独立技能；只提供正文和附属文件查看，无写入、编辑、删除或开关操作。
 
 ## 模型加载
 
-工作空间约定按需读取。开始涉及工作空间文件的任务时，可用 `workspace_read(path="AGENTS.md")` 了解约定。通过 `skill_list` 发现所需技能，再用 `skill_read` 读取正文和引用资料。
+工作空间约定按需读取。开始涉及工作空间文件的任务时，可用 `workspace_read(path="AGENTS.md")` 了解约定。通过 `skill_search` 用关键词或语义发现技能，再用 `skill_read` 读取正文、functions 函数与参数；通过 `skill_tool` 执行。需要逐步交互时使用 `tool_search → tool_load(type,id)` 按插件或 MCP 服务器整组加载；技能函数不需要加载工具组。
 
 - skill_list(query?, offset=0, limit=50)：当前人格可见技能，最多 100 条一页。
 - skill_read(id)：完整 SKILL.md、元数据与附属文件索引（最多 500 项）。
 - skill_read_file(id, path, offset=0, limit=200)：读取指定参考文件，按行分页。
 
-Skills 插件关闭或人格隐藏该插件时，不注入索引或提供读取工具。插件内置技能还需要其所属插件对该人格可见。不存在新的管理员或会话权限层。
+Skills 是框架基础能力；所属业务插件不可见时，不提供其技能读取或执行。插件内置技能还需要其所属插件对该人格可见。不存在新的管理员或会话权限层。
 
-索引属于每轮刷新的系统上下文，不被历史压缩永久移除；完整正文作为工具结果按需加载，可能参与后续历史压缩。停用技能不会抹除已经写入历史的工具结果，但后续索引和读取立即撤销。Skill 是操作指导，不会自行执行代码。
+不全量注入技能目录或正文；完整正文作为工具结果按需加载，可能参与后续历史压缩。停用技能不会抹除已经写入历史的工具结果，但后续索引和读取立即撤销。读取技能不会执行代码；skill_tool 只执行显式声明的具名入口，并继承调用者权限。
 
 ## 接口
 
@@ -100,13 +100,17 @@ Skills 插件关闭或人格隐藏该插件时，不注入索引或提供读取�
 
 ## 直接 Shell（0.10.1）
 
-workspace_shell(command, cwd='', timeout=60) 在容器内通过 /bin/sh -c 运行命令，支持管道、重定向和已安装程序。初始 cwd 相对于 /data/workspace；命令可通过 cd 或绝对路径访问容器用户可访问的其他位置，不是沙箱，也不授予额外宿主机挂载或权限。默认目录不需要配置。
+工作空间文件与 Shell 工具均常驻，不需要 tool_load；仍遵守当前 Agent 的可见插件与工具权限。
 
-返回 exit_code、timed_out、output（合并 stdout/stderr）、truncated、output_bytes、cwd、duration_ms。超时范围1～600秒，还受 Agent 运行预算限制。输出持续排空，最多保留前48 KiB和后16 KiB，超出时标记截断。
+`workspace_shell(command, description, cwd='', timeout=3600, wait_seconds=10, notify=true)` 在容器内通过 /bin/sh -c 执行。command 与 description 必填，description 是一句话用途。wait_seconds 可选，默认10秒，范围0～30秒；0立即返回后台任务。等待窗口内结束直接返回结果，否则返回 running、background=true 和具体 id，原进程继续运行，不会为了转后台重新执行。
 
-每次调用是独立非交互进程，stdin 为 EOF，工作目录与环境变量不跨调用保存。调用结束、超时、取消或插件停用时清理其进程组，普通调用不提供持久终端会话或后台服务；长任务使用下面的后台接口。脚本运行能力由该工具提供；Skill 读取自身不会执行代码。
+timeout 是命令的总运行上限，默认3600秒，范围1～604800秒，与等待时间独立。所有分支返回 id、status、description、exit_code、timed_out、output、output_bytes、truncated 等字段；运行中的 exit_code 为 null。输出持续排空，保留前48 KiB与后16 KiB。短任务已返回结果时不另发完成唤醒；转后台的任务默认结束后唤醒主 Agent，notify=false 可关闭。
 
-插件可用 `await self.workspace.shell(command, cwd='', timeout=60)` 复用接口。Shell 修改不经过文件 API 的版本检查，Agent 需要协调共同文件。文件页与原有文件工具继续提供版本保护。
+初始 cwd 相对于 /data/workspace；命令可以访问容器当前用户可访问的位置，并不是文件沙箱。每次是独立非交互进程，stdin 为 EOF，cd、环境变量和虚拟环境不跨调用保留。直接传前台命令，不使用 &、nohup 或自行 daemonize。
+
+`workspace_shell_wait(id, message, wait_seconds=10)` 供主 Agent 等待已有任务。id 与 message 必填；先验证任务和等待参数，再将 message 按 message_send 相同的配置、主会话响应源与显式目标路由提交，网页同步，然后等待最多30秒。配置不向源发送时同样遵循该设置。返回 submitted 与 response_id 说明消息已提交，不保证外部源已送达；不要重复发送。仍运行返回 running 与原 id，不启动新命令。该进度消息也计入现有进度汇报策略。协作 Agent 将进度与结果交回主 Agent。
+
+插件程序的 `await self.workspace.shell(command, cwd='', timeout=60)` 保留原有有界前台执行语义。需要新式等待转后台时使用 `await self.workspace.shell_runner.submit(command, description, cwd='', timeout=3600, wait_seconds=10)`。Shell 写入不提供文件版本检查，多 Agent 需要协调共同文件。
 
 ### 目录版本
 
@@ -114,18 +118,22 @@ workspace_shell(command, cwd='', timeout=60) 在容器内通过 /bin/sh -c 运�
 
 `mkdir` 返回创建时的版本；目录条目新增、删除、重命名后，应重新 list 该目录。列表构建期间检测到目录版本变化会报错，调用方重新获取即可。目录版本仍为目录自身的元数据版本，不等同于递归内容快照。
 
-## 后台 Shell（0.15.2）
+## 后台 Shell
 
-镜像内置 curl、git、jq、ripgrep（rg）、Node.js（node、npm）、ffmpeg（含 ffprobe）、sqlite3 和 CA 证书。工作空间插件提供 workspace_shell_start、workspace_shell_status、workspace_shell_list、workspace_shell_stop。
+镜像内置 curl、git、jq、rg、node、npm、ffmpeg、ffprobe、sqlite3 和 CA 证书。workspace_shell 已合并前台与后台入口，workspace_shell_run/start/status 已移除，不保留内部别名或参数转接。依赖旧前台结果的自动化脚本通过保存新版本迁移，改用原生 Python 文件或进程 API；新工具调用必须显式处理 running 分支。历史源码版本保留作审计，绑定和私有状态保持原样。
 
-start(command, cwd='', description='', timeout=3600) 立即返回任务 id，后台执行独立于 Agent 回合和重置。直接传前台命令，不加 &、nohup 或自行 daemonize；stdin 为 EOF。超时范围1～604800秒，同时最多16个任务。status(id, wait_seconds=0) 返回状态和合并输出，可等待0～30秒；结束后由工作空间插件默认以 wake 事件唤醒主 Agent，带上发起 Agent、任务 ID、退出码和输出，无需轮询；工具参数 notify=false 可关闭。list 返回最近100条共享任务（不含输出），stop 终止整个进程组。
+workspace_shell_list 返回最近100条共享任务及用途（不含输出），workspace_shell_stop(id) 停止整个进程组并返回已保留输出。所有命令共用最多16个活动任务；Agent 回合结束或取消等待不终止已提交任务。总超时、显式停止、插件停用或容器关机会清理进程组。
 
-状态为 running、completed、failed、timed_out、cancelled、interrupted。输出持续排空，只保留前48KiB和后16KiB。记录保存在 /data/shell_jobs，持续输出约每秒落盘，完成立即保存；异常退出可能丢失最后一段输出。插件停用、重载、正常关机会停止任务。重启把遗留 running 标为 interrupted，不自动恢复命令。记录用于查询，不是服务自启动配置。
+状态为 running、completed、failed、timed_out、cancelled、interrupted。记录保存在 /data/shell_jobs，输出约每秒落盘，完成立即保存；异常退出可能丢失最后一段输出。重启将遗留 running 标为 interrupted，不自动重跑。
 
-插件可通过 self.workspace.shell_runner.start/list_jobs/job/cancel_job 使用相同接口；start/list_jobs 同步，job/cancel_job 异步。
+低层程序接口 shell_runner.start/list_jobs/job/cancel_job 保持兼容；start/list_jobs 同步，submit/job/cancel_job 异步。job 默认不等待、不发送消息，Agent 使用 workspace_shell_wait。
 
 ## 后台任务完成事件（0.15.5）
 
 工作空间插件管理通知循环，Shell 服务仅保存完成记录及通知状态。完成、失败、超时、取消和重启恢复为 interrupted 均可触发事件；以 shell-result:任务ID 作为幂等事件 ID，先入持久队列再标记已通知，避免重启重复入队。主 Agent 暂停时事件等待，恢复后处理。插件卸载停止通知循环，重新启用后补入未通知结果。后台任务不自动重跑。
 
 公共 Shell.start 的内部参数 _completion 可记录 agent_id、actor、run_id；插件工具自动填写，不由模型指定。Shell.pending_notifications()/mark_notified(id) 由通知方使用。
+
+## 统一检索与执行
+
+技能支持关键词、语义和混合检索、具名 Python 脚本及调用者权限约束。见 [技能执行与检索](skill-execution.md)。skill_list 保留分页兼容；技能页可选择语义模型并查看执行入口。

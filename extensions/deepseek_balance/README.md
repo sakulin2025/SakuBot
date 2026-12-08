@@ -36,3 +36,7 @@ async def main(ctx):
 ## 系统状态
 
 插件声明只读状态 `deepseek_balance.pricing_period`（peak 高峰 / off_peak 空闲），由插件内部立即计算、定时续期并在边界更新，不需要日历订阅。未知覆盖期标为unknown；卸载标为unavailable。事件为 `states.changed.deepseek_balance.pricing_period`。其他插件可用该状态作为运行条件。定价规则和查询工具沿用原实现。
+
+<!-- native-skills:start -->
+业务函数使用 `skill_search → skill_read → skill_tool(skill,func,args)`，直接执行，不需要工具加载。逐步交互工具以插件或 MCP 服务器为单位，通过 `tool_search → tool_load(type,id)` 整组加载。
+<!-- native-skills:end -->

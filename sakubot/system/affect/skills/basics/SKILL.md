@@ -1,7 +1,21 @@
 ---
 name: 内在状态
 description: 主智能体查询全局内在状态，或在强烈主观体验时补充备注；状态通常由框架被动维护。
+# generated skill entries
+functions: {"affect_report": {"backend": "affect_report", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="affect.basics", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
+
 # 内在状态
 
 - 维度由插件通过框架接口事先声明，分三种：stored 存储数值、computed 计算数值（渲染时由声明插件求值）、text 文本槽（如此刻想法、此刻在做什么）。插件卸载只撤销声明，已保存的数值与文本保留。

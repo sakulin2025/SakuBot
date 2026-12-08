@@ -1,7 +1,21 @@
 ---
 name: 电子表格读写与分析
 description: 创建、读取、修改 XLSX 或 CSV/TSV，维护公式与数字格式、进行重算和错误检查、渲染工作簿时使用。
+# generated skill entries
+functions: {"spreadsheet_create": {"backend": "spreadsheet_create", "timeout": 120}, "spreadsheet_errors": {"backend": "spreadsheet_errors", "timeout": 120}, "spreadsheet_read": {"backend": "spreadsheet_read", "timeout": 120}, "spreadsheet_recalculate": {"backend": "spreadsheet_recalculate", "timeout": 120}, "spreadsheet_render": {"backend": "spreadsheet_render", "timeout": 120}, "spreadsheet_update": {"backend": "spreadsheet_update", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="office.spreadsheets", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
+
 # 电子表格读写与分析
 
 使用工作空间相对路径，默认最终文件位于 `output/spreadsheets/`，脚本和中间副本位于 `tmp/`，预览位于 `output/previews/`。保留原件，输出用新名字。

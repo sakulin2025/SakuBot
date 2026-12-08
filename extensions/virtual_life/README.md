@@ -31,3 +31,7 @@
 - `virtual_life_diary` 读取已有日记。
 
 系统状态包括 `virtual_life.activity`、`virtual_life.asleep`、`virtual_life.affect_vl_energy`、`virtual_life.affect_vl_loneliness` 和 `virtual_life.affect_vl_mood`。事件包括 `virtual_life.activity.completed` 与 `virtual_life.mood.notable`。
+
+<!-- native-skills:start -->
+业务函数使用 `skill_search → skill_read → skill_tool(skill,func,args)`，直接执行，不需要工具加载。逐步交互工具以插件或 MCP 服务器为单位，通过 `tool_search → tool_load(type,id)` 整组加载。
+<!-- native-skills:end -->

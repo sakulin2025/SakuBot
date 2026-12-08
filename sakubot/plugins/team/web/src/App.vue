@@ -17,7 +17,7 @@ interface Member {
   id: string;
   name: string;
   description: string;
-  persona?: { prompt: string; visible_plugins: string[] | null } | null;
+  persona?: { prompt: string; visible_plugins: string[] | null; visible_mcp?: string[] | null } | null;
   model_id?: string;
   agent: AgentInfo;
 }
@@ -85,7 +85,16 @@ const form = reactive({
   prompt: "",
   visibility: "all",
   visible_plugins: [] as string[],
+  mcp_visibility: "all",
+  visible_mcp: [] as string[],
 });
+const saveError = ref("");
+const mcpSources = ref<{ id: string; name: string }[]>([]);
+const mcpChoices = computed(() => [
+  ...mcpSources.value,
+  ...form.visible_mcp.filter((id) => !mcpSources.value.some((source) => source.id === id))
+    .map((id) => ({ id, name: id + " · 未连接" })),
+]);
 const models = ref<{ id: string; name: string; model_id: string }[]>([]);
 const plugins = ref<{ name: string; label: string }[]>([]);
 const selectedMember = computed(() =>
@@ -100,8 +109,9 @@ const visible = computed(() =>
 );
 async function load() {
   try {
-    const data = await host.api<{ items: Member[] }>("members");
+    const data = await host.api<{ items: Member[]; mcp_sources: { id: string; name: string }[] }>("members");
     members.value = data.items;
+    mcpSources.value = data.mcp_sources || [];
     const values = await Promise.all([
       host.api<Task[]>("tasks"),
       host.api<Confirmation[]>("requests"),
@@ -143,11 +153,16 @@ function edit(member?: Member) {
     prompt: member?.persona?.prompt || "",
     visibility: member?.persona?.visible_plugins == null ? "all" : "selected",
     visible_plugins: [...(member?.persona?.visible_plugins || [])],
+    mcp_visibility: member?.persona?.visible_mcp == null ? "all" : "selected",
+    visible_mcp: [...(member?.persona?.visible_mcp || [])],
   });
+  saveError.value = "";
   editing.value = true;
 }
 async function save() {
+  if (busy.value) return;
   busy.value = true;
+  saveError.value = "";
   try {
     await host.api("members", {
       id: form.id,
@@ -158,14 +173,16 @@ async function save() {
         prompt: form.prompt,
         visible_plugins:
           form.visibility === "all" ? null : form.visible_plugins,
+        visible_mcp:
+          form.mcp_visibility === "all" ? null : form.visible_mcp,
       },
     });
     await load();
     host.refresh();
     editing.value = false;
     host.toast("已保存");
-  } catch {
-    host.toast("保存失败", true);
+  } catch (error) {
+    saveError.value = error instanceof Error ? error.message : "保存失败";
   } finally {
     busy.value = false;
   }
@@ -448,6 +465,19 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="field">
+        <label for="member-mcp-visibility">可见 MCP</label>
+        <SSelect id="member-mcp-visibility" v-model="form.mcp_visibility">
+          <option value="all">全部 MCP</option>
+          <option value="selected">指定 MCP</option>
+        </SSelect>
+        <div v-if="form.mcp_visibility === 'selected'" class="capability-tags">
+          <label v-for="source in mcpChoices" :key="source.id">
+            <SCheckbox v-model="form.visible_mcp" :value="source.id" />
+            {{ source.name }}
+          </label>
+        </div>
+      </div>
+      <div class="field">
         <label for="member-model">模型</label>
         <SSelect id="member-model" v-model="form.model_id"
           ><option value="">默认</option>
@@ -463,6 +493,7 @@ onUnmounted(() => {
         <label>当前模型 · 手动覆盖</label
         ><span>{{ selectedMember.agent.model_name }}</span>
       </div>
+      <span v-if="saveError" class="form-error" role="alert">{{ saveError }}</span>
     </form>
     <template #footer
       ><SButton class="button" :disabled="busy" @click="closeEditor"

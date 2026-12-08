@@ -79,29 +79,29 @@ class Extension(MainSources, ExternalReplies, Plugin):
 
         self.sync_main_sources()
         self.api("people", self.people_records)
-        self.tool('people_lookup', '通过 QQ ID 或昵称检索曾见过的人，返回稳定 ID、昵称和群名片。同名需区分 ID。',
-            {'type': 'object', 'properties': {'query': {'type': 'string', 'description': 'QQ ID、昵称或历史群名片的检索词；同名必须按稳定 QQ ID 区分'}}, 'required': ['query'], 'additionalProperties': False}, self.people_lookup)
-        self.tool("qq_send", "向指定 QQ 私聊或群聊发消息。默认本轮来源会话；主人的固定私聊可填 owner。发到已声明主会话源的相同最终文本不会重复投递到该源；其他源仍可接收。",
+        self.skill_handler('people_lookup', '通过 QQ ID 或昵称检索曾见过的人，返回稳定 ID、昵称和群名片。同名需区分 ID。',
+            {'type': 'object', 'properties': {'query': {'type': 'string', 'description': 'QQ ID、昵称或历史群名片的检索词；同名必须按稳定 QQ ID 区分'}}, 'required': ['query'], 'additionalProperties': False}, self.people_lookup, skill='messaging', tool_exposure='deferred')
+        self.skill_handler("qq_send", "向指定 QQ 私聊或群聊发消息。默认本轮来源会话；主人的固定私聊可填 owner。发到已声明主会话源的相同最终文本不会重复投递到该源；其他源仍可接收。",
                   {'type': 'object', 'properties': {'target': {'type': 'string', 'description': 'owner、main、private:QQ号、group:群号；留空使用本轮来源，main 使用当前 QQ 主会话源'}, 'text': {'type': 'string', 'description': '要发送的文字'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'type': {'type': 'string', 'description': '消息段类型，例如 text/image/at'}, 'data': {'type': 'object', 'additionalProperties': True, 'description': '按段类型定义的数据，例如 text.text、at.qq'}}, 'required': ['type', 'data'], 'additionalProperties': True, 'description': '一个列表元素；OneBot 消息段数组；每项包含 type 和按消息类型变化的 data，例如 type=text 时 data.text 为文字'}, 'maxItems': 30, 'description': 'OneBot 消息段数组；每项包含 type 和按消息类型变化的 data，例如 type=text 时 data.text 为文字'}}, 'required': [], 'additionalProperties': False},
-                  self.send)
-        self.tool('qq_send_voice', '将文字用框架音色合成为 QQ 语音并发送。target 与 qq_send 相同；省略音色使用当前主音色，可用 speech_voices 查询音色条目 ID。只发送语音，不额外发送正文；成功后不要重复发送同一内容。',
+                  self.send, skill='messaging', tool_exposure='deferred')
+        self.skill_handler('qq_send_voice', '将文字用框架音色合成为 QQ 语音并发送。target 与 qq_send 相同；省略音色使用当前主音色，可用 speech_voices 查询音色条目 ID。只发送语音，不额外发送正文；成功后不要重复发送同一内容。',
                   object_schema({
                       'text': {**text('要朗读并发送的正文'), 'minLength': 1, 'maxLength': 4000},
                       'voice_id': text('可选框架音色条目 ID，省略使用当前主音色'),
                       'target': text('owner、main、private:QQ号、group:群号；省略与 qq_send 相同，使用本轮来源'),
-                  }, ('text',)), self.send_voice)
-        self.tool("qq_read", "查询当前 OneBot 协议端的 QQ 资料。按真实 ID 识别人，不用昵称作为身份；params 使用对应 OneBot 接口参数。",
+                  }, ('text',)), self.send_voice, skill='messaging', tool_exposure='deferred')
+        self.skill_handler("qq_read", "查询当前 OneBot 协议端的 QQ 资料。按真实 ID 识别人，不用昵称作为身份；params 使用对应 OneBot 接口参数。",
                   {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['get_login_info', 'get_friend_list', 'get_group_list', 'get_group_info', 'get_group_member_list', 'get_group_member_info', 'get_stranger_info'], 'description': '只读 OneBot 动作名称，必须来自枚举'}, 'params': {'type': 'object', 'additionalProperties': True, 'description': '所选 OneBot 动作的原生参数对象，例如 group_id/user_id；按 qq_api 文档填写'}}, 'required': ['action'], 'additionalProperties': False},
-                  self.read)
-        self.tool("qq_action", "操作 Agent 自己的 QQ 账号，调用当前协议端的 OneBot 接口。action/params 必须来自 qq_api 或已知接口；结果未知不自动重试，普通发送优先 qq_send。",
-                  {'type': 'object', 'properties': {'action': {'type': 'string', 'description': '当前协议端的 OneBot action 名称'}, 'params': {'type': 'object', 'additionalProperties': True, 'description': '所选 OneBot 动作的原生参数对象，具体结构查当前 NapCat/SnowLuma 文档，不包含认证令牌'}}, 'required': ['action'], 'additionalProperties': False}, self.action)
-        self.tool("qq_recent", "按需查询归档的 QQ 消息，可指定群聊或私聊。归档消息不会自动加入主上下文。返回人员 ID、昵称和引用等元数据。",
+                  self.read, skill='messaging', tool_exposure='deferred')
+        self.skill_handler("qq_action", "操作 Agent 自己的 QQ 账号，调用当前协议端的 OneBot 接口。action/params 必须来自 qq_api 或已知接口；结果未知不自动重试，普通发送优先 qq_send。",
+                  {'type': 'object', 'properties': {'action': {'type': 'string', 'description': '当前协议端的 OneBot action 名称'}, 'params': {'type': 'object', 'additionalProperties': True, 'description': '所选 OneBot 动作的原生参数对象，具体结构查当前 NapCat/SnowLuma 文档，不包含认证令牌'}}, 'required': ['action'], 'additionalProperties': False}, self.action, skill='messaging', tool_exposure='deferred')
+        self.skill_handler("qq_recent", "按需查询归档的 QQ 消息，可指定群聊或私聊。归档消息不会自动加入主上下文。返回人员 ID、昵称和引用等元数据。",
                   {'type': 'object', 'properties': {'target': {'type': 'string', 'description': '可选 private:QQ号 或 group:群号'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'description': '最多返回的已归档 QQ 消息条数，默认30，范围1至100'}}, 'required': [], 'additionalProperties': False},
-                  self.recent)
-        self.tool("qq_notices", "按需查询归档的 QQ 通知和好友、加群请求，可获取处理请求所需的 flag。不会自动加入主上下文。",
-                  {'type': 'object', 'properties': {'before': {'type': 'integer', 'minimum': 1, 'description': '上一页 next_before 的本地通知 ID，首次省略'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'description': '最多返回的通知条数，默认30'}}, 'required': [], 'additionalProperties': False}, self.notices)
-        self.tool("qq_api", "返回 QQ 原生 API 文档入口及常用参数说明。用于选择正确的账号操作接口。",
-                  {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}, self.api_documentation)
+                  self.recent, skill='messaging', tool_exposure='deferred')
+        self.skill_handler("qq_notices", "按需查询归档的 QQ 通知和好友、加群请求，可获取处理请求所需的 flag。不会自动加入主上下文。",
+                  {'type': 'object', 'properties': {'before': {'type': 'integer', 'minimum': 1, 'description': '上一页 next_before 的本地通知 ID，首次省略'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'description': '最多返回的通知条数，默认30'}}, 'required': [], 'additionalProperties': False}, self.notices, skill='messaging', tool_exposure='deferred')
+        self.skill_handler("qq_api", "返回 QQ 原生 API 文档入口及常用参数说明。用于选择正确的账号操作接口。",
+                  {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}, self.api_documentation, skill='messaging', tool_exposure='deferred')
 
     async def start(self):
         self.isolate_archives()

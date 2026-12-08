@@ -43,7 +43,7 @@ def evaluate(subscription,now):
 
 def register(plugin):
     plugin.states.declare('pricing_period','DeepSeek 计费时段',type='string',values={'peak':'高峰','off_peak':'空闲'},access='readonly')
-    plugin.function(current,name='deepseek_pricing_period')
+    plugin.skill_function(current,name='deepseek_pricing_period', skill='usage', tool_exposure='internal')
 
 
 def refresh_pricing(plugin):

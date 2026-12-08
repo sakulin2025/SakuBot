@@ -12,10 +12,10 @@ class Confirmations:
         self.pending_confirmations = {}
         self.api("requests", self.page_requests)
         self.api("requests/resolve", self.page_resolve, methods=("POST",))
-        self.tool("team_requests", "查看专业团队待答复的问题和操作确认，后续用户答复可按 request_id 对应。",
-            {'type': 'object', 'properties': {'status': {'type': 'string', 'enum': ['waiting', 'answered', 'all'], 'description': 'waiting 仅待答复；all 包含全部请求'}}, 'required': [], 'additionalProperties': False}, self.request_list)
-        self.tool("team_resolve", "答复团队成员的待确认请求并恢复其执行。能自行判断时直接答复；需要用户信息时先询问，收到答复后再调用。confirmation 的 approved=true 表示同意，false 表示拒绝；question 用 answer 回答。",
-            {'type': 'object', 'properties': {'request_id': {'type': 'string', 'description': '待确认工具返回的请求 ID'}, 'answer': {'type': 'string', 'description': '给成员的文字答复；question类型需要'}, 'approved': {'type': 'boolean', 'description': 'confirmation 类型是否批准；question类型可省略'}}, 'required': ['request_id'], 'additionalProperties': False}, self.resolve_request)
+        self.skill_handler("team_requests", "查看专业团队待答复的问题和操作确认，后续用户答复可按 request_id 对应。",
+            {'type': 'object', 'properties': {'status': {'type': 'string', 'enum': ['waiting', 'answered', 'all'], 'description': 'waiting 仅待答复；all 包含全部请求'}}, 'required': [], 'additionalProperties': False}, self.request_list, skill='collaboration', tool_exposure='deferred')
+        self.skill_handler("team_resolve", "答复团队成员的待确认请求并恢复其执行。能自行判断时直接答复；需要用户信息时先询问，收到答复后再调用。confirmation 的 approved=true 表示同意，false 表示拒绝；question 用 answer 回答。",
+            {'type': 'object', 'properties': {'request_id': {'type': 'string', 'description': '待确认工具返回的请求 ID'}, 'answer': {'type': 'string', 'description': '给成员的文字答复；question类型需要'}, 'approved': {'type': 'boolean', 'description': 'confirmation 类型是否批准；question类型可省略'}}, 'required': ['request_id'], 'additionalProperties': False}, self.resolve_request, skill='collaboration', tool_exposure='deferred')
 
     def add_confirmation_tool(self, agent):
         agent.tool("team_wait_confirmation", "待确认：向主 Agent 提问或请求确认某项操作，暂停本次执行。主 Agent 可自行判断或询问用户；拿到答复后此函数才返回，继续当前任务，无需重新派发。",

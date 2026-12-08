@@ -1,7 +1,20 @@
 ---
 name: ha_control
 description: HA 初始化、设备查询控制与操作手册。
+# generated skill entries
+functions: {"ha_api": {"backend": "ha_api", "timeout": 120}, "ha_control": {"backend": "ha_control", "timeout": 120}, "ha_history": {"backend": "ha_history", "timeout": 120}, "ha_initialize": {"backend": "ha_initialize", "timeout": 120}, "ha_manual": {"backend": "ha_manual", "timeout": 120}, "ha_query": {"backend": "ha_query", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="ha_control.usage", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
 
 连接配置填写后，使用 ha_initialize status/scan 查看草稿，再 rooms/room 选择房间，entities/policy 选择设备策略，review_room(confirmed=true) 确认房间，最后 build(confirmed=true) 发布。询问用户实际偏好，不自行开放房间。日常控制先参考手册和设备名称，switch 也可能是照明；实时状态必须查询。
 

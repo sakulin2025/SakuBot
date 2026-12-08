@@ -46,7 +46,7 @@ class Extension(Plugin):
         for name, handler in [('audio_terminal_devices', self.devices), ('audio_terminal_status', self.status),
                 ('audio_terminal_control', self.control), ('audio_terminal_stop', self.stop_playback),
                 ('audio_terminal_play', self.play_file), ('audio_terminal_events', self.events)]:
-            self.function(handler, name=name)
+            self.skill_function(handler, name=name, skill='control', tool_exposure='deferred')
         self.page('manage', '音频终端', Path(__file__).parent / 'web' / 'dist', group_id='network', icon='connection')
         self.api('state', self.api_state)
         self.api('refresh', self.api_refresh, methods=('POST',))

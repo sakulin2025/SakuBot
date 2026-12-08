@@ -51,12 +51,16 @@ import {
   Sun,
   Moon,
   Monitor,
+  Star,
+  PackageOpen,
 } from '@lucide/vue'
 const props = withDefaults(defineProps<{ name: string; size?: number; strokeWidth?: number }>(), {
   size: 19,
   strokeWidth: 1.7,
 })
 const icons = {
+  star: Star,
+  package: PackageOpen,
   sun: Sun,
   code: Terminal,
   play: Play,

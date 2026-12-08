@@ -17,6 +17,7 @@ interface SkillDetail extends Skill {
   content: string
   body: string
   files: string[]
+  functions: Record<string, unknown>
 }
 interface SkillFile {
   content: string
@@ -27,12 +28,30 @@ interface SkillFile {
   total_lines: number
 }
 const store = useConsole()
+const searchSettings = ref<{ model_id: string; ready: boolean; models: { id: string; name: string }[] }>({ model_id: '', ready: false, models: [] })
+const searchModel = ref('')
+const saving = ref(false)
+async function loadSearchSettings() {
+  searchSettings.value = await api('skills/settings')
+  searchModel.value = searchSettings.value.model_id
+}
+async function saveSearchSettings() {
+  saving.value = true
+  try {
+    searchSettings.value = await api('skills/settings', { method: 'PATCH', body: { model_id: searchModel.value } })
+    store.toast('已保存')
+  } catch {
+    store.toast('保存失败', true)
+  } finally {
+    saving.value = false
+  }
+}
 const rows = ref<Skill[]>([]),
   query = ref(''),
   loading = ref(false),
   busy = ref(false),
   error = ref('')
-const invalid = ref<{ id: string; error: string }[]>([])
+const invalid = ref<{ id: string; error: string; retryable?: boolean }[]>([])
 const detail = ref<SkillDetail | null>(null),
   tab = ref('body'),
   file = ref(''),
@@ -46,7 +65,7 @@ const filtered = computed(() =>
 async function load() {
   loading.value = true
   try {
-    const data = await api<{ items: Skill[]; errors: { id: string; error: string }[] }>('skills')
+    const data = await api<{ items: Skill[]; errors: { id: string; error: string; retryable?: boolean }[] }>('skills')
     rows.value = data.items
     invalid.value = data.errors
   } catch {
@@ -108,6 +127,7 @@ function previous() {
   if (offset !== undefined) void readFile(file.value, offset)
 }
 onMounted(load)
+onMounted(() => loadSearchSettings().catch(() => store.toast('检索设置加载失败', true)))
 watch(() => store.status?.registry_revision, load)
 </script>
 <template>
@@ -116,8 +136,19 @@ watch(() => store.status?.registry_revision, load)
       <UiIcon name="search" :size="17" />
       <SInput v-model="query" placeholder="搜索技能" aria-label="搜索技能" />
     </div>
-    <SButton :loading="loading" @click="load">刷新</SButton>
   </div>
+  <div class="page-toolbar">
+    <label for="skill-search-model">语义模型</label>
+    <SSelect id="skill-search-model" v-model="searchModel">
+      <option value="">沿用长期记忆模型</option>
+      <option v-for="model in searchSettings.models" :key="model.id" :value="model.id">{{ model.name }}</option>
+    </SSelect>
+    <span class="badge neutral">{{ searchSettings.ready ? '语义可用' : '关键词' }}</span>
+  </div>
+  <Teleport to="body"><div class="floating-actions">
+    <SButton :loading="loading" @click="load">刷新</SButton>
+    <SButton v-if="searchModel !== searchSettings.model_id" variant="primary" :loading="saving" @click="saveSearchSettings">保存</SButton>
+  </div></Teleport>
   <div v-if="filtered.length" class="skill-grid">
     <button v-for="row in filtered" :key="row.id" type="button" class="skill-card" :disabled="busy" @click="inspect(row)">
       <div class="skill-card-top"><span class="skill-icon"><UiIcon name="memory" :size="21" /></span><span class="skill-source-chip">{{ row.source }}</span></div>
@@ -128,16 +159,18 @@ watch(() => store.status?.registry_revision, load)
     </button>
   </div>
   <UiEmpty v-else label="暂无技能" icon="memory" />
-  <div v-for="item in invalid" :key="item.id" class="form-error">{{ item.id }} · {{ item.error }}</div>
+  <div v-for="item in invalid" :key="item.id" class="form-error">{{ item.id }} · {{ item.error }}<span v-if="item.retryable"> · 待重试</span></div>
   <UiModal :open="!!detail" :title="detail?.id || '技能'" wide @close="detail = null">
     <STabs
       v-model="tab"
       :items="[
         { value: 'body', label: '正文' },
+        { value: 'functions', label: '技能函数', count: Object.keys(detail?.functions || {}).length },
         { value: 'files', label: '附属文件', count: detail?.files.length || 0 },
       ]"
     />
     <pre v-if="tab === 'body'" class="skill-body">{{ detail?.content }}</pre>
+    <pre v-else-if="tab === 'functions'" class="skill-body">{{ JSON.stringify(detail?.functions, null, 2) }}</pre>
     <template v-else>
       <div v-if="!file" class="skill-file-list">
         <SButton

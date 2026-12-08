@@ -1,7 +1,20 @@
 ---
 name: ssh-device-manager
 description: 优先复用设备已配置的 MCP 管道；通过 SSH 设备插件管理远端 MCP、登记设备、提供公钥，能力不足时再创建 SSH 会话执行终端或文件任务。适用于添加 SSH 设备、连接服务器、管理 SSH 会话和跨设备并行操作。
+# generated skill entries
+functions: {"ssh_device": {"backend": "ssh_device", "timeout": 120}, "ssh_file": {"backend": "ssh_file", "timeout": 120}, "ssh_mcp": {"backend": "ssh_mcp", "timeout": 120}, "ssh_parallel": {"backend": "ssh_parallel", "timeout": 120}, "ssh_public_key": {"backend": "ssh_public_key", "timeout": 120}, "ssh_session": {"backend": "ssh_session", "timeout": 120}, "ssh_terminal": {"backend": "ssh_terminal", "timeout": 120}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+先阅读本技能的流程与限制，再直接使用 `skill_tool(skill="ssh_devices.ssh-device-manager", func="函数名", args={...})`。
+`skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
+技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
+结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
+返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+<!-- skill-execution:end -->
 
 # SSH 设备与连接
 

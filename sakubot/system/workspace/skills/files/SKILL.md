@@ -1,7 +1,19 @@
 ---
 name: 工作空间与 Shell
 description: 创建或维护项目、笔记、草稿、报告，执行容器命令或脚本时使用；说明直接 Shell、共享文件协作及文件 API 的版本检查。
+# generated skill entries
+functions: {"workspace_edit": {"backend": "workspace_edit", "timeout": 120}, "workspace_list": {"backend": "workspace_list", "timeout": 120}, "workspace_mkdir": {"backend": "workspace_mkdir", "timeout": 120}, "workspace_move": {"backend": "workspace_move", "timeout": 120}, "workspace_patch": {"backend": "workspace_patch", "timeout": 120}, "workspace_publish": {"backend": "workspace_publish", "timeout": 120}, "workspace_read": {"backend": "workspace_read", "timeout": 120}, "workspace_remove": {"backend": "workspace_remove", "timeout": 120}, "workspace_shell": {"backend": "workspace_shell", "timeout": 60}, "workspace_shell_list": {"backend": "workspace_shell_list", "timeout": 120}, "workspace_shell_stop": {"backend": "workspace_shell_stop", "timeout": 120}, "workspace_write": {"backend": "workspace_write", "timeout": 120}, "workspace_shell_wait": {"backend": "workspace_shell_wait", "timeout": 60}}
+# end generated skill entries
 ---
+
+<!-- skill-execution:start -->
+## 调用方式
+
+工作空间的文件和 Shell 工具常驻，可直接调用 `workspace_shell`、`workspace_read`、`workspace_patch` 等，无需 `tool_search` 或 `tool_load`。本技能用于查阅流程和补充说明。
+也可通过 `skill_tool(skill="workspace.files", func="函数名", args={...})` 调用同名后端；参数以当前工具定义或 `skill_read` 返回的 functions 为准。
+返回与分支说明见 `references/operations.json`。写操作结果未知时先查状态，不自动重放。
+<!-- skill-execution:end -->
+
 # 工作空间与 Shell
 
 所有 Agent 共用 /data/workspace。可用 workspace_shell 直接执行 /bin/sh 命令，支持管道、重定向、文件操作和 Python。
@@ -10,7 +22,7 @@ description: 创建或维护项目、笔记、草稿、报告，执行容器命�
 2. 命令在 SakuBot 容器中运行，使用容器当前用户的文件及网络访问能力。初始目录不是沙箱边界，容器没有挂载的宿主机文件不会自动可见。
 3. 项目资料放 projects/项目名，持续资料放 notes/，完成产物放 artifacts/，临时内容放 tmp/。先查看目录及相关文件，再修改。
 4. 读取大文件时限制输出，例如 sed、head、tail；也可用 Python。工具输出最多保留约64 KiB，返回 truncated、exit_code 和 timed_out。
-5. timeout 默认60秒、最多600秒，还受当前 Agent 剩余执行预算影响。超时、取消或停用会清理调用的进程组；普通调用不能保留后台进程，耗时工作改用 workspace_shell_start。
+5. workspace_shell 必填 command 和 description（一句话用途）。wait_seconds 可选，默认10秒、范围0～30；到期未结束自动转后台并返回 id，0立即后台。timeout 是独立的命令总超时，默认3600秒，最多604800秒。等待到期不会终止或重启命令；停止任务或总超时才清理进程组。
 6. 执行脚本前先阅读并理解内容。skill_read 返回技能的 directory，可据此找到附属脚本。读取技能不会自动运行脚本。
 7. 多名成员同时工作时明确各自的输入和产物路径，避免同时写同一个文件。Shell 写入不提供文件 API 的 version 检查。
 8. 局部修改使用 workspace_patch(path, hunks=[{start_line, old, new}]) 或 workspace_edit(path, old, new)，不必提供 version。old 是带必要上下文的唯一原文，不带行号前缀；行号漂移不拦截，目标原文已变或不唯一才报冲突。整文件覆盖可提供 base_content 比较原正文，或继续提供 version；移动删除仍用版本保护。
@@ -22,8 +34,8 @@ description: 创建或维护项目、笔记、草稿、报告，执行容器命�
 
 镜像已内置 curl（HTTP 请求和下载）、git（代码仓库）、jq（JSON 处理）、rg（快速搜索文件内容）、node 和 npm（JavaScript 与依赖管理）、ffmpeg 和 ffprobe（音视频处理和媒体信息）、sqlite3（SQLite 数据库命令行）。
 
-- workspace_shell_start(command, cwd='', description='', timeout=3600, notify=true)：立即返回任务 id，进程继续运行。直接传命令，不添加 &、nohup，不自行 daemonize。默认1小时、最长7天，同时最多16个任务。
-- workspace_shell_status(id, wait_seconds=0)：查看状态、实时合并输出和退出码；可等待最多30秒。任务未结束返回 running，避免频繁轮询。
+- workspace_shell(command, description, cwd='', timeout=3600, wait_seconds=10, notify=true)：在等待窗口内完成则返回结果；否则返回 running、background=true 和任务 id，原进程继续运行。wait_seconds=0 立即后台。直接传命令，不添加 &、nohup，不自行 daemonize。同时最多16个任务。
+- workspace_shell_wait(id, message, wait_seconds=10)：主 Agent 等待任务，message 必填，先按 message_send 的配置和路由提交到主会话，再等待0～30秒。返回状态、实时合并输出和退出码；仍运行返回 running 及原 id。不要重复发送这条进度消息。协作 Agent 将进度与结果交回主 Agent。
 - workspace_shell_list()：查看所有共享任务及用途，最近的在前。
 - workspace_shell_stop(id)：结束任务及其进程组，保留输出。
 

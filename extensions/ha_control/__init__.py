@@ -16,7 +16,7 @@ class Extension(Plugin):
         self.client = HomeAssistant(self.config,self.data_dir,self.config.save)
         self.lock=asyncio.Lock()
         self.fields=[field('base_url','URL',required=True),field('token','Token','secret'),field('timeout','超时 · 秒','number',min=1,max=300)]
-        for name, method in [('ha_initialize',self.initialize_tool),('ha_query',self.query),('ha_history',self.history),('ha_control',self.control),('ha_manual',self.operation_manual),('ha_api',self.api_call)]:self.function(method,name=name)
+        for name, method in [('ha_initialize',self.initialize_tool),('ha_query',self.query),('ha_history',self.history),('ha_control',self.control),('ha_manual',self.operation_manual),('ha_api',self.api_call)]:self.skill_function(method,name=name, skill='usage', tool_exposure='internal')
         policies=[{'value':x,'label':y} for x,y in [('controllable','可控制'),('readonly','只读'),('ignore','忽略')]]
         self.management('Home Assistant',[collection('entities','实体',[field('entity_id','实体 ID',readonly=True),field('name','名称',readonly=True),field('area','房间',readonly=True),field('alias','别名'),field('group','分组'),field('policy','策略','select',options=policies)],key='entity_id',create=False,remove=False),collection('rooms','房间',[field('area','ID',readonly=True),field('name','名称',readonly=True),field('enabled','启用','boolean')],key='area',create=False,remove=False),settings_section([field('content','用户要求与操作手册','text')],label='操作手册',id='manual'),settings_section(self.fields)],self.view,self.manage,group_id='smart_home')
         from .triggers import register

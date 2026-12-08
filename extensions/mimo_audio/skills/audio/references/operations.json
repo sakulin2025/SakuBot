@@ -1,0 +1,8 @@
+{
+  "mimo_audio_config": {
+    "returns": "TTS list 返回 MiMo 插件自己的音色配置 items；get/create/set 返回单项配置；delete 删除未被选为主音色的配置。profile_id 是配置 ID；voice_id 是克隆样本 ID。配置保存在 MiMo 插件，框架仅展示自管理声明。ASR get/set/reset 操作本轮识别语言。"
+  },
+  "mimo_audio_voice": {
+    "returns": "list 返回插件的克隆样本 items；create 返回 {id,name,provider_id}；delete 返回 {deleted,id}。被插件音色配置引用的样本不可删除。"
+  }
+}

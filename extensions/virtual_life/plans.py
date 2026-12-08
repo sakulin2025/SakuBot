@@ -76,14 +76,14 @@ def plan_view(record, day):
 
 class LifePlans:
     def setup_plans(self):
-        self.tool(
+        self.skill_handler(
             'virtual_life_plans',
             '列出、保存或删除自主活动规划。规划可指定有效期、生效条件、优先级与每日最多次数，抽到的内容只作参考。'
             '编辑只传要修改的字段；已使用的一次性规划会留作记录，可新建条目重新安排。',
             PLAN_SCHEMA,
             self.plan_tool,
             audience='main',
-        )
+         skill='basics', tool_exposure='internal')
         self.api('plans', self.plan_list_api)
         self.api('plans', self.plan_edit_api, methods=('POST',))
 

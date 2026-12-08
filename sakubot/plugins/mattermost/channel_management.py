@@ -28,11 +28,11 @@ class ChannelManagement:
         return dict(await asyncio.gather(*(lookup(channel) for channel in self.configured_channels())))
 
     def register_channel_management(self):
-        self.tool('mattermost_channels','管理生效频道：list列出频道和名称；save新增或修改，mode=event仅发新消息事件，mode=main作为主会话源；delete删除。手动主会话源manual只能查看，不能通过本工具新增、修改、降级或删除。频道ID须来自实际查询，机器人必须是频道成员。',
+        self.skill_handler('mattermost_channels','管理生效频道：list列出频道和名称；save新增或修改，mode=event仅发新消息事件，mode=main作为主会话源；delete删除。手动主会话源manual只能查看，不能通过本工具新增、修改、降级或删除。频道ID须来自实际查询，机器人必须是频道成员。',
             {'type':'object','properties':{'action':{'type':'string','enum':['list','save','delete']},
                 'channel_id':{'type':'string','description':'实际频道ID；save/delete必填'},
                 'mode':{'type':'string','enum':['event','main'],'description':'save必填：event事件源，main主会话源'}},
-             'required':['action'],'additionalProperties':False},self.manage_channel)
+             'required':['action'],'additionalProperties':False},self.manage_channel, skill='mattermost', tool_exposure='deferred')
         self.trigger_source('channel_message.*','事件频道新消息',event_schema={
             'description':'仅配置为event的频道中非Bot自己发送的新消息；不会自动唤醒主智能体或切换主会话源。',
             'properties':{key:{'type':kind,'description':description} for key,kind,description in [

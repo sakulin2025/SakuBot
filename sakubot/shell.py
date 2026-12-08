@@ -63,6 +63,23 @@ class Shell:
         self.tasks[record['id']] = asyncio.create_task(self._execute(record))
         return self._view(record)
 
+    async def submit(self, command, description, cwd='', timeout=3600, wait_seconds=10, *, _completion=None):
+        if not isinstance(description, str) or not description.strip() or len(description) > 1000 or '\n' in description or '\r' in description:
+            raise ValueError('用途必须为一句非空文字，最长 1000 字符')
+        self.validate_wait(wait_seconds)
+        job = self.start(command, cwd, timeout, description.strip())
+        result = None
+        try:
+            result = await self.job(job['id'], wait_seconds)
+        finally:
+            # Only detached/unknown work needs a completion wake. A short command
+            # already returned its result; cancelling the caller does not kill a job.
+            if _completion and (result is None or result['status'] == 'running'):
+                record = self.jobs[job['id']]
+                record['completion'] = _completion
+                self._save(record)
+        return {**self._view(self.jobs[job['id']]), 'background': result['status'] == 'running'}
+
     @staticmethod
     def _view(record, output=True):
         return {key: value for key, value in record.items() if output or key != 'output'}
@@ -78,9 +95,13 @@ class Shell:
         self.jobs[id]['notified'] = True
         self._save(self.jobs[id])
 
-    async def job(self, id, wait_seconds=0):
+    @staticmethod
+    def validate_wait(wait_seconds):
         if type(wait_seconds) is not int or not 0 <= wait_seconds <= 30:
             raise ValueError('等待时间应为 0～30 秒')
+
+    async def job(self, id, wait_seconds=0):
+        self.validate_wait(wait_seconds)
         if id not in self.jobs:
             raise ValueError('后台任务不存在')
         task = self.tasks.get(id)

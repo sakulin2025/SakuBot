@@ -9,14 +9,18 @@ DEFAULT_PROMPT = "你是 SakuBot，主人的个人助手。自然、坦诚地与
 _UNSET = object()
 
 
-def managed_persona(prompt, visible_plugins=None):
+def managed_persona(prompt, visible_plugins=None, visible_mcp=None):
     """Validate plugin-owned runtime settings without storing a framework persona."""
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100000:
         raise ValueError('自管理人格内容无效')
     if visible_plugins is not None and (not isinstance(visible_plugins, list) or not all(
             isinstance(item, str) and re.fullmatch(r'[a-z][a-z0-9_]{0,40}', item) for item in visible_plugins)):
         raise ValueError('插件列表无效')
-    return {'prompt': prompt, 'visible_plugins': visible_ids(sorted(set(visible_plugins))) if visible_plugins is not None else None}
+    if visible_mcp is not None and (not isinstance(visible_mcp, list) or not all(
+            isinstance(item, str) and re.fullmatch(r'[A-Za-z0-9_:.-]{1,128}', item) for item in visible_mcp)):
+        raise ValueError('visible_mcp 须为 MCP 服务器 ID 数组或 null，请使用 team_get_member 返回的 available_mcp')
+    return {'prompt': prompt, 'visible_plugins': visible_ids(sorted(set(visible_plugins))) if visible_plugins is not None else None,
+            'visible_mcp': sorted(set(visible_mcp)) if visible_mcp is not None else None}
 
 
 class Personas:
