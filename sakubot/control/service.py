@@ -58,8 +58,7 @@ class Control:
             raise ValueError('管理操作或参数无效')
         self.validate(action, payload)
         if invocation is not None:
-            if invocation.agent_id != 'main' or invocation.origin != 'agent':
-                raise ValueError('仅主智能体可提交系统管理操作')
+            self.runtime.tool_access.require_main(invocation)
             requester = 'system_control'
             if not self.runtime.registry.loaded(requester):
                 raise ValueError('系统管理插件未启用')

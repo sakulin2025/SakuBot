@@ -39,3 +39,5 @@ Mattermost原生查询过大可返回truncated/preview/hint；preview是片段�
 ## 技能优先接口
 
 业务操作优先通过 skill_search、skill_read 和 skill_tool(skill,func,args)。技能函数独立注册，不要求 tool_load；参数来自当前原生后端或文件函数 parameters。模型工具才使用 core/deferred/internal，并按插件或 MCP 整组加载；返回契约仍由本文件约定的 tool_documentation.json 维护，迁移副本位于技能 references/operations.json。接口变更时同步技能资料。开发方法见 [技能执行与检索](skill-execution.md)。
+
+exposure 只描述展示方式，audience 独立描述调用范围（main 主智能体专属／all 通用），模型工具和原生技能使用同一范围检查。函数目录按 agent_id 查询，返回 audience 与该智能体的 tool_loading；专业团队的按需工具自动提供。main_fork_tools_enabled 默认开启，仅控制主副本的专属资格，插件和脚本桥接不能继承该资格。自动化与团队成员管理继续为通用。

@@ -25,10 +25,10 @@ class Extension(Plugin):
         self.tool('tool_search', '按插件或 MCP 服务器搜索工具组，返回组 ID、用途、工具数量和相关技能，不逐个搜索函数。query 留空浏览；技能函数直接 skill_tool，无需加载工具组。',
                   object_schema({'query': {**text('插件、设备、服务名或用途，可留空'), 'maxLength': 2000},
                     'type': {'type': 'string', 'enum': ['plugin', 'mcp']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 30}}),
-                  self.tool_search, exposure='core')
+                  self.tool_search, audience='main', exposure='core')
         self.tool('tool_load', '按插件或 MCP 服务器整组加载当前有权使用的模型工具。type、id 使用 tool_search 返回值，不接受单个函数名。下一次模型请求后调用；lifetime 默认 wake，支持30m、1h、2h、today（下一次北京时间零点），定时有效期跨轮保存，仅当前 Agent 使用。重复加载覆盖有效期，不因调用续期；到期需重新加载，权限仍实时复核。技能函数直接 skill_tool。',
                   object_schema({'type': {'type': 'string', 'enum': ['plugin', 'mcp']}, 'id': text('实际插件 ID 或 MCP server_id'), 'lifetime': lifetime_schema()}, ('type', 'id')),
-                  self.tool_load, exposure='core')
+                  self.tool_load, audience='main', exposure='core')
         self.tool('skill_list', '兼容的技能分页目录；日常任务优先 skill_search 检索，再 skill_read 阅读。',
                   object_schema({'query': text(), 'offset': {'type': 'integer', 'minimum': 0},
                     'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}}), self.list)
@@ -61,10 +61,12 @@ class Extension(Plugin):
         return await self.runtime.skills.call(invocation, args['skill'], args['func'], args.get('args', {}))
 
     async def tool_search(self, invocation, args):
+        self.runtime.tool_access.require_main(invocation)
         from sakubot.tool_groups import catalog
         return catalog(self.runtime, invocation, query=args.get('query', '').strip(),
                        kind=args.get('type', ''), limit=args.get('limit', 5))
 
     async def tool_load(self, invocation, args):
+        self.runtime.tool_access.require_main(invocation)
         from sakubot.tool_groups import load
         return await load(self.runtime, invocation, args['type'], args['id'], args.get('lifetime', 'wake'))

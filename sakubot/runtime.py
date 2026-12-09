@@ -37,6 +37,8 @@ from .idle_compression import IdleCompression
 class Runtime:
     def __init__(self, config, store):
         self.config, self.store = config, store
+        from .tool_access import ToolAccess
+        self.tool_access = ToolAccess(self)
         self.personas = Personas(store, config)
         self.registry = Registry()
         self.live = Live()
@@ -307,8 +309,11 @@ class Runtime:
         if "agent_profile" not in inv.metadata:
             profile = self.agents.snapshot(inv.agent_id)
             inv.metadata["agent_profile"] = profile
-            inv.metadata["_prompt_header"] = agent_header(profile, self.agents.is_main(inv.agent_id))
             inv.metadata["_model_settings"] = self.config.settings.model_copy(deep=True)
+            inv.metadata['_main_tools_epoch'] = self.tool_access.fork_epoch
+            profile['_main_tools_allowed'] = self.tool_access.main_identity(inv)
+            profile['_tool_loading'] = 'eager' if self.registry.eager_tools(inv) else 'deferred'
+            inv.metadata["_prompt_header"] = agent_header(profile, self.agents.is_main(inv.agent_id))
             inv.persona_id = profile["effective_persona_id"]
             inv.model_id = profile["effective_model_id"]
         return inv.metadata["agent_profile"]
@@ -507,6 +512,9 @@ class Runtime:
             if inv.instance:
                 await inv.instance.dispatch("model_request", {"run_id": inv.run_id, "step": step+1, "invocation": inv})
             await self.prepare_wake_batch(messages, inv)
+            if selected and selected.capabilities.tools:
+                from .tool_groups import prepare as prepare_tools
+                await prepare_tools(self, inv)
             available = self.registry.model_tools(inv) if selected and selected.capabilities.tools else []
             tools = [tool.schema() for tool in available]
             wake_context(messages, inv, self.prompt_environment(inv))
@@ -630,7 +638,8 @@ class Runtime:
                 inv.call_id = call["id"]
                 try:
                     function = call["function"]
-                    result = await self.registry.call(function["name"], function["arguments"], inv, rejection=rejection)
+                    with self.tool_access.model_call(inv):
+                        result = await self.registry.call(function["name"], function["arguments"], inv, rejection=rejection)
                     content = encode(result)
                 except ToolResultError as exc:
                     content = encode(exc.result)
@@ -805,5 +814,6 @@ class Runtime:
         invocation = Invocation("catalog", self.main_target(),
             agent_id=agent_id, persona_id=profile["effective_persona_id"], instance=self.agents.get(agent_id))
         return [{"name": tool.name, "plugin_id": tool.plugin_id, "source_label": self.registry.tool_sources.get(tool.plugin_id) or ("系统" if required(tool.plugin_id) else tool.plugin_id), "description": tool.description,
-            "parameters": tool.parameters, "exposure": tool.exposure, "available": bool(model and model.capabilities.tools)}
+            "parameters": tool.parameters, "exposure": tool.exposure, "audience": tool.audience,
+            "available": bool(model and model.capabilities.tools)}
             for tool in self.registry.available(invocation)]

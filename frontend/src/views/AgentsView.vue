@@ -14,9 +14,10 @@ const plugins = computed(() => [...new Set(store.agents.filter((a) => a.plugin_i
 const agents = computed(() =>
   store.agents.filter(
     (a) =>
-      a.id === 'main' ||
-      ((!plugin.value || a.plugin_id === plugin.value) &&
-        (a.name + a.id).toLowerCase().includes(query.value.toLowerCase())),
+      !a.ephemeral &&
+      (a.id === 'main' ||
+        ((!plugin.value || a.plugin_id === plugin.value) &&
+          (a.name + a.id).toLowerCase().includes(query.value.toLowerCase()))),
   ),
 )
 const models = computed(

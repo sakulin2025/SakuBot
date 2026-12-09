@@ -54,7 +54,7 @@ class Extension(Plugin):
         if kind=='auto':
             media=artifact['mime'].split('/')[0]
             kind=media if media in ('image','video','audio') else 'file'
-        sent=bool(args.get('send',True) and invocation.agent_id=='main')
+        sent=bool(args.get('send',True) and self.runtime.tool_access.allowed(invocation, 'main', execute=True))
         if sent:
             await self.respond_main([{'type':kind,**artifact}],invocation=invocation)
         return {**artifact,'kind':kind,'sent':sent}

@@ -8,6 +8,8 @@ import time
 from itertools import islice
 from pathlib import Path
 
+import jsonschema
+
 from sakubot.plugin import Plugin, object_schema, text
 from sakubot.prompt_text import fields, line
 from sakubot.source_trust import metadata, trusted_input
@@ -42,9 +44,9 @@ class Extension(Plugin):
                 ('models', self.embedding_models, ('GET',)), ('search', self.page_search, ('POST',)), ('document', self.upload, ('PUT',))]:
             self.api(name, handler, methods=methods)
         self.skill_handler('memory_search', '按语义检索长期记忆和上传文档。可用自然语言描述需要查找的事实。',
-            {'type': 'object', 'properties': {'query': {'type': 'string', 'description': '要检索的内容'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20, 'description': '最多召回的语义记忆/文档片段数量'}}, 'required': ['query'], 'additionalProperties': False}, self.search, tool_exposure='core', skill='recall')
+            {'type': 'object', 'properties': {'query': {'type': 'string', 'description': '要检索的内容'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20, 'description': '最多召回的语义记忆/文档片段数量'}}, 'required': ['query'], 'additionalProperties': False}, self.search, audience='main', tool_exposure='core', skill='recall')
         self.skill_handler('memory_write', '主动保存或删除长期记忆。只记录明确事实、稳定偏好和用户要求；key 是可复用的唯一名称，delete=true 删除。',
-            {'type': 'object', 'properties': {'key': {'type': 'string', 'description': '可复用的记忆唯一名称；更新相同 key 会替换正文'}, 'text': {'type': 'string', 'description': '保存的明确事实、稳定偏好或用户要求；delete=false 时需要'}, 'source': {'type': 'string', 'description': '这条记忆的资料来源标签'}, 'delete': {'type': 'boolean', 'description': 'true 删除指定 key；false 保存或更新'}}, 'required': ['key'], 'additionalProperties': False}, self.write, tool_exposure='core', skill='recall')
+            {'type': 'object', 'properties': {'key': {'type': 'string', 'description': '可复用的记忆唯一名称；更新相同 key 会替换正文'}, 'text': {'type': 'string', 'description': '保存的明确事实、稳定偏好或用户要求；delete=false 时需要'}, 'source': {'type': 'string', 'description': '这条记忆的资料来源标签'}, 'delete': {'type': 'boolean', 'description': 'true 删除指定 key；false 保存或更新'}}, 'required': ['key'], 'additionalProperties': False}, self.write, audience='main', tool_exposure='core', skill='recall')
         self.skill_handler('event_search', '检索历史事件，可指定来源会话、关键词和序号。',
             {'type': 'object', 'properties': {'query': {'type': 'string', 'description': '历史事件正文关键词'}, 'target': {'type': 'string', 'description': '需要查询的归档目标标识；省略时不限'}, 'before': {'type': 'integer', 'minimum': 0, 'description': '上一页 next_before 的事件整数 ID，首次省略'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'description': '本页历史事件条数上限'}}, 'required': [], 'additionalProperties': False}, self.events, skill='recall', tool_exposure='internal')
 
@@ -165,12 +167,20 @@ class Extension(Plugin):
         return self.runtime.store.rows('SELECT * FROM memories ORDER BY updated DESC LIMIT 500')
 
     async def page_write(self, request):
-        return await self.call_tool('memory_write', await request.json())
+        args = await request.json()
+        jsonschema.validate(args, self.runtime.registry.tools['memory_write'].parameters)
+        return await self.write_memory(args, source='console')
 
     async def page_search(self, request):
-        return await self.call_tool('memory_search', await request.json())
+        args = await request.json()
+        jsonschema.validate(args, self.runtime.registry.tools['memory_search'].parameters)
+        return await self.search_memory(args)
 
     async def search(self, inv, args) :
+        self.runtime.tool_access.require_main(inv)
+        return await self.search_memory(args)
+
+    async def search_memory(self, args):
         query = args.get('query', '').strip()
         if not query or len(query) > 20000:
             raise ValueError('请输入检索内容')
@@ -192,6 +202,10 @@ class Extension(Plugin):
         return found[:args.get('limit', 5)]
 
     async def write(self, inv, args) :
+        self.runtime.tool_access.require_main(inv)
+        return await self.write_memory(args, source='run:' + inv.run_id)
+
+    async def write_memory(self, args, *, source):
         key = args['key'].strip()
         if not key or len(key) > 200:
             raise ValueError('记忆名称需为 1 到 200 字符')
@@ -206,18 +220,18 @@ class Extension(Plugin):
             raise ValueError('记忆正文需为 1 到 20000 字符')
         signature, vectors = await self.embed([content])
         with self.runtime.store.db:
-            self.runtime.store.db.execute('INSERT OR REPLACE INTO memories VALUES (?,?,?,?)', (key, content, args.get('source') or ('run:' + inv.run_id), time.time()))
+            self.runtime.store.db.execute('INSERT OR REPLACE INTO memories VALUES (?,?,?,?)', (key, content, args.get('source') or source, time.time()))
             self.runtime.store.db.execute('INSERT OR REPLACE INTO memory_vectors VALUES (?,?,?,?)', (key, signature, self.digest(content), encode(vectors[0])))
         return {'saved': key}
 
     async def recall_for_wake(self, inv, query):
-        if not query.strip():
+        if not self.runtime.tool_access.main_identity(inv) or not query.strip():
             return ''
         try:
             self.route()
         except ValueError:
             return ''
-        rows = await self.search(inv, {'query': query[:12000], 'limit': self.settings()['recall_limit']})
+        rows = await self.search_memory({'query': query[:12000], 'limit': self.settings()['recall_limit']})
         if not rows:
             return ''
         notes = [fields([(f'记忆 {index}', row['text'][:4000])])

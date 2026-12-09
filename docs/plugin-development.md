@@ -8,7 +8,11 @@
 
 新插件推荐 `self.skill_function(handler, skill='技能目录', name='函数名', tool_exposure=None)`，在 SKILL.md 的 functions 中声明 backend。显式 Schema 使用 `self.skill_handler(...)`。显式 tool_exposure='internal' 可保留旧自动化程序兼容方法；需要同时提供模型工具时设 deferred，按插件整组加载。少量基础入口可用 core。
 
+展示方式 exposure 与调用范围 audience 相互独立。audience 默认 all（通用），main 为主智能体专属；模型工具和原生技能使用同一授权策略，均受插件可见性约束。专属功能仅接受主智能体或获允许主副本的直接模型调用，第三方插件、自动化脚本与技能文件脚本不能通过转调继承主权限。`Plugin.call_tool` 以 origin=plugin 调用通用工具，不冒充控制台。自动化创建、修改、绑定及团队成员创建、修改继续为通用能力。
+
 完整原生注册示例、技能自带 Python 函数、参数和权限契约见 [工具组与技能函数](skill-execution.md)。下面的最小工具示例仍用于确需逐步交互的模型工具；不要用逐工具转发脚本代替技能函数。
+
+memory_search、memory_write、tool_search、tool_load 和 mcp_tools 兼容入口属于主智能体专属。普通子代理不能搜索、写入长期记忆，也不自动召回；其可见通用工具自动提供。skill_search/read/read_file/tool 保持通用。
 
 ## 1. 安装位置与当前实现
 
@@ -215,6 +219,7 @@ self.remove_agent("writer")
 | `agent.id` | 完整声明 ID |
 | `agent.instance_id` | 当前实例标识；重置不会改变，卸载后重新加载会改变 |
 | `agent.tool(name, description, parameters, handler)` | 为这个实例添加临时工具；同一插件再次注册同名工具会更新 |
+| `agent.with_tool_loading(mode='deferred')` | 对具有主专属资格的实例，deferred 按组手动加载、eager 自动提供工具；其余子代理及关闭专属权限的主副本一律自动提供可见通用工具，不创建加载租约 |
 | `agent.inject(content, role="user", temporary=False)` | 暂存下一次调用的上下文；temporary=True 仅该次 wake 有效，不保存为历史或摘要；role 只支持 user / assistant |
 | `agent.on(event, callback)` | 注册同步或异步回调，返回解绑函数 |
 | `agent.wake(goal, ...)` | 立即返回可等待的 asyncio Task |
@@ -248,7 +253,8 @@ self.remove_agent("writer")
 
 - 副本 ID 为 `fork:<随机>`，名称、人格、模型、可见插件与权限和原身一致；主 Agent 副本按主上下文同一套重建逻辑做快照（摘要 + 历史 + 插件状态资料），前缀与原身一致，可命中提示缓存。非主 Agent 副本复制声明实例的历史快照。
 - 副本不写回原身历史，不更新主摘要，不吸收主队列消息，不向会话自动投递结果，也不参与主对话流式输出；需要对外发送时显式使用消息工具。`context_archive` 查询自动映射到原身归档。
-- 副本运行占用全局并发槽；`visible=True` 时出现在管理页 Agent 列表，可手动唤醒或销毁。控制台对应 `POST /api/agents/{id}/fork`、`POST /api/agents/{id}/wake`（body `{"goal": "...", "temporary_context": "", "timeout": 600}`，立即返回 `run_id`）、`DELETE /api/agents/{id}`。
+- 副本运行占用全局并发槽。副本只通过代码创建、唤醒和销毁，控制台不提供相关操作或 HTTP 路由，智能体管理列表仅显示持久智能体；运行记录仍可查看。visible 参数保留兼容，但不再控制管理页展示。
+- 系统设置 main_fork_tools_enabled（默认 true）控制主副本使用专属工具的资格，普通智能体副本不获得此资格。保存关闭后立即拒绝后续专属调用，不中断已开始的调用；重新开启仅对新的唤醒轮生效。参数校验、来源信任等业务前提继续生效，副本会话历史不会写回主会话。
 - 不能创建副本的副本；插件卸载时其名下副本一并清理。适合后台自主活动、并行子任务等不希望污染主会话历史的场景。
 
 ### 生命周期回调

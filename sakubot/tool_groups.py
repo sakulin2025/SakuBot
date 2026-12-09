@@ -20,6 +20,32 @@ def plugin_info(runtime, identifier):
     return name, description
 
 
+async def prepare(runtime, invocation):
+    """Present eager Agents' tools at request boundaries without creating leases."""
+    registry = runtime.registry
+    if not registry.eager_tools(invocation):
+        return
+    instance = invocation.instance
+    if instance and (not instance.tools_enabled or
+                     (instance.fork_source and not runtime.agents.get(instance.fork_source).tools_enabled)):
+        return
+    service = runtime.mcp
+    await service.reconcile()
+    if invocation._model_tools is None:
+        async def wait_for_discovery(connection):
+            try:
+                await asyncio.wait_for(connection.attempted.wait(), connection.source.row['connect_timeout'] + 1)
+            except TimeoutError:
+                pass
+        await asyncio.gather(*(wait_for_discovery(connection)
+            for connection in list(service.connections.values())
+            if service.allowed(connection.source, invocation) and service.effective_enabled(connection.source)))
+    # Late discoveries and refreshed definitions enter only at the next request;
+    # dispatch still checks the exact definitions actually sent to the model.
+    registry.extend_model_tools(invocation, [tool.name for tool in registry.available(invocation)
+                                            if tool.exposure != 'internal'])
+
+
 def catalog(runtime, invocation, *, query='', kind='', limit=5):
     registry, mcp = runtime.registry, runtime.mcp
     groups, members = {}, defaultdict(list)
@@ -61,6 +87,7 @@ def catalog(runtime, invocation, *, query='', kind='', limit=5):
 
 
 async def load(runtime, invocation, kind, identifier, lifetime='wake'):
+    runtime.tool_access.require_main(invocation)
     if invocation.origin != 'agent':
         raise ValueError('工具组加载仅用于 Agent 模型请求')
     runtime.tool_leases.validate(lifetime)

@@ -204,6 +204,7 @@ class Settings(BaseModel):
     compression_idle_max_minutes: float = Field(90, ge=1, le=1440)
     conversation: ConversationSettings = Field(default_factory=ConversationSettings)
     agent_concurrency: int = Field(3, ge=1, le=8)
+    main_fork_tools_enabled: bool = True
     agent_settings: dict[str, AgentPreferences] = Field(default_factory=dict)
 
     @model_validator(mode="before")

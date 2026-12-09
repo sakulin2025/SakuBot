@@ -138,6 +138,7 @@ class Agents:
         instance.fork_source = source
         instance.ephemeral = True
         instance.tools_enabled = source_instance.tools_enabled
+        instance.tool_loading = source_instance.tool_loading
         instance.plugin_context_enabled = source_instance.plugin_context_enabled
         instance.history = copy.deepcopy(source_instance.history)
         if source == 'main':
@@ -248,6 +249,7 @@ class Agents:
             row['prompt'] = self.instances[identifier].managed_prompt if row['persona_mode'] == 'managed' else self.runtime.personas.get(row['effective_persona_id'])['prompt']
         row['_visible_plugins'] = self.visible_plugins(identifier)
         row['_visible_mcp'] = self.visible_mcp(identifier)
+        row['_tool_loading'] = self.get(identifier).tool_loading
         return row
 
     def persona_in_use(self, identifier):

@@ -13,12 +13,14 @@ functions: {"team_delegate": {"backend": "team_delegate", "timeout": 600}, "team
 `skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
 技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
 结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
-返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+返回与分支说明见 `references/operations.json`。主 Agent 确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。团队成员及其副本已自动获得可见且可用的全部插件和 MCP 工具，无需手动加载。
 <!-- skill-execution:end -->
 
 # 专业团队协作
 
 使用 team_members 选择成员，以 team_delegate 委派明确目标和必要上下文。每个成员是持久单例，同一成员的任务串行，不同成员可并行。
+
+成员从首轮模型请求直接获得可见范围内可用的全部插件和 MCP 工具，不需要 tool_load，也不依赖加载有效期。服务器白名单、工具启停和实时撤权继续生效；独立技能函数仍通过 skill_read / skill_tool 使用。
 
 - 共享资料通过工作空间文件交换；分配项目目录、输入文件和预期产物，避免多名成员同时覆盖同一文件。
 - 成员完成后会唤醒主 Agent，无须循环查询。可用 team_tasks 查看状态、最新进度或取消任务。

@@ -20,6 +20,7 @@ export interface Configuration {
   context_chars: number
   plugins: string[]
   agent_concurrency: number
+  main_fork_tools_enabled: boolean
   agent_settings: Record<string, { persona_id: string; model_id: string }>
   main_session: { type: string }
 }
@@ -249,6 +250,7 @@ export interface Persona {
 export interface FunctionInfo extends ToolInfo {
   source_label?: string
   exposure: 'core' | 'deferred' | 'internal'
+  audience: 'main' | 'all'
   parameters: Record<string, unknown>
   available: boolean
 }

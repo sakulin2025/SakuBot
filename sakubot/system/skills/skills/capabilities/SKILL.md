@@ -6,6 +6,8 @@ keywords: [工具, 技能函数, 能力, MCP, 设备, 连接, Halo, 电脑, 浏�
 
 技能与模型工具独立。业务任务先 skill_search，skill_read 阅读命中技能的 functions，再 `skill_tool(skill=实际ID,func=实际函数名,args={...})` 直接调用；不需要 tool_load，也不把技能函数单独注册为模型工具。
 
+skill_search/read/read_file/tool 为通用入口。tool_search、tool_load、兼容 mcp_tools 以及 memory_search/write 为主智能体专属，主副本按系统设置开关执行。普通子代理的可见通用工具在模型请求前自动提供，直接调用当前定义，不需要也不能手动加载；所需长期记忆资料由主智能体提供。
+
 需要逐步交互时，tool_search 按用途搜索插件或 MCP 服务器组。返回的是 type、id 和简介，不是单函数。使用 `tool_load(type="plugin",id="ssh_devices",lifetime="wake")` 或 `tool_load(type="mcp",id=真实server_id)` 整组加载当前授权的工具，下一次模型请求后调用。工作空间工具常驻，无需加载。lifetime 默认wake，仅本轮有效；也可选30m、1h、2h、today（下一次北京时间零点），定时加载跨轮与服务重启保留，普通使用不续期。同组重复加载覆盖有效期；到期重新加载。加载状态仅属于当前 Agent，不继承其他成员或分身的加载。
 
 纯技能插件的 tool_count 可以是0，直接使用关联技能；不要为了调用技能而加载工具组。函数和参数以当前 skill_read 为准，不沿用历史工具名，不猜字段。

@@ -262,8 +262,8 @@ class Plugin:
         return await self.runtime.conversation.receive(self.id, identifier, content, **kwargs)
 
     async def respond_main(self, parts, *, invocation=None, response_id=None):
-        if invocation and invocation.agent_id != 'main' and invocation.origin != 'script':
-            raise ValueError('仅主 Agent 可输出主对话响应')
+        if invocation and invocation.origin != 'script':
+            self.runtime.tool_access.require_main(invocation)
         return await self.runtime.conversation.respond(parts, invocation=invocation, response_id=response_id)
 
     def tool(self, name, description, parameters, handler, *, audience="all", exposure="deferred"):
@@ -329,9 +329,10 @@ class Plugin:
         self.runtime.skills.remove(self.id, identifier)
 
     async def call_tool(self, name, arguments):
-        invocation = Invocation("dashboard:" + uuid.uuid4().hex, self.runtime.main_target(),
-            actor="owner", call_id=uuid.uuid4().hex, origin="dashboard")
-        return await self.runtime.registry.call(name, arguments, invocation)
+        invocation = Invocation("plugin:" + uuid.uuid4().hex, self.runtime.main_target(),
+            agent_id='plugin:' + self.id, call_id=uuid.uuid4().hex, origin="plugin")
+        with self.runtime.tool_access.handler(invocation, self.id, program=True):
+            return await self.runtime.registry.call(name, arguments, invocation)
 
 
 class Registry:
@@ -447,7 +448,7 @@ class Registry:
 
     def authorized_plugin_ids(self, inv):
         loaded = {plugin.id for plugin in self.plugins}
-        if inv.origin in ("dashboard", "script"):
+        if inv.origin in ("dashboard", "script", "plugin"):
             return loaded | self.tool_sources.keys()
         agents = self.runtime.agents
         source = agents.source_of(inv.agent_id)
@@ -476,22 +477,20 @@ class Registry:
                 if name in tools:
                     raise ValueError("Agent 临时函数与插件函数重名：" + name)
                 tools[name] = tool
-        main = inv.origin == 'agent' and self.runtime.agents.is_main(inv.agent_id)
-        grants = set()
-        if main:
-            candidates = {tool.plugin_id for tool in self.tools.values() if tool.audience == 'main'} - visible
-            grants = {identifier for identifier in candidates if self.loaded(identifier)
-                      and (not online or self.availability(identifier)['available'])}
+        access = self.runtime.tool_access
         available = {name: tool for name, tool in tools.items()
-                     if (tool.plugin_id in visible or (tool.audience == 'main' and tool.plugin_id in grants))
-                     and (tool.audience != 'main' or main)}
+                     if tool.plugin_id in visible and access.allowed(inv, tool.audience)}
         for name, tool in inv.temporary_tools.items():
             if name in tools:
                 raise ValueError('本轮临时函数与其他函数重名：' + name)
-            if (not tool.plugin_id or tool.plugin_id in visible) and (tool.audience != 'main' or main):
+            if (not tool.plugin_id or tool.plugin_id in visible) and access.allowed(inv, tool.audience):
                 available[name] = tool
-        return {name: tool for name, tool in available.items()
-                if tool.visible is None or tool.visible(inv)}
+        result = {}
+        for name, tool in available.items():
+            with access.handler(inv, tool.plugin_id):
+                if tool.visible is None or tool.visible(inv):
+                    result[name] = tool
+        return result
 
     def available(self, inv):
         return list(self._eligible_tools(inv, online=True).values())
@@ -508,13 +507,20 @@ class Registry:
     def _unchanged_tool(current, original, presented):
         return current is original and current == presented
 
+    def eager_tools(self, inv):
+        if inv.origin == 'agent' and not self.runtime.tool_access.main_identity(inv):
+            return True
+        profile = inv.metadata.get('agent_profile', {})
+        return profile.get('_tool_loading', getattr(inv.instance, 'tool_loading', 'deferred')) == 'eager'
+
     def model_tools(self, inv):
         """Pin presentation at the first request while allowing live revocation."""
-        eligible = self._eligible_tools(inv)
-        leased = self.runtime.tool_leases.names(inv, eligible)
+        eager = self.eager_tools(inv)
+        eligible = self._eligible_tools(inv, online=eager)
+        leased = set() if eager else self.runtime.tool_leases.names(inv, eligible)
         def included(name, tool):
             return tool.exposure == 'core' or (tool.exposure != 'internal' and
-                (name in leased or name in inv.temporary_tools or (inv.instance and name in inv.instance.tools)))
+                (eager or name in leased or name in inv.temporary_tools or (inv.instance and name in inv.instance.tools)))
         if inv._model_tools is None:
             inv._model_tools = {
                 name: (tool, replace(tool, parameters=self._ordered_schema(tool.parameters)))
@@ -556,6 +562,9 @@ class Registry:
             # including the second check after an asynchronous before-call hook.
             self.model_tools(inv)
             entry = inv._model_tools.get(name)
+            if self.eager_tools(inv) and (not entry or not self._unchanged_tool(tool, *entry)):
+                inv._model_tools.pop(name, None)
+                raise ValueError('工具已撤销、不可用或定义已变更，请按下一次模型请求中的函数列表调用')
             if previous and not entry and self._unchanged_tool(tool, *previous):
                 raise ValueError('工具组有效期已结束，请重新 tool_load，并在下一次模型请求后调用')
             if not entry or not self._unchanged_tool(tool, *entry):
@@ -571,6 +580,8 @@ class Registry:
                 if state["state"] == "pending_configuration":
                     raise ValueError("函数所属插件尚未完成设置")
                 raise ValueError("函数所属插件当前不可用")
+        if not self.runtime.tool_access.allowed(inv, tool.audience, execute=True):
+            self.runtime.tool_access.require_main(inv)
         return tool
 
     def resolve_skill_call(self, inv, name, record, func=''):
@@ -608,7 +619,8 @@ class Registry:
                 if self._tool_for_call(name, inv) is not tool:
                     raise ValueError("函数声明已变更，请在下一次唤醒重试")
             self.runtime.conversation.process('tool.started', run_id=inv.run_id, call_id=inv.call_id, agent_id=inv.agent_id, name=name, plugin_id=plugin, arguments=args)
-            task = asyncio.create_task(tool.handler(inv, args))
+            with self.runtime.tool_access.handler(inv, tool.plugin_id):
+                task = asyncio.create_task(tool.handler(inv, args))
             self.inflight.setdefault(plugin, set()).add(task)
             result = await task
             output = encode(result)

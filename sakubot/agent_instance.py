@@ -132,6 +132,14 @@ class AgentHandle:
         self.instance.tools_enabled = enabled
         return self
 
+    def with_tool_loading(self, mode='deferred'):
+        if mode not in ('deferred', 'eager'):
+            raise ValueError('工具加载模式仅支持 deferred 或 eager')
+        instance = self.instance
+        instance.tool_loading = mode
+        instance.service.changed()
+        return self
+
     def with_plugin_context(self, enabled=True):
         if not isinstance(enabled, bool):
             raise ValueError('插件上下文开关必须是布尔值')
@@ -213,6 +221,7 @@ class AgentInstance:
         self.managed_plugins = None
         self.managed_mcp = None
         self.tools_enabled = True
+        self.tool_loading = 'deferred'
         self.plugin_context_enabled = True
         self.generation = uuid.uuid4().hex
         self.active_wake = None
@@ -300,9 +309,10 @@ class AgentInstance:
             if not self.runtime.registry.loaded(owner):
                 continue
             try:
-                result = callback({"agent_id": self.id, **payload})
-                if inspect.isawaitable(result):
-                    await result
+                with self.runtime.tool_access.handler(payload.get('invocation'), owner):
+                    result = callback({"agent_id": self.id, **payload})
+                    if inspect.isawaitable(result):
+                        await result
             except Exception as exc:
                 self.runtime.store.log("error", owner, "agent.callback.failed", run_id=payload.get("run_id", ""),
                     data={"agent_id": self.id, "event": event, "error": type(exc).__name__})

@@ -20,8 +20,8 @@ class Extension(Plugin):
         part = object_schema({'type': {'type': 'string', 'enum': ['text', 'image', 'video', 'audio', 'file']},
             'text': text('text 类型正文'), 'url': text('媒体 HTTP/HTTPS 地址或框架附件 URL'),
             'path': text('共享工作空间中的本地文件相对路径；与 url 二选一'), 'name': text('可选文件名')}, ('type',))
-        self.skill_handler('message_send', '向当前主对话发送一组文字、图片、视频、音频或文件，使用框架响应路由，网页始终同步。主 Agent 和脚本可调用，协作 Agent 把产物交回主 Agent。媒体传 url 或共享工作空间 path，文件会发布为框架附件。返回 submitted 表示已提交，不代表所有对话源送达；不支持的消息类型不影响其他源。普通最终文字直接回答即可，调用此工具后不要重复发送同一内容。',
-            {'type': 'object', 'properties': {'parts': {'type': 'array', 'items': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['text', 'image', 'video', 'audio', 'file'], 'description': '内容块类型：text/image/video/audio/file；不同类型使用对应正文或媒体字段'}, 'text': {'type': 'string', 'description': 'text 类型正文'}, 'url': {'type': 'string', 'description': '媒体 HTTP/HTTPS 地址或框架附件 URL'}, 'path': {'type': 'string', 'description': '共享工作空间中的本地文件相对路径；与 url 二选一'}, 'name': {'type': 'string', 'description': '可选文件名'}}, 'required': ['type'], 'additionalProperties': False, 'description': '一个列表元素；按发送顺序的消息内容块；type=text 用 text，媒体用 url 或工作空间 path 二选一'}, 'minItems': 1, 'maxItems': 10, 'description': '按发送顺序的消息内容块；type=text 用 text，媒体用 url 或工作空间 path 二选一'}}, 'required': ['parts'], 'additionalProperties': False}, self.send, tool_exposure='core', skill='delivery')
+        self.skill_handler('message_send', '向当前主对话发送一组文字、图片、视频、音频或文件，使用框架响应路由，网页始终同步。仅主 Agent 或设置允许的主副本直接调用；协作 Agent 把产物交回主 Agent，自动化固定通知使用 script_notify。媒体传 url 或共享工作空间 path，文件会发布为框架附件。返回 submitted 表示已提交，不代表所有对话源送达；不支持的消息类型不影响其他源。普通最终文字直接回答即可，调用此工具后不要重复发送同一内容。',
+            {'type': 'object', 'properties': {'parts': {'type': 'array', 'items': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['text', 'image', 'video', 'audio', 'file'], 'description': '内容块类型：text/image/video/audio/file；不同类型使用对应正文或媒体字段'}, 'text': {'type': 'string', 'description': 'text 类型正文'}, 'url': {'type': 'string', 'description': '媒体 HTTP/HTTPS 地址或框架附件 URL'}, 'path': {'type': 'string', 'description': '共享工作空间中的本地文件相对路径；与 url 二选一'}, 'name': {'type': 'string', 'description': '可选文件名'}}, 'required': ['type'], 'additionalProperties': False, 'description': '一个列表元素；按发送顺序的消息内容块；type=text 用 text，媒体用 url 或工作空间 path 二选一'}, 'minItems': 1, 'maxItems': 10, 'description': '按发送顺序的消息内容块；type=text 用 text，媒体用 url 或工作空间 path 二选一'}}, 'required': ['parts'], 'additionalProperties': False}, self.send, audience='main', tool_exposure='core', skill='delivery')
 
     async def sources(self, invocation, args) :
         conversation = self.runtime.conversation
@@ -38,8 +38,7 @@ class Extension(Plugin):
         return await self.sources(invocation, {})
 
     async def select_source(self, invocation, args) :
-        if invocation.agent_id != 'main':
-            raise ValueError('只能由主智能体切换主会话源')
+        self.runtime.tool_access.require_main(invocation)
         from sakubot.wake_routing import change_source
         changed, notice = change_source(self.runtime, args['source_id'], invocation, explicit=True)
         if notice:
@@ -48,8 +47,7 @@ class Extension(Plugin):
             'send_result_to_source': invocation.send_result_to_source, 'explicit_target': invocation.metadata.get('reply_target', '')}
 
     async def send(self, invocation, args) :
-        if invocation.agent_id != 'main' and invocation.origin != 'script':
-            raise ValueError('仅主 Agent 可发送主对话消息，请把产物交回主 Agent')
+        self.runtime.tool_access.require_main(invocation)
         prepared = []
         for item in args['parts']:
             kind = item['type']

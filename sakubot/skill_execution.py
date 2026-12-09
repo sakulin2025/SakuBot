@@ -42,10 +42,11 @@ class SkillRunner:
         return self.skills._record(skill, visible)
 
     async def native(self, invocation, function, args):
-        if not self.skills.function_allowed(function, invocation):
+        if not self.skills.function_allowed(function, invocation, execute=True):
             raise ValueError('技能函数已撤销、不可用或未授权')
         jsonschema.validate(args, function.parameters)
-        return await function.handler(invocation, args)
+        with self.runtime.tool_access.handler(invocation, function.owner):
+            return await function.handler(invocation, args)
 
     async def run(self, invocation, skill, func, args):
         record, directory = self.record(invocation, skill)
@@ -77,6 +78,12 @@ class SkillRunner:
             STACK.reset(token)
 
     async def execute(self, invocation, record, directory, func, spec, args, backend, dependencies):
+        if spec['path']:
+            with self.runtime.tool_access.handler(invocation, record['plugin_id'], program=True):
+                return await self._execute(invocation, record, directory, func, spec, args, backend, dependencies)
+        return await self._execute(invocation, record, directory, func, spec, args, backend, dependencies)
+
+    async def _execute(self, invocation, record, directory, func, spec, args, backend, dependencies):
         store, registry = self.runtime.store, self.runtime.registry
         source, path = '', None
         if spec['path']:

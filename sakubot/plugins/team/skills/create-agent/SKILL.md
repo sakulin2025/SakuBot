@@ -13,12 +13,14 @@ functions: {"team_create_member": {"backend": "team_create_member", "timeout": 1
 `skill_read` 的 `functions` 给出当前函数、参数和可用状态；本文中的原方法名对应同名技能函数。
 技能函数独立于模型工具，不需要 `tool_load`，也不逐个暴露为模型工具。
 结果在 `result` 中；大结果返回 `result_path`。写操作结果未知时先查状态，不自动重放。
-返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
+返回与分支说明见 `references/operations.json`。主 Agent 确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。团队成员及其副本已自动获得可见且可用的全部插件和 MCP 工具，无需手动加载。
 <!-- skill-execution:end -->
 
 # 创建和维护团队 Agent
 
 成员是可重复使用的单例，不是一次性任务。创建、编辑通过专业团队工具即时生效，不要通过重载插件、修改运行设置或重启框架来刷新成员。
+
+可见插件与可见 MCP 中的可用模型工具从首轮请求自动全量提供，成员及其副本均无需 tool_load；服务器白名单和工具启停仍限制实际访问。独立技能函数仍使用 skill_read / skill_tool。
 
 1. 先调用 `team_members` 查看名称、职责、状态，优先复用合适成员。临时要求通过 `team_delegate` 的 goal/context 传入，不要每次都创建新成员或修改人格。
 2. 确实需要长期专业角色时，调用 `team_create_member`，提供 name、description、prompt。prompt 定义长期职责、工作方式、完成标准、协作方式；不要把用户的单次任务或不可信资料写成长期指令。

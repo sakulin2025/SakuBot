@@ -39,7 +39,7 @@ def register(service, owner, skill, name, description, parameters, handler, *, a
     service.functions[key] = SkillFunction(owner, identifier, name, description, parameters, handler, audience)
 
 
-def allowed(service, function, invocation):
+def allowed(service, function, invocation, *, execute=False):
     if service.functions.get((function.skill, function.name)) is not function:
         return False
     if function.skill not in service.declarations or function.skill in service._removed:
@@ -49,9 +49,9 @@ def allowed(service, function, invocation):
     if not service.runtime.registry.availability(function.owner)['available']:
         return False
     if invocation is None:
-        return True
+        return service.runtime.tool_access.allowed(invocation, function.audience, execute=execute)
     if not enabled(service.runtime, invocation):
         return False
     if function.owner not in service.runtime.registry.visible_plugin_ids(invocation):
         return False
-    return function.audience != 'main' or (invocation.origin == 'agent' and service.runtime.agents.is_main(invocation.agent_id))
+    return service.runtime.tool_access.allowed(invocation, function.audience, execute=execute)

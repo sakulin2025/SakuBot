@@ -28,7 +28,7 @@ def observe(runtime, invocation, event):
 
 
 def may_manage(runtime, invocation):
-    if invocation.agent_id != 'main' or invocation.origin != 'agent' or invocation.metadata.get('_trust_tainted'):
+    if not runtime.tool_access.allowed(invocation, 'main', execute=True) or invocation.metadata.get('_trust_tainted'):
         return False
     events = invocation.metadata.get('wake_events', [])
     origin = invocation.metadata.get('_trust_origin') or (events[0] if events else None)

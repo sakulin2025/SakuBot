@@ -105,8 +105,7 @@ class Extension(Plugin):
         return self.control_service.submit('system.restart',args,invocation=inv)
 
     async def startup_wake_tool(self, inv, args):
-        if inv.agent_id != 'main' or inv.origin != 'agent':
-            raise ValueError('仅主智能体可预约启动唤醒')
+        self.runtime.tool_access.require_main(inv)
         startup_wake = self.control_service.startup_wake
         if args['action'] == 'status':
             return startup_wake.status()

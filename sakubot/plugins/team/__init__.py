@@ -59,15 +59,15 @@ class Extension(Confirmations, Plugin):
         self.api("tasks", self.page_task_action, methods=("POST",))
         self.skill_handler("team_members", "查看专业团队的 Agent 名称、职责、ID 及可用状态。先选择适合任务的成员，再用 team_delegate 委派。返回人格来源、模型和当前状态；完整人格用 team_get_member 查看。可用 team_create_member 动态创建成员，无须重载插件。",
             {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}, self.list_members, skill='collaboration', tool_exposure='deferred')
-        self.skill_handler("team_delegate", "把分析或调查委派给专业团队中的指定 Agent，立即返回任务 ID。独立任务可并行，完成后通过 wake 回报主 Agent。成员使用各自的人格、模型、可见插件和 MCP 工具。",
+        self.skill_handler("team_delegate", "把分析或调查委派给专业团队中的指定 Agent，立即返回任务 ID。独立任务可并行，完成后通过 wake 回报主 Agent。成员使用各自的人格、模型，全部可见且可用的插件和 MCP 工具自动提供，无需 tool_load。",
             {'type': 'object', 'properties': {'agent_id': {'type': 'string', 'description': 'team_members 返回的 Agent ID'}, 'goal': {'type': 'string', 'description': '任务目标与完成标准'}, 'context': {'type': 'string', 'description': '必需资料'}, 'resources': {'type': 'array', 'items': {'type': 'string', 'description': '一个列表元素；本任务占用的资源标识列表，冲突资源不能同时操作'}, 'maxItems': 10, 'description': '本任务占用的资源标识列表，冲突资源不能同时操作'}, 'timeout': {'type': 'integer', 'minimum': 30, 'maximum': 3600, 'description': '成员任务的执行超时秒数，不含等待确认时间'}}, 'required': ['agent_id', 'goal'], 'additionalProperties': False}, self.delegate, skill='collaboration', tool_exposure='deferred')
         self.skill_handler("team_tasks", "查看专业团队任务、最新进度和结果，或取消未完成任务。主 Agent 读到完成/失败结果后自动取消仍在排队的对应完成通知，无需再次处理。中断任务不会自动重新执行。",
             {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'get', 'cancel'], 'description': '本工具要执行的动作；仅接受枚举列出的操作'}, 'id': {'type': 'string', 'description': '团队任务 ID，不是智能体 ID'}}, 'required': ['action'], 'additionalProperties': False}, self.manage, skill='collaboration', tool_exposure='deferred')
 
         visible_schema = {'anyOf': [{'type': 'array', 'items': {'type': 'string'}, 'maxItems': 100}, {'type': 'null'}],
-            'description': 'available_plugins 中的插件 ID，不能填写 MCP 服务器 ID。null 表示全部插件，[] 仅保留系统必需能力。团队报告和待确认需要 team。'}
+            'description': 'available_plugins 中的插件 ID，不能填写 MCP 服务器 ID。null 表示全部插件，[] 仅保留系统必需能力。可见且可用的模型工具自动提供，无需 tool_load。团队报告和待确认需要 team。'}
         mcp_schema = {'anyOf': [{'type': 'array', 'items': {'type': 'string'}, 'maxItems': 100}, {'type': 'null'}],
-            'description': 'team_get_member 返回的 available_mcp[].id；与 visible_plugins 独立。创建时省略或 null 表示全部 MCP，更新时省略保留；[] 不提供远端 MCP 工具，仍受服务器 Agent 白名单限制。'}
+            'description': 'team_get_member 返回的 available_mcp[].id；与 visible_plugins 独立。创建时省略或 null 表示全部 MCP，更新时省略保留；[] 不提供远端 MCP 工具。可见且可用的工具自动提供，无需 tool_load，仍受服务器 Agent 白名单限制。'}
         self.skill_handler('team_create_member', '创建持久化团队 Agent。提供独立的人格提示词，固定自管理人格；立即声明并可委派，不重载插件，不影响其他成员。先查看现有成员，避免重复创建。model_id 留空继承默认模型。visible_plugins 选择插件，visible_mcp 独立选择 MCP 服务器；先用 mcp_manage(action="list") 查询 MCP ID，不能把 MCP ID 填入插件列表。',
             {'type': 'object', 'properties': {'name': {'type': 'string', 'description': '成员名称'}, 'description': {'type': 'string', 'description': '职责和适用任务'}, 'prompt': {'type': 'string', 'description': '完整人格和工作方式，不要把一次性任务当成人格'}, 'visible_plugins': visible_schema, 'visible_mcp': mcp_schema, 'model_id': {'type': 'string', 'description': '框架模型条目 ID，留空继承默认'}}, 'required': ['name', 'description', 'prompt'], 'additionalProperties': False}, self.create_member_tool, skill='create-agent', tool_exposure='deferred')
         self.skill_handler('team_get_member', '读取团队成员完整配置、人格、可见插件、可见 MCP、模型覆盖，以及 available_plugins / available_mcp 可选 ID。编辑前先读取；两类 ID 不能混用。',
@@ -79,6 +79,7 @@ class Extension(Confirmations, Plugin):
         agent = self.get_agent(member['id'])
         agent.set_persona(member['persona']['prompt']).with_plugins(member['persona'].get('visible_plugins'))
         agent.with_mcp(member['persona'].get('visible_mcp'))
+        agent.with_tool_loading('eager')
         return agent
 
     def bind_member(self, member):

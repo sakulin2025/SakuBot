@@ -1,5 +1,3 @@
-import uuid
-
 from fastapi import Depends, Request
 from pydantic import ValidationError
 
@@ -13,7 +11,7 @@ def register_agent_api(app, authorize, config, store, runtime, config_lock):
         settings = config.settings
         return {"revision": runtime.agents.revision,
             "defaults": {"persona_id": settings.main_persona_id, "model_id": settings.main_model_id},
-            "items": runtime.agents.list()}
+            "items": [row for row in runtime.agents.list() if not row.get('ephemeral')]}
 
     @app.get("/api/agents", dependencies=auth)
     async def agents():
@@ -75,41 +73,11 @@ def register_agent_api(app, authorize, config, store, runtime, config_lock):
             await runtime.set_main_enabled(data.get("enabled"))
         return response()
 
-    @app.post("/api/agents/{identifier}/fork", dependencies=auth)
-    async def fork_agent(identifier: str):
-        runtime.agents.fork(identifier, 'console', visible=True)
-        return response()
-
-    @app.delete("/api/agents/{identifier}", dependencies=auth)
-    async def remove_fork(identifier: str):
-        runtime.agents.remove_fork(identifier)
-        return response()
-
-    @app.post("/api/agents/{identifier}/wake", dependencies=auth)
-    async def wake_fork(identifier: str, request: Request):
-        declaration = runtime.agents.raw(identifier)
-        if not declaration.get('ephemeral'):
-            raise ValueError('仅临时副本支持控制台唤醒')
-        data = await request.json()
-        goal = data.get('goal', '')
-        if not isinstance(goal, str) or not goal.strip():
-            raise ValueError('请填写任务目标')
-        temporary = data.get('temporary_context', '')
-        timeout = data.get('timeout', 600)
-        if not isinstance(temporary, str) or not isinstance(timeout, int) or not 30 <= timeout <= 3600:
-            raise ValueError('唤醒参数无效')
-        from .wake_content import details_text
-        extra = details_text(data.get('wake_details', ''))
-        run_id = 'agent:' + uuid.uuid4().hex
-        runtime.agents.get(identifier, 'console').wake(goal, run_id=run_id, temporary_context=temporary,
-                                                     wake_details=extra, timeout=timeout)
-        return {'run_id': run_id, 'agent_id': identifier}
-
     @app.post("/api/agents/{identifier}/clear-context", dependencies=auth)
     async def clear_context(identifier: str):
         declaration = runtime.agents.raw(identifier)
         if declaration.get('ephemeral'):
-            raise ValueError('临时副本不支持清空上下文，请直接销毁')
+            raise ValueError('临时副本仅通过代码管理')
         runtime.agents.get(identifier).clear_context()
         return response()
 
@@ -117,6 +85,6 @@ def register_agent_api(app, authorize, config, store, runtime, config_lock):
     async def reset_agent(identifier: str):
         declaration = runtime.agents.raw(identifier)
         if declaration.get('ephemeral'):
-            raise ValueError('临时副本不支持重置，请直接销毁')
+            raise ValueError('临时副本仅通过代码管理')
         await runtime.agents.get(identifier).reset()
         return response()

@@ -11,6 +11,7 @@ const values = reactive({
   max_steps: 16,
   context_chars: 48000,
   agent_concurrency: 3,
+  main_fork_tools_enabled: true,
   progress_reminder: { enabled: false, tool_threshold: 5, seconds_threshold: 30, mode: 'remind', prompt: '请使用 message_send 向当前主会话源简短说明刚刚完成了什么，以及接下来准备做什么。无需罗列工具，不要泄露当前会话源不应获知的信息。' },
   request_retry: { max_retries: 3, retry_notice: '刚刚开小差了，让我尝试重新集中注意力', exhausted_notice: '（睡着了）', fatal_notice: '没精力理你了…' },
   compression_notice: '稍等，脑子太乱了，给我点时间让我整理一下思绪',
@@ -130,6 +131,7 @@ watch(
       max_steps: config.max_steps,
       context_chars: config.context_chars,
       agent_concurrency: config.agent_concurrency,
+      main_fork_tools_enabled: config.main_fork_tools_enabled ?? true,
       progress_reminder: { ...values.progress_reminder, ...config.progress_reminder },
       request_retry: { ...values.request_retry, ...config.request_retry },
       compression_notice: config.compression_notice,
@@ -157,6 +159,7 @@ async function save() {
         max_steps: values.max_steps,
         context_chars: values.context_chars,
         agent_concurrency: values.agent_concurrency,
+        main_fork_tools_enabled: values.main_fork_tools_enabled,
         progress_reminder: { ...values.progress_reminder },
         request_retry: { ...values.request_retry },
         compression_notice: values.compression_notice,
@@ -240,6 +243,10 @@ async function changeToken() {
                 required
               />
             </SFormItem>
+            <div class="settings-row">
+              <label id="main-fork-tools-enabled">主智能体副本可使用专属工具</label>
+              <SSwitch v-model="values.main_fork_tools_enabled" aria-labelledby="main-fork-tools-enabled" @change="dirty = true" />
+            </div>
           </div>
         </SCard>
         <WakePromptEditor v-model="values.wake_prompt_template" @update:model-value="dirty = true" />

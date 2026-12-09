@@ -137,7 +137,7 @@ class MCPClientService:
     def allowed(self, source, invocation):
         if self.sources().get(source.id) is not source:
             return False
-        if invocation.origin in ('dashboard', 'script'):
+        if invocation.origin in ('dashboard', 'script', 'plugin'):
             return True
         agents = self.runtime.agents
         actor = agents.source_of(invocation.agent_id)

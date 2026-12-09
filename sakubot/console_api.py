@@ -3,6 +3,7 @@ from pathlib import Path
 
 from starlette.background import BackgroundTask
 from .components import canonical, required
+from .plugin import Invocation
 from .plugin_packages import MAX_ARCHIVE, export_package, import_package, program_path
 
 from fastapi import Depends, HTTPException, Query, Request
@@ -133,7 +134,9 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
 
     @app.get("/api/functions", dependencies=auth)
     async def functions(agent_id: str = "main"):
+        invocation = Invocation('catalog', runtime.main_target(), agent_id=agent_id, instance=runtime.agents.get(agent_id))
         return {"items": runtime.function_catalog(agent_id), "model_id": runtime.agents.profile(agent_id)["effective_model_id"],
+            "tool_loading": 'eager' if runtime.registry.eager_tools(invocation) else 'deferred',
             "registry_revision": runtime.registry.revision}
 
     @app.get("/api/logs", dependencies=auth)

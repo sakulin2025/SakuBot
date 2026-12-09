@@ -8,7 +8,6 @@ const props = defineProps<{ agent: AgentInfo }>()
 const store = useConsole()
 const busy = ref(false)
 const error = ref('')
-const wakeGoal = ref('')
 const models = computed(
   () =>
     store.config?.models.filter(
@@ -58,69 +57,23 @@ async function action(kind: 'reset' | 'clear-context') {
     busy.value = false
   }
 }
-async function fork() {
-  busy.value = true
-  error.value = ''
-  try {
-    await api('agents/' + encodeURIComponent(props.agent.id) + '/fork', { method: 'POST' })
-    await store.refreshAgents()
-  } catch {
-    error.value = '创建副本失败'
-  } finally {
-    busy.value = false
-  }
-}
-async function destroy() {
-  busy.value = true
-  error.value = ''
-  try {
-    await api('agents/' + encodeURIComponent(props.agent.id), { method: 'DELETE' })
-    await store.refreshAgents()
-  } catch {
-    error.value = '销毁失败'
-  } finally {
-    busy.value = false
-  }
-}
-async function wake() {
-  busy.value = true
-  error.value = ''
-  try {
-    await api('agents/' + encodeURIComponent(props.agent.id) + '/wake', {
-      method: 'POST',
-      body: { goal: wakeGoal.value },
-    })
-    wakeGoal.value = ''
-    await store.refreshAgents()
-  } catch {
-    error.value = '唤醒失败'
-  } finally {
-    busy.value = false
-  }
-}
 </script>
 <template>
   <tr :class="{ 'main-agent-row': agent.id === 'main' }">
     <td>
       <strong>{{ agent.name }}</strong>
-      <UiBadge v-if="agent.ephemeral" status="pending" label="副本" />
       <span class="cell-sub mono">{{ agent.id }}</span>
-      <span v-if="agent.ephemeral && agent.source" class="cell-sub">原身：{{ agent.source }}</span>
       <span v-if="error" class="form-error">{{ error }}</span>
     </td>
     <td>
       {{
-        agent.ephemeral
-          ? '临时副本'
-          : agent.plugin_id
-            ? store.plugins.find((p) => p.name === agent.plugin_id)?.label || agent.plugin_id
-            : '核心'
+        agent.plugin_id
+          ? store.plugins.find((p) => p.name === agent.plugin_id)?.label || agent.plugin_id
+          : '核心'
       }}
     </td>
     <td>
-      <span v-if="agent.persona_mode === 'managed' || agent.ephemeral">{{
-        agent.ephemeral ? '继承原身' : '自管理'
-      }}</span>
+      <span v-if="agent.persona_mode === 'managed'">自管理</span>
       <SSelect
         v-else
         :value="agent.persona_id"
@@ -142,9 +95,7 @@ async function wake() {
       <span v-if="agent.persona_mode !== 'managed'" class="cell-sub">{{ agent.persona_name }}</span>
     </td>
     <td>
-      <span v-if="agent.ephemeral">继承原身</span>
       <SSelect
-        v-else
         :value="agent.model_id"
         :aria-label="agent.name + ' 模型'"
         :disabled="busy"
@@ -177,14 +128,7 @@ async function wake() {
       <span v-else class="subtle">—</span>
     </td>
     <td>
-      <div v-if="agent.ephemeral" class="row-actions">
-        <SInput v-model="wakeGoal" placeholder="任务目标" :aria-label="agent.name + ' 任务目标'" />
-        <SButton class="text-button" :disabled="busy || agent.busy || !wakeGoal.trim()" @click="wake">
-          唤醒
-        </SButton>
-        <SButton class="text-button" :disabled="busy" @click="destroy">销毁</SButton>
-      </div>
-      <div v-else class="row-actions">
+      <div class="row-actions">
         <template v-if="agent.id !== 'main'">
           <SButton
             class="text-button"
@@ -197,7 +141,6 @@ async function wake() {
             重置
           </SButton>
         </template>
-        <SButton class="text-button" :disabled="busy || !agent.ready" @click="fork">副本</SButton>
       </div>
     </td>
   </tr>

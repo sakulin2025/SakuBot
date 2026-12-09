@@ -160,9 +160,9 @@ class Skills:
         from .skill_functions import register
         register(self, owner, skill, name, description, parameters, handler, audience=audience)
 
-    def function_allowed(self, function, invocation=None):
+    def function_allowed(self, function, invocation=None, *, execute=False):
         from .skill_functions import allowed
-        return bool(function and allowed(self, function, invocation))
+        return bool(function and allowed(self, function, invocation, execute=execute))
 
     @staticmethod
     def metadata(owner, identifier, directory):
@@ -249,12 +249,13 @@ class Skills:
                 invocation is None or enabled(self.runtime, invocation))
             for requirement in spec['requires']:
                 skill, function = requirement.split(':', 1)
-                available = available and self.function_allowed(self.functions.get((skill, function)), invocation)
+                with self.runtime.tool_access.handler(invocation, record['plugin_id'], program=bool(spec['path'])):
+                    available = available and self.function_allowed(self.functions.get((skill, function)), invocation)
             parameters = spec['parameters'] if spec['parameters'] is not None else (
                 backend.parameters if backend and self.function_allowed(backend, invocation) else {'type': 'object', 'properties': {}, 'additionalProperties': False})
             result[name] = {**spec, 'parameters': parameters,
                             'description': spec['description'] or (backend.description if backend and available else ''),
-                            'available': available}
+                            'audience': backend.audience if backend else 'all', 'available': available}
         return result
 
     async def search(self, query, visible, *, mode='hybrid', limit=5):
