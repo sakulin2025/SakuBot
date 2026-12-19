@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import UiIcon from './UiIcon.vue'
 const props = withDefaults(defineProps<{ open: boolean; title: string; wide?: boolean }>(), { wide: false })
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
+const titleId = useId()
 let closing: ReturnType<typeof setTimeout> | undefined
 watch(
   () => props.open,
@@ -26,9 +27,9 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <dialog ref="dialog" class="modal" :class="{ wide }" closedby="none" @cancel.prevent>
+  <dialog ref="dialog" class="modal" :class="{ wide }" :aria-labelledby="titleId" closedby="none" @cancel.prevent>
     <div class="modal-header">
-      <h2>{{ title }}</h2>
+      <h2 :id="titleId">{{ title }}</h2>
       <SButton class="icon-button" type="button" aria-label="关闭" @click="emit('close')">
         <UiIcon name="close" />
       </SButton>
@@ -41,19 +42,19 @@ onBeforeUnmount(() => {
 <style>
 .modal {
   width: min(570px, calc(100vw - 32px));
-  border: 1px solid var(--palette-border-e1e5ed);
+  border: 1px solid var(--accent-border);
   border-radius: 13px;
   padding: 0;
-  background: var(--palette-bg-ffffff);
+  background: var(--surface);
   color: var(--ink);
   max-height: 88vh;
-  box-shadow: 0 25px 100px var(--palette-shadow-101b4026);
+  box-shadow: 0 25px 100px var(--focus-ring);
 }
 .modal.wide {
   width: min(870px, calc(100vw - 32px));
 }
 .modal::backdrop {
-  background: var(--palette-bg-22283d55);
+  background: var(--overlay);
   backdrop-filter: blur(4px);
 }
 .modal-header {
@@ -95,7 +96,7 @@ onBeforeUnmount(() => {
 }
 .modal[open]::backdrop {
   animation: s-backdrop-in 0.2s ease;
-  background: var(--palette-bg-24233e59);
+  background: var(--overlay);
   backdrop-filter: blur(4px);
 }
 .modal.is-leaving {
@@ -137,15 +138,15 @@ html:has(dialog[open]) {
   overflow: hidden;
 }
 .modal {
-  border: 1px solid var(--palette-border-f2f0fa);
+  border: 1px solid var(--accent-border);
   border-radius: 16px;
-  box-shadow: 0 24px 80px var(--palette-shadow-24213b24);
+  box-shadow: 0 24px 80px var(--shadow-color);
 }
 .modal-header {
-  background: var(--palette-bg-fdfcfe);
+  background: var(--accent-soft);
 }
 .modal-footer {
-  background: var(--palette-bg-faf9fd);
+  background: var(--accent-soft);
 }
 .plugin-document .modal {
   max-height: 94vh;
@@ -153,9 +154,4 @@ html:has(dialog[open]) {
 .plugin-document .modal-content {
   max-height: calc(94vh - 140px);
 }
-
-html[data-theme="dark"] .modal { background: var(--surface); color: var(--ink); border-color: var(--border); }
-html[data-theme="dark"] .modal::backdrop { background: var(--palette-dark-bg-07060bb3); }
-html[data-theme="dark"] .modal-header, html[data-theme="dark"] .modal-footer { background: var(--surface); border-color: var(--border); }
-html[data-theme="dark"] .modal-content pre { background: var(--surface-alt); color: var(--ink); }
 </style>

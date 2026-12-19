@@ -52,12 +52,12 @@ input.s-input {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--palette-bg-ffffff);
+  background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
   line-height: 1.45;
-  box-shadow: 0 1px 2px var(--palette-shadow-30294604);
+  box-shadow: 0 1px 2px var(--shadow-color);
   outline: none;
   outline-offset: 0;
   caret-color: var(--accent);
@@ -72,16 +72,16 @@ input.s-input::placeholder {
   opacity: 0.85;
 }
 input.s-input:hover:not(:disabled):not(:focus) {
-  border-color: var(--palette-border-c8c2df);
+  border-color: var(--accent-border);
 }
 input.s-input:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: var(--s-ring);
-  background: var(--palette-bg-ffffff);
+  background: var(--surface);
 }
 input.s-input:disabled {
-  background: var(--palette-bg-f3f2f8);
+  background: var(--accent-soft);
   color: var(--muted);
   cursor: not-allowed;
   box-shadow: none;
@@ -89,7 +89,7 @@ input.s-input:disabled {
   -webkit-text-fill-color: var(--muted);
 }
 input.s-input[readonly] {
-  background: var(--palette-bg-f8f7fb);
+  background: var(--accent-soft);
   color: var(--ink);
   box-shadow: none;
 }
@@ -97,10 +97,10 @@ input.s-input:user-invalid {
   border-color: var(--negative);
 }
 input.s-input:user-invalid:focus {
-  box-shadow: 0 0 0 3px var(--palette-shadow-c67b8718);
+  box-shadow: 0 0 0 3px var(--negative-border);
 }
 input.s-input::selection {
-  background: var(--palette-bg-7162db26);
+  background: var(--accent-soft);
 }
 input.s-input[type='number'] {
   appearance: textfield;
@@ -114,7 +114,6 @@ input.s-input::-webkit-outer-spin-button {
 }
 input.s-input:is([type='date'], [type='time'], [type='datetime-local']) {
   font-variant-numeric: tabular-nums;
-  color-scheme: light;
 }
 input.s-input::-webkit-calendar-picker-indicator {
   cursor: pointer;
@@ -127,7 +126,7 @@ input.s-input::-webkit-calendar-picker-indicator {
 }
 input.s-input::-webkit-calendar-picker-indicator:hover {
   opacity: 0.9;
-  background: var(--palette-bg-7162db12);
+  background: var(--accent-soft);
 }
 input.s-input::-webkit-date-and-time-value {
   text-align: left;
@@ -140,9 +139,9 @@ input.s-input[type='file'] {
   line-height: 28px;
 }
 input.s-input::file-selector-button {
-  border: 1px solid var(--palette-border-e0dcef);
+  border: 1px solid var(--accent-border);
   border-radius: 7px;
-  background: var(--palette-bg-f3f0fc);
+  background: var(--accent-soft);
   color: var(--accent);
   font: inherit;
   font-weight: 550;
@@ -154,8 +153,8 @@ input.s-input::file-selector-button {
     border-color var(--s-motion);
 }
 input.s-input::file-selector-button:hover {
-  background: var(--palette-bg-ebe5fb);
-  border-color: var(--palette-border-c8bdec);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 input.s-input[type='file']:disabled,
 input.s-input[type='file']:disabled::file-selector-button {
@@ -163,11 +162,11 @@ input.s-input[type='file']:disabled::file-selector-button {
 }
 input.s-input:-webkit-autofill {
   -webkit-text-fill-color: var(--ink);
-  -webkit-box-shadow: 0 0 0 1000px var(--palette-shadow-ffffff) inset;
+  -webkit-box-shadow: 0 0 0 1000px var(--surface) inset;
 }
 input.s-input:-webkit-autofill:focus {
   -webkit-box-shadow:
-    0 0 0 1000px var(--palette-shadow-ffffff) inset,
+    0 0 0 1000px var(--surface) inset,
     var(--s-ring);
 }
 .s-input {
@@ -180,10 +179,10 @@ input.s-input:-webkit-autofill:focus {
   outline: 0;
   border-color: var(--accent);
   box-shadow: var(--s-ring);
-  background: var(--palette-bg-ffffff);
+  background: var(--surface);
 }
 .s-input:disabled {
-  background: var(--palette-bg-f5f5f9);
+  background: var(--surface-alt);
   color: var(--muted);
   cursor: not-allowed;
 }
@@ -191,9 +190,4 @@ input.s-input:-webkit-autofill:focus {
 .search-field input.s-input {
   padding-left: 37px;
 }
-
-html[data-theme="dark"] input.s-input, html[data-theme="dark"] input.s-input:focus, html[data-theme="dark"] input.s-input[readonly] { background: var(--surface-alt); color: var(--ink); border-color: var(--border); }
-html[data-theme="dark"] input.s-input:focus { border-color: var(--accent); }
-html[data-theme="dark"] input.s-input:disabled { background: var(--palette-dark-bg-25222f); color: var(--muted); -webkit-text-fill-color: var(--muted); }
-html[data-theme="dark"] input.s-input::file-selector-button { background: var(--palette-dark-bg-39314b); color: var(--accent); }
 </style>

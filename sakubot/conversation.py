@@ -56,14 +56,14 @@ class Conversation:
             for source in self.sources.values()]}
 
     def is_trusted(self, identifier):
-        return isinstance(identifier, str) and identifier in self.sources and self.runtime.store.kv_get('conversation.source_trust', {}).get(identifier) is True
+        return isinstance(identifier, str) and identifier in self.sources and self.runtime.config.settings.conversation_source_trust.get(identifier) is True
 
     def set_trust(self, identifier, trusted, *, requester='console', run_id=''):
         if not isinstance(identifier, str) or identifier not in self.sources or type(trusted) is not bool:
             raise ValueError('对话源或信任状态无效')
-        values = self.runtime.store.kv_get('conversation.source_trust', {})
-        values[identifier] = trusted
-        self.runtime.store.kv_set('conversation.source_trust', values)
+        settings = self.runtime.config.settings
+        values = {**settings.conversation_source_trust, identifier: trusted}
+        self.runtime.control.configuration.save_managed(conversation_source_trust=values)
         self.runtime.store.log('info', 'conversation', 'source.trust.changed', run_id=run_id,
             data={'source_id': identifier, 'trusted': trusted, 'requester': requester})
         self.runtime.live.publish('conversation.trust', source_id=identifier, trusted=trusted)
@@ -86,7 +86,7 @@ class Conversation:
         current = self.current_source()
         return [current] if current else []
 
-    async def receive(self, owner, identifier, content, *, actor='', label='', uid=None, meta=None, wake_details=None):
+    async def receive(self, owner, identifier, content, *, actor='', label='', uid=None, meta=None, wake_details=None, message_tail=None):
         key = owner + '.' + identifier
         if key not in self.sources:
             raise ValueError('对话源已卸载')
@@ -99,7 +99,7 @@ class Conversation:
             return old
         return await self.runtime.emit('wake', owner, content, target='main', actor=actor, label=label,
             uid=uid, priority=100, meta={**(meta or {}), 'conversation_source': key, 'source_trusted_at_receive': self.is_trusted(key), 'role': 'user'},
-            wake_details=wake_details, insertion=self.runtime.config.settings.conversation.wake_insertion)
+            wake_details=wake_details, message_tail=message_tail, insertion=self.runtime.config.settings.conversation.wake_insertion)
 
     def publish(self, kind, *, response_id, run_id='', exclude=(), **data):
         packet = {'type': kind, 'response_id': response_id, 'run_id': run_id, **data}
@@ -206,12 +206,13 @@ class Conversation:
                 source['queue'].task_done()
 
     @staticmethod
-    def output_route(invocation=None, *, run_id='', delivery_target='', send_to_source=True):
+    def output_route(invocation=None, *, run_id='', delivery_target='', send_to_source=None):
         if invocation is not None:
             return {'run_id': invocation.run_id, 'delivery_target': invocation.metadata.get('reply_target', ''),
-                    'send_to_source': invocation.send_result_to_source,
+                    'send_to_source': invocation.send_result_to_source if send_to_source is None else send_to_source,
                     'position': invocation.metadata.get('_reply_location')}
-        return {'run_id': run_id, 'delivery_target': delivery_target, 'send_to_source': send_to_source, 'position': None}
+        return {'run_id': run_id, 'delivery_target': delivery_target,
+                'send_to_source': True if send_to_source is None else send_to_source, 'position': None}
 
     def deliver(self, parts, response_id, route, *, exclude=()):
         """One delivery path for replies, explicit sends and framework notices."""
@@ -227,7 +228,7 @@ class Conversation:
                              **{key: value for key, value in part.items() if key != 'type'})
 
     async def notify(self, text, *, source, response_id=None, invocation=None, run_id='',
-                     send_to_source=True, delivery_target='', include_context=False, meta=None):
+                     send_to_source=None, delivery_target='', include_context=False, meta=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 200000:
             raise ValueError('通知文字不能为空或超过200000字符')
         response_id = response_id or uuid.uuid4().hex
@@ -242,7 +243,7 @@ class Conversation:
         self.deliver([{'type': 'text', 'text': text}], response_id, route)
         return row
 
-    async def respond(self, parts, *, run_id='', response_id=None, exclude=(), delivery_target='', send_to_source=True, invocation=None):
+    async def respond(self, parts, *, run_id='', response_id=None, exclude=(), delivery_target='', send_to_source=None, invocation=None):
         if isinstance(parts, str):
             parts = [{'type': 'text', 'text': parts}]
         if not isinstance(parts, list) or not parts or len(parts) > 30:

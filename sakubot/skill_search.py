@@ -35,7 +35,7 @@ class SkillSearch:
     def route(self):
         selected = self.runtime.store.kv_get('skills:settings', {}).get('model_id')
         if not selected:
-            selected = self.runtime.store.kv_get('memory:settings', {}).get('model_id', '')
+            selected = self.runtime.config.settings.memory_model_id()
         provider, model = self.runtime.config.settings.selected_embedding_model(selected)
         if not provider or not model or not model.embedding_dimensions:
             raise ValueError('未配置可用向量模型，已使用关键词检索')

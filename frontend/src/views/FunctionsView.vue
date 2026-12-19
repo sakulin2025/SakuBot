@@ -18,7 +18,7 @@ const toolLoading = ref<'deferred' | 'eager'>('deferred')
 const agents = computed(() => store.agents.filter((agent) => !agent.ephemeral))
 const page = ref(1)
 const pageSize = 20
-const exposureLabels = { core: '常驻', deferred: '按需', internal: '程序' }
+const exposureLabels = { core: '常驻', deferred: '按需', internal: '不注入' }
 const audienceLabels = { main: '主智能体', all: '通用' }
 const loading = ref(false)
 const detail = ref<FunctionInfo | null>(null)
@@ -105,7 +105,7 @@ watch([() => store.status?.registry_revision, () => store.status?.agents_revisio
       <option value="">全部展示模式</option>
       <option v-for="(label, value) in exposureLabels" :key="value" :value="value">{{ label }}</option>
     </SSelect>
-    <span class="subtle">{{ toolLoading === 'eager' ? '按需工具自动提供' : '按需工具手动加载' }}</span>
+    <span class="subtle">{{ toolLoading === 'eager' ? '通用工具定义自动提供' : '按需工具定义手动加载' }}</span>
     <SButton v-if="embedded" :loading="loading" @click="load">刷新</SButton>
   </div>
   <SCard class="table-surface">
@@ -171,7 +171,7 @@ watch([() => store.status?.registry_revision, () => store.status?.agents_revisio
       <dt>描述</dt>
       <dd>{{ detail?.description }}</dd>
       <dt>展示</dt>
-      <dd>{{ detail ? exposureLabels[detail.exposure] : '' }}</dd>
+      <dd>{{ detail ? exposureLabels[detail.exposure] : '' }}；仅影响定义注入，已知名称和参数可按当前权限调用。</dd>
       <dt>调用范围</dt>
       <dd>{{ detail ? audienceLabels[detail.audience] : '' }}</dd>
     </dl>

@@ -1,18 +1,33 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 export interface TabItem {
   value: string
   label: string
   count?: number
   disabled?: boolean
+  separatorBefore?: boolean
 }
-const props = defineProps<{ modelValue: string; items: TabItem[] }>()
+const props = defineProps<{ modelValue: string; items: TabItem[]; variant?: 'underline' | 'segmented'; sticky?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; change: [value: string] }>()
 const uid = useId()
 const nav = ref<HTMLElement>()
 const indicator = ref({ width: '0px', transform: 'translateX(0)' })
+const activeTab = computed(() => props.items.find(item => item.value === props.modelValue))
+const tabStop = computed(() => activeTab.value && !activeTab.value.disabled
+  ? activeTab.value.value
+  : props.items.find(item => !item.disabled)?.value)
+const hasSeparators = computed(() => props.items.some((item, index) => index > 0 && item.separatorBefore))
+const segmentedColumns = computed(() => props.items.map((item, index) => index > 0 && item.separatorBefore
+  ? 'var(--s-tab-separator-width) var(--s-tab-track)'
+  : 'var(--s-tab-track)').join(' '))
 let observer: ResizeObserver | undefined
+function mobileSpan(index: number) {
+  const count = props.items.length
+  const firstRow = count <= 4 ? count : Math.floor(count / 2)
+  return 12 / Math.min(4, index < firstRow ? firstRow : count - firstRow)
+}
 function measure() {
+  if (props.variant === 'segmented') return
   const active = nav.value?.querySelector<HTMLElement>('[aria-selected="true"]')
   if (active)
     indicator.value = { width: active.offsetWidth + 'px', transform: `translateX(${active.offsetLeft}px)` }
@@ -24,7 +39,8 @@ function select(value: string) {
 }
 function keydown(event: KeyboardEvent) {
   const tabs = props.items.filter((item) => !item.disabled)
-  const index = tabs.findIndex((item) => item.value === props.modelValue)
+  if (!tabs.length) return
+  const index = tabs.findIndex((item) => item.value === tabStop.value)
   let next = index
   if (event.key === 'ArrowRight') next = (index + 1) % tabs.length
   else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length
@@ -51,31 +67,34 @@ onMounted(() => {
 onBeforeUnmount(() => observer?.disconnect())
 </script>
 <template>
-  <div class="s-tabs">
-    <div ref="nav" class="s-tab-nav" role="tablist" @keydown="keydown">
-      <button
-        v-for="item in items"
-        :id="uid + '-' + item.value"
-        :key="item.value"
-        type="button"
-        class="s-tab"
-        role="tab"
-        :aria-selected="modelValue === item.value"
-        :aria-controls="uid + '-panel'"
-        :tabindex="modelValue === item.value ? 0 : -1"
-        :disabled="item.disabled"
-        @click="select(item.value)"
-      >
-        {{ item.label }}
-        <span v-if="item.count !== undefined" class="s-tab-count">{{ item.count }}</span>
-      </button>
-      <span class="s-tab-indicator" :style="indicator" />
+  <div class="s-tabs" :class="{ 's-tabs--sticky-bar': sticky && !$slots.default }">
+    <div ref="nav" class="s-tab-nav" :class="{ 's-tab-nav--segmented': variant === 'segmented', 's-tab-nav--divided': hasSeparators, 's-tab-nav--sticky': sticky && $slots.default }"
+      :style="variant === 'segmented' ? { '--s-tab-columns': segmentedColumns } : undefined" role="tablist" @keydown="keydown">
+      <template v-for="(item, index) in items" :key="item.value">
+        <span v-if="index > 0 && item.separatorBefore" class="s-tab-separator" aria-hidden="true" />
+        <button
+          :id="uid + '-' + item.value"
+          type="button"
+          class="s-tab"
+          :style="variant === 'segmented' && !hasSeparators ? { '--s-tab-mobile-span': mobileSpan(index) } : undefined"
+          role="tab"
+          :aria-selected="activeTab?.value === item.value"
+          :aria-controls="$slots.default ? uid + '-panel' : undefined"
+          :tabindex="tabStop === item.value ? 0 : -1"
+          :disabled="item.disabled"
+          @click="select(item.value)"
+        >
+          {{ item.label }}
+          <span v-if="item.count !== undefined" class="s-tab-count">{{ item.count }}</span>
+        </button>
+      </template>
+      <span v-if="variant !== 'segmented'" class="s-tab-indicator" :style="indicator" />
     </div>
     <div
       v-if="$slots.default"
       :id="uid + '-panel'"
-      role="tabpanel"
-      :aria-labelledby="uid + '-' + modelValue"
+      :role="activeTab ? 'tabpanel' : undefined"
+      :aria-labelledby="activeTab ? uid + '-' + activeTab.value : undefined"
       class="s-tab-panel"
     >
       <slot :active="modelValue" />
@@ -112,7 +131,7 @@ onBeforeUnmount(() => observer?.disconnect())
   padding: 13px 18px 15px;
   background: transparent;
   border: 0;
-  color: var(--palette-text-9294a7);
+  color: var(--muted);
   font-weight: 550;
   border-radius: 8px 8px 0 0;
   transition:
@@ -122,7 +141,7 @@ onBeforeUnmount(() => observer?.disconnect())
 }
 .s-tab:hover {
   color: var(--accent);
-  background: var(--palette-bg-7162eb06);
+  background: var(--accent-soft);
 }
 .s-tab[aria-selected='true'] {
   color: var(--accent);
@@ -132,15 +151,15 @@ onBeforeUnmount(() => observer?.disconnect())
   line-height: 18px;
   min-width: 20px;
   padding: 0 6px;
-  background: var(--palette-bg-edeef5);
+  background: var(--accent-soft);
   border-radius: 6px;
-  color: var(--palette-text-9294a7);
+  color: var(--muted);
   transition:
     background var(--s-motion),
     color var(--s-motion);
 }
 .s-tab[aria-selected='true'] .s-tab-count {
-  background: var(--palette-bg-7162eb12);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 .s-tab-indicator {
@@ -157,6 +176,55 @@ onBeforeUnmount(() => observer?.disconnect())
 }
 .s-tab-panel {
   min-width: 0;
+}
+.s-tab-separator {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  flex: 0 0 var(--s-tab-separator-width, 10px);
+  height: 18px;
+}
+.s-tab-separator::before {
+  content: '';
+  width: 1px;
+  height: 100%;
+  background: var(--border);
+}
+.s-tab-nav--segmented {
+  --s-tab-separator-width: 10px;
+  --s-tab-track: minmax(0, 1fr);
+  display: grid;
+  grid-template-columns: var(--s-tab-columns, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 5px;
+  background: var(--surface-glass);
+  border: 1px solid var(--border);
+  border-radius: var(--s-radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(12px);
+}
+.s-tab-nav--sticky,
+.s-tabs--sticky-bar {
+  position: sticky;
+  top: calc(var(--topbar-height) + 8px);
+  z-index: 10;
+}
+.s-tab-nav--segmented > .s-tab {
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 4px;
+  border-radius: var(--s-control-radius);
+  white-space: normal;
+}
+.s-tab-nav--segmented > .s-tab[aria-selected='true'] {
+  background: var(--accent-soft);
+}
+.s-tab-nav--segmented.s-tab-nav--divided {
+  --s-tab-track: minmax(min-content, 1fr);
+}
+.s-tab-nav--divided > .s-tab {
+  white-space: nowrap;
 }
 .s-table {
   width: 100%;
@@ -189,7 +257,14 @@ onBeforeUnmount(() => observer?.disconnect())
     padding: 12px 13px;
   }
 }
-
-html[data-theme="dark"] .s-tab-count { background: var(--surface-alt); color: var(--muted); }
-html[data-theme="dark"] .s-tab[aria-selected="true"] .s-tab-count { background: var(--palette-dark-bg-3b3152); color: var(--accent); }
+@media (max-width: 700px) {
+  .s-tab-nav--segmented:not(.s-tab-nav--divided) { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .s-tab-nav--segmented > .s-tab {
+    padding-inline: 2px;
+    font-size: 12px;
+  }
+  .s-tab-nav--segmented:not(.s-tab-nav--divided) > .s-tab {
+    grid-column: span var(--s-tab-mobile-span, 4);
+  }
+}
 </style>

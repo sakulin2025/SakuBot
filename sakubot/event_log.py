@@ -71,3 +71,65 @@ def list_wakes(store, before, limit, status, query):
     for row in items:
         row.pop('sort_key')
     return {'items': attach_request_counts(items), 'next_before': next_before}
+
+
+def wake_detail(store, identifier, event_id=None):
+    """Project one wake's recorded wire messages without returning the run trace."""
+    run = store.one("""SELECT id,event_id,status,error,
+        CASE WHEN json_valid(trace) THEN json_type(trace,'$.api_requests') END AS requests_type,
+        CASE WHEN json_valid(trace) THEN coalesce(json_array_length(trace,'$.api_requests'),0)
+          ELSE 0 END AS request_count
+        FROM runs WHERE id=?""", (identifier,))
+    if not run:
+        return None
+    if event_id is None:
+        event_id = run['event_id']
+    detail = {key: run[key] for key in ('id', 'status', 'error')}
+    detail.update(step=None, request_state='unavailable', messages=[], injections=[])
+
+    request = store.one("""SELECT CAST(request.key AS INTEGER) AS position,
+          json_extract(request.value,'$.step') AS step
+        FROM runs r, json_each(CASE WHEN json_valid(r.trace) THEN r.trace ELSE '{}' END,
+          '$.api_requests') request
+        WHERE r.id=? AND request.type='object' AND EXISTS (
+          SELECT 1 FROM json_each(request.value,'$.message_sources') source
+          WHERE source.type='object' AND json_extract(source.value,'$.kind')='wake'
+            AND json_extract(source.value,'$.event_id') IS ?)
+        ORDER BY CAST(request.key AS INTEGER) LIMIT 1""", (identifier, event_id))
+    if not request:
+        if not run['request_count'] and (run['requests_type'] == 'array' or run['status'] in ('pending', 'running', 'waiting')):
+            detail['request_state'] = 'not_submitted'
+        return detail
+
+    path = '$.api_requests[' + str(request['position']) + ']'
+    rows = store.rows("""WITH request AS MATERIALIZED (
+          SELECT json_extract(trace,? || '.body.messages') AS messages,
+            json_extract(trace,? || '.message_sources') AS sources,
+            json_extract(trace,? || '.message_tails') AS tails
+          FROM runs WHERE id=?)
+        SELECT CAST(source.key AS INTEGER) AS position, source.value AS source,
+          json_extract(request.messages,'$[' || source.key || ']') AS message,
+          json_extract(request.tails,'$[' || source.key || ']') AS tail
+        FROM request, json_each(request.sources) source
+        WHERE source.type='object'
+          AND json_type(request.messages,'$[' || source.key || ']')='object'
+          AND (
+            (json_extract(source.value,'$.kind') IN ('wake','wake_context','source_change')
+              AND json_extract(source.value,'$.event_id') IS ?)
+            OR (json_extract(source.value,'$.kind')='temporary'
+              AND (json_extract(source.value,'$.event_id') IS NULL
+                OR json_extract(source.value,'$.event_id') IS ?)))
+        ORDER BY CAST(source.key AS INTEGER)""", (path, path, path, identifier, event_id, event_id))
+    for row in rows:
+        item = {'index': row['position'], 'message': json.loads(row['message']),
+                'source': json.loads(row['source'])}
+        if row['tail']:
+            item['tail'] = json.loads(row['tail'])
+        group = 'injections' if item['source']['kind'] == 'temporary' else 'messages'
+        detail[group].append(item)
+    detail['step'] = request['step']
+    if any(item['source']['kind'] == 'wake' for item in detail['messages']):
+        detail['request_state'] = 'recorded'
+    else:
+        detail['messages'], detail['injections'] = [], []
+    return detail

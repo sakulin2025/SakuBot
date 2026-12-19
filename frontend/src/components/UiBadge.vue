@@ -82,37 +82,31 @@ const tone = computed(() =>
   opacity: 0.8;
 }
 .badge.neutral {
-  background: var(--palette-bg-f1f3f7);
-  color: var(--palette-text-8991a1);
-  border-color: var(--palette-border-e9ecf2);
+  background: var(--surface-alt);
+  color: var(--muted);
+  border-color: var(--border);
 }
 .badge.positive {
-  background: var(--palette-bg-edf7f0);
-  color: var(--palette-text-5c9570);
-  border-color: var(--palette-border-e1efe6);
+  background: var(--positive-soft);
+  color: var(--positive);
+  border-color: var(--positive-border);
 }
 .badge.negative {
-  background: var(--palette-bg-fbedee);
-  color: var(--palette-text-c06e79);
-  border-color: var(--palette-border-f5dfe3);
+  background: var(--negative-soft);
+  color: var(--negative);
+  border-color: var(--negative-border);
 }
 .badge.warning {
-  background: var(--palette-bg-fcf5e9);
-  color: var(--palette-text-ba9861);
-  border-color: var(--palette-border-f3e9d3);
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: var(--warning-border);
 }
 .badge.accent {
-  background: var(--palette-bg-f0f0ff);
-  color: var(--palette-text-7d7bd0);
-  border-color: var(--palette-border-e7e6fb);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
 }
 .badge {
   border-radius: 6px;
 }
-
-html[data-theme="dark"] .badge.neutral { background: var(--palette-dark-bg-302d3b); color: var(--palette-dark-text-b2aaba); border-color: var(--palette-dark-border-45404f); }
-html[data-theme="dark"] .badge.positive { background: var(--palette-dark-bg-21392d); color: var(--palette-dark-text-9bd4af); border-color: var(--palette-dark-border-315440); }
-html[data-theme="dark"] .badge.negative { background: var(--palette-dark-bg-44292f); color: var(--palette-dark-text-f2a3af); border-color: var(--palette-dark-border-683842); }
-html[data-theme="dark"] .badge.warning { background: var(--palette-dark-bg-403427); color: var(--palette-dark-text-e5bf83); border-color: var(--palette-dark-border-65503a); }
-html[data-theme="dark"] .badge.accent { background: var(--palette-dark-bg-352e4a); color: var(--palette-dark-text-c1b2ff); border-color: var(--palette-dark-border-504365); }
 </style>

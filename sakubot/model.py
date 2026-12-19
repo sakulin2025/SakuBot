@@ -1,5 +1,6 @@
 import json
 import math
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -34,6 +35,16 @@ def validate_tool_batch(message, model):
         raise RuntimeError('模型返回了未启用的工具调用')
     if message.get('_finish_reason') in ('length', 'content_filter'):
         raise RuntimeError('模型因输出长度或内容过滤终止，未执行这批工具调用')
+
+
+def reply_content(content):
+    if isinstance(content, list):
+        return ''.join(part['text'] for part in content if isinstance(part, dict)
+                       and part.get('type', 'text') in ('text', 'output_text')
+                       and isinstance(part.get('text'), str))
+    if isinstance(content, (str, type(None))):
+        return content
+    return json.dumps(content, ensure_ascii=False)
 
 
 class Model:
@@ -82,25 +93,35 @@ class Model:
             {'role': 'user', 'content': content},
         ], prompt_header=system_prompt, **options)
 
-    async def complete(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, on_retry=None, on_failure=None, on_attempt=None, *, prompt_header):
+    async def complete(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, on_retry=None, on_failure=None, on_attempt=None, *, prompt_header, direct_answer=False):
         from .request_retry import complete
         settings=settings or self.settings
         async def operation():
-            return await self._complete_once(messages,tools,lightweight,model_id,output_tokens,on_delta,on_request,settings,prompt_header=prompt_header)
+            return await self._complete_once(messages,tools,lightweight,model_id,output_tokens,on_delta,on_request,settings,
+                                             prompt_header=prompt_header,direct_answer=direct_answer)
         return await complete(operation,settings,on_retry,on_failure,on_attempt)
 
-    async def _complete_once(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, *, prompt_header):
+    async def _complete_once(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, *, prompt_header, direct_answer=False):
         provider, model = (settings or self.settings).selected_model(lightweight, model_id=model_id)
         if provider is None:
             raise RuntimeError("未选择已启用的文本模型")
         if not model.capabilities.tools:
             tools = None
         payload = dict(model.extra_body)
+        token_field = "max_tokens"
+        if direct_answer:
+            host = urlsplit(provider.api_base).hostname
+            if host in ("api.deepseek.com", "api.xiaomimimo.com"):
+                # These APIs charge thinking against the same limit as the answer.
+                payload["thinking"] = {"type": "disabled"}
+            if host == "api.xiaomimimo.com":
+                token_field = "max_completion_tokens"
         if "max_tokens" not in payload and "max_completion_tokens" not in payload:
-            payload["max_tokens"] = 4096
+            payload[token_field] = 4096
         if output_tokens is not None:
             payload.pop("max_completion_tokens", None)
-            payload["max_tokens"] = output_tokens
+            payload.pop("max_tokens", None)
+            payload[token_field] = output_tokens
         reserve = payload.get("max_tokens", payload.get("max_completion_tokens", 4096))
         prepared = self.prepare_messages(messages, tools, model, reserve)
         if not prepared or prepared[0] != {'role': 'system', 'content': prompt_header}:
@@ -133,8 +154,8 @@ class Model:
             result["role"] = "assistant"
             result["_finish_reason"] = body["choices"][0].get("finish_reason")
             validate_tool_batch(result, model)
-            if not isinstance(result.get("content"), (str, type(None))):
-                result["content"] = json.dumps(result["content"], ensure_ascii=False)
+            if "content" in result:
+                result["content"] = reply_content(result["content"])
             return result, body.get("usage", {})
         except (KeyError, IndexError, ValueError, TypeError):
             raise RuntimeError("模型接口返回格式不兼容 Chat Completions") from None
@@ -165,7 +186,7 @@ class Model:
                 delta = choice.get('delta', {})
                 content = delta.get('content')
                 if isinstance(content, list):
-                    content = ''.join(part.get('text', '') for part in content if isinstance(part, dict) and isinstance(part.get('text'), str))
+                    content = reply_content(content)
                 if isinstance(content, str) and content:
                     result['content'] += content
                     await on_delta(content)
@@ -195,8 +216,8 @@ class Model:
                     result['role'] = 'assistant'
                     result['_finish_reason'] = body['choices'][0].get('finish_reason')
                     validate_tool_batch(result, model)
-                    if not isinstance(result.get('content'), (str, type(None))):
-                        result['content'] = json.dumps(result['content'], ensure_ascii=False)
+                    if 'content' in result:
+                        result['content'] = reply_content(result['content'])
                     if isinstance(result.get('content'), str) and result['content']:
                         await on_delta(result['content'])
                     return result, body.get('usage', {})

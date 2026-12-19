@@ -1,12 +1,16 @@
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 from sakubot.conversation import Conversation
+from sakubot.plugin import Invocation
 from sakubot.store import Store
+from sakubot.system.messaging import Extension as Messaging
+from sakubot.system.workspace import Extension as Workspace
 
 
 class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
@@ -18,6 +22,8 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.runtime = SimpleNamespace(store=store, registry=SimpleNamespace(),
                                        current_run=None, live=Mock())
         self.conversation = Conversation(self.runtime)
+        self.runtime.conversation = self.conversation
+        self.runtime.tool_access = Mock()
         self.addAsyncCleanup(self.conversation.stop)
         self.blocked = asyncio.Event()
         self.release = asyncio.Event()
@@ -90,3 +96,39 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.received, [('chat.alpha', 'hold', {'root_id': 'root-a'})])
         failed = self.runtime.store.one("SELECT status FROM deliveries WHERE target='chat.missing'")
         self.assertEqual(failed['status'], 'unavailable')
+
+    async def test_explicit_message_delivers_during_silent_wake(self):
+        position = self.activate('silent', 'chat.alpha', 'root-a')
+        invocation = Invocation('silent', 'main', send_result_to_source=False,
+                                metadata={'_reply_location': position})
+        result = await Messaging(self.runtime).send(invocation, {'parts': [{'type': 'text', 'text': '主动消息'}]})
+        await self.conversation.respond('自动回复', invocation=invocation, response_id='final')
+        await self.conversation.notify('框架通知', source='model', invocation=invocation)
+        await self.flush()
+
+        self.assertTrue(result['submitted'])
+        self.assertFalse(invocation.send_result_to_source)
+        self.assertEqual(self.received, [('chat.alpha', '主动消息', {'root_id': 'root-a'})])
+        row = self.runtime.store.one("SELECT meta FROM events WHERE uid=?", ('response:' + result['response_id'],))
+        self.assertTrue(json.loads(row['meta'])['send_result_to_source'])
+        row = self.runtime.store.one("SELECT meta FROM events WHERE uid='response:final'")
+        self.assertFalse(json.loads(row['meta'])['send_result_to_source'])
+
+    async def test_explicit_message_keeps_direct_delivery_target(self):
+        self.runtime.deliveries = Mock()
+        invocation = Invocation('silent', 'main', send_result_to_source=False,
+                                metadata={'reply_target': 'chat:chosen'})
+        part = {'type': 'text', 'text': '主动消息'}
+        result = await Messaging(self.runtime).send(invocation, {'parts': [part]})
+        self.runtime.deliveries.enqueue_part.assert_called_once_with(
+            'chat:chosen', part, 'response:' + result['response_id'] + ':0')
+
+    async def test_shell_wait_uses_same_delivery_policy_as_explicit_message(self):
+        position = self.activate('silent', 'chat.alpha', 'root-a')
+        invocation = Invocation('silent', 'main', send_result_to_source=False,
+                                metadata={'_reply_location': position})
+        runner = SimpleNamespace(job=AsyncMock(return_value={'status': 'running'}), validate_wait=Mock())
+        self.runtime.workspace = SimpleNamespace(shell_runner=runner)
+        await Workspace(self.runtime).shell_wait(invocation, {'id': 'task', 'message': '等待任务', 'wait_seconds': 0})
+        await self.flush()
+        self.assertEqual(self.received, [('chat.alpha', '等待任务', {'root_id': 'root-a'})])

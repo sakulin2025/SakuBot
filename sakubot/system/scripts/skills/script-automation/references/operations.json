@@ -6,7 +6,7 @@
     "reference": "skills/script-automation/SKILL.md"
   },
   "script_binding": {
-    "returns": "Binding object：id:string；source:string（含插件来源前缀的事件ID或通配模式）；target_kind:string（script/wake）；script_id:string（wake为空）；name:string；enabled:boolean；source_params:object（插件业务筛选参数）；params:object（脚本参数，wake为空）；on_failure:string；failure_threshold:integer；cooldown_seconds:integer；send_result_to_source:boolean；updated:number（Unix秒）。prompt:string 仅wake动作必有。list返回还增加 available:boolean、eligible:boolean、declared:boolean、reason:string；save结果不保证包含这四个计算字段。\nSource object：id:string；plugin_id:string；name:string；parameters:object（可选筛选表单文档）；event_schema:object（可选载荷说明）；id_description:string（可以为空）；available:boolean。未声明来源不会被sources凭空列出，但可以直接绑定。事件文档不是运行时强制类型。",
+    "returns": "Binding object：id:string；source:string（含插件来源前缀的事件ID或通配模式）；target_kind:string（script/wake）；script_id:string（wake为空）；name:string；enabled:boolean；source_params:object（插件业务筛选参数）；params:object（脚本参数，wake为空）；on_failure:string；failure_threshold:integer；cooldown_seconds:integer；send_result_to_source:boolean；updated:number（Unix秒）。prompt:string 仅wake动作必有。list返回还增加 available:boolean、eligible:boolean、declared:boolean、reason:string；save结果不保证包含这四个计算字段。\nSource object：id:string；plugin_id:string；name:string；parameters:object（可选筛选表单文档）；event_schema:object（可选载荷说明）；id_description:string（可以为空）；available:boolean。未声明来源不会被sources凭空列出，但可以直接绑定。事件文档不是运行时强制类型。\n所有绑定查询和保存返回字符串version；编辑、删除必须传对应expected_version。list可传source筛选精确绑定及覆盖该源的通配绑定。",
     "errors": "参数无效、资源不存在、连接失败等通过异常报告；不会返回冒充成功对象的错误字符串。",
     "example": {
       "call": {
@@ -56,7 +56,8 @@
           "name": "可选，默认动作名+来源名",
           "source_params": "默认{}，事件筛选",
           "params": "默认{}，脚本输入",
-          "enabled": "默认true"
+          "enabled": "默认true",
+          "expected_version": "编辑或删除时必填，使用最近查询的绑定字符串version；新建省略。"
         },
         "returns": "Binding，不增加saved:true；具名和泛source均支持多个独立动作；可绑定尚未声明的来源。",
         "example": {
@@ -67,7 +68,8 @@
       "delete": {
         "parameters": {
           "id": "必填绑定ID",
-          "confirm": "必填true"
+          "confirm": "必填true",
+          "expected_version": "编辑或删除时必填，使用最近查询的绑定字符串version；新建省略。"
         },
         "returns": "object{deleted:string}；取消该绑定尚在排队的执行。",
         "example": {

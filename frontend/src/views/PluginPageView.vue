@@ -4,13 +4,26 @@ import { useRouter } from 'vue-router'
 import type { PluginPage } from '../types'
 import { useConsole } from '../stores/console'
 import { sessionToken, unauthorized } from '../credentials'
+import embeddedTheme from '../plugin-sdk/embedded-theme.css?url'
 const props = defineProps<{ page: PluginPage }>()
 const frame = ref<HTMLIFrameElement>()
 const store = useConsole()
 const router = useRouter()
 function host() {
+  const { theme, palette } = document.documentElement.dataset
   try {
-    if (frame.value?.contentDocument) frame.value.contentDocument.documentElement.dataset.theme = document.documentElement.dataset.theme
+    const page = frame.value?.contentDocument
+    if (page) {
+      if (theme) page.documentElement.dataset.theme = theme
+      if (palette) page.documentElement.dataset.palette = palette
+      if (!page.getElementById('sakubot-palette')) {
+        const stylesheet = page.createElement('link')
+        stylesheet.id = 'sakubot-palette'
+        stylesheet.rel = 'stylesheet'
+        stylesheet.href = new URL(embeddedTheme, location.href).href
+        page.head.append(stylesheet)
+      }
+    }
   } catch { /* Plugin pages outside this origin manage their own appearance. */ }
   frame.value?.contentWindow?.postMessage(
     {
@@ -20,7 +33,8 @@ function host() {
       page: props.page.id,
       main_session: store.status?.main_session || '',
       api_version: 1,
-      theme: document.documentElement.dataset.theme,
+      theme,
+      palette,
     },
     location.origin,
   )

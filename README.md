@@ -101,7 +101,8 @@ class Extension(Plugin):
 | --- | --- | --- |
 | qq | 人物 | qq_send / qq_read / qq_action / qq_recent / qq_api |
 | memory | 长期记忆 | memory_search / memory_write / event_search |
-| timers | 定时任务 | schedule_manage |
+| timers | [定时事件源](docs/timers.md) | schedule_manage（可同时配置执行器） |
+| arrangements | [定时任务 → 安排](docs/arrangements.md) | arrangement_manage / arrangement_config |
 | team | 专业团队 | team_members / team_delegate / team_tasks / team_requests / team_resolve |
 
 | 专业团队 | 功能 |
@@ -132,7 +133,8 @@ class Extension(Plugin):
 | GET /api/functions?agent_id=main | 指定 Agent 的函数 |
 | GET /api/plugin-registry | 插件、页面、路由 |
 | PATCH /api/plugins/{id} | enabled |
-| /api/extensions/{plugin}/{path} | 插件 API |
+| /api/system/{owner}/{path} | 系统功能面板 API |
+| /api/extensions/{plugin}/{path} | 插件 API（兼容既有系统功能接口） |
 | GET /api/logs | 追踪日志 |
 | GET /api/tool-calls | 工具调用 |
 | GET /api/runs、runs/{id} | 运行与函数快照 |
@@ -194,6 +196,8 @@ await agent.reset()
 | 实例生命周期 | 插件卸载时自动撤销临时函数、回调、待注入内容及运行任务 |
 
 ## 消息 API（0.7）
+
+消息正文后的资料使用 `info`、`source` 等 XML 尾随分类，按相邻业务消息逐字段省略重复值。`emit`、`receive_main`、`Agent.wake` 和脚本 `script_wake` 支持 `message_tail`；活动中心简易详情展示完整分类和本轮省略原因。接口及恢复规则见[消息尾随分类](docs/message-tail.md)。
 
 ```python
 self.subscribe_messages(["Group:12345", "Private:12345"], self.on_message)

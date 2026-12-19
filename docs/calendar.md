@@ -1,6 +1,6 @@
 # Calendar and schedules
 
-The built-in `calendar` plugin supplies UI, Agent tools, subscription providers and durable time-boundary events. `runtime.calendar` is the shared SQLite service; `Plugin.calendars` exposes the same object. Storage remains accessible to plugins when the calendar UI/scheduler is disabled; the calorie plugin requires calendar to be enabled for its tools and UI. This is independent of the existing timers plugin: calendars describe occurrences and emit events; timers execute explicit scheduled tasks.
+The required `calendar` system capability supplies a native console panel, Agent tools, subscription providers and durable time-boundary events. `runtime.calendar` is the shared SQLite service, exposed to plugins as `Plugin.calendars`. Calendar occurrences emit events; the separate timers capability executes explicit scheduled tasks.
 
 ## Storage and identity
 

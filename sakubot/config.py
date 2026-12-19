@@ -166,6 +166,52 @@ class RequestRetrySettings(BaseModel):
     fatal_notice: str = Field("没精力理你了…", max_length=2000)
 
 
+class WebSearchSettings(BaseModel):
+    provider: Literal['tavily', 'deepseek', 'searxng'] = 'tavily'
+    api_key: str = ''
+    deepseek_auth: Literal['key', 'provider'] = 'key'
+    deepseek_api_key: str = ''
+    deepseek_provider_id: str = ''
+    searxng_url: str = ''
+    searxng_api_key: str = ''
+
+    def public(self):
+        data = self.model_dump()
+        for key in ('api_key', 'deepseek_api_key', 'searxng_api_key'):
+            data[key + '_configured'] = bool(data.pop(key).strip())
+        data['legacy_searxng'] = bool(data.pop('searxng_url'))
+        return data
+
+
+class MemorySettings(BaseModel):
+    model_id: str = ''
+    auto_memory: bool = True
+    auto_recall: bool = True
+    recall_limit: int = Field(5, ge=1, le=20)
+    min_score: float = Field(0.3, ge=-1, le=1)
+    legacy_provider_id: str = ''
+    legacy_embedding_model: str = ''
+    vector_route: str = ''
+    vector_fingerprint: str = ''
+
+    def public(self):
+        return self.model_dump(exclude={'legacy_provider_id', 'legacy_embedding_model', 'vector_route', 'vector_fingerprint'})
+
+
+class ArrangementScheduleSettings(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    data: dict
+    version: int = Field(ge=1)
+    clock_version: int = Field(ge=1)
+    clock_deadline: float | None = Field(default=None, allow_inf_nan=False)
+
+    @field_validator('data', mode='before')
+    @classmethod
+    def schedule_rules(cls, value):
+        from .system.arrangements.rules import validate
+        return validate(value, config=True)
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     _managed_models: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
@@ -203,6 +249,10 @@ class Settings(BaseModel):
     compression_idle_min_minutes: float = Field(60, ge=1, le=1440)
     compression_idle_max_minutes: float = Field(90, ge=1, le=1440)
     conversation: ConversationSettings = Field(default_factory=ConversationSettings)
+    conversation_source_trust: dict[str, bool] = Field(default_factory=dict)
+    arrangement_schedule: ArrangementScheduleSettings | None = None
+    web_search: WebSearchSettings = Field(default_factory=WebSearchSettings)
+    memory: MemorySettings = Field(default_factory=MemorySettings)
     agent_concurrency: int = Field(3, ge=1, le=8)
     main_fork_tools_enabled: bool = True
     agent_settings: dict[str, AgentPreferences] = Field(default_factory=dict)
@@ -264,6 +314,14 @@ class Settings(BaseModel):
         provider = next((item for item in self.providers if model and item.id == model.provider_id and item.enabled), None)
         return (provider, model) if provider and model else (None, None)
 
+    def memory_model_id(self):
+        memory = self.memory
+        if memory.model_id or not (memory.legacy_provider_id and memory.legacy_embedding_model):
+            return memory.model_id
+        return next((model.id for model in self.model_entries()
+                     if model.provider_id == memory.legacy_provider_id and model.model_id == memory.legacy_embedding_model
+                     and model.capabilities.embedding), '')
+
     def model_ready(self):
         return self.selected_model()[0] is not None
 
@@ -302,6 +360,28 @@ class Config:
         if not self.token:
             raise RuntimeError("admin_token 为空，请修复文件")
 
+    def migrate_builtin_settings(self, store):
+        updates = {}
+        legacy_web = self.root / 'plugin_data' / 'web' / 'config.json'
+        if 'web_search' not in self.settings.model_fields_set and legacy_web.is_file():
+            old = json.loads(legacy_web.read_text(encoding='utf-8-sig'))
+            if old.get('provider') == 'searxng' and 'base_url' in old:
+                old.update(searxng_url=old['base_url'], searxng_api_key=old.get('api_key', ''), api_key='')
+            updates['web_search'] = WebSearchSettings.model_validate(old)
+        if 'memory' not in self.settings.model_fields_set:
+            old = store.kv_get('memory:settings')
+            if old is not None:
+                if 'model_id' not in old:
+                    old = {**old, 'legacy_provider_id': old.get('provider_id', ''),
+                           'legacy_embedding_model': old.get('embedding_model', '')}
+                updates['memory'] = MemorySettings.model_validate(old)
+        if 'conversation_source_trust' not in self.settings.model_fields_set:
+            old = store.kv_get('conversation.source_trust')
+            if isinstance(old, dict):
+                updates['conversation_source_trust'] = {key: value is True for key, value in old.items()}
+        if updates:
+            self.save(self.settings.model_copy(update=updates), require_ready=False)
+
     @staticmethod
     def atomic(path, content):
         temp = path.with_suffix(".tmp")
@@ -325,9 +405,9 @@ class Config:
                                if value != owner} | dict.fromkeys(records, owner)
         self.settings._managed_models = self.managed_models
 
-    def save(self, settings):
+    def save(self, settings, *, require_ready=True):
         settings._managed_models = self.managed_models
-        if settings.enabled and not settings.ready():
+        if require_ready and settings.enabled and not settings.ready():
             raise ValueError("启用前请选择已启用的主模型")
         self.atomic(self.path, settings.model_dump_json(indent=2) + "\n")
         self.settings = settings
@@ -342,4 +422,9 @@ class Config:
             for model in self.settings.model_entries()
         ]
         data["main_session"] = {"type": "main"}
+        data.pop('conversation_source_trust')
+        schedule = data['arrangement_schedule']
+        data['arrangement_schedule'] = schedule['data'] if schedule else None
+        data['web_search'] = self.settings.web_search.public()
+        data['memory'] = {**self.settings.memory.public(), 'model_id': self.settings.memory_model_id()}
         return data

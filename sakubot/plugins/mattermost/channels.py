@@ -118,8 +118,11 @@ class ChannelSources(ChannelManagement):
             '私聊' if info['type'] == 'D' else '多人私聊'
         )
         sender_name = line(details['nickname'] or details['display_name'] or user.get('username') or '未取得名称的发送者')
-        wake_details = fields([('会话', 'Mattermost · ' + line(channel_name)[:100]), ('发送者', sender_name[:120])])
-        return name, details, wake_details
+        from sakubot.message_tail import section
+        tail = [section('source', [('session', '会话', 'Mattermost · ' + line(channel_name)[:100]),
+                                   ('sender', '发送者', sender_name[:120])], source='mattermost',
+                        identities={'session': channel, 'sender': sender})]
+        return name, details, tail
 
 
     def default_channel(self):

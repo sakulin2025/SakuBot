@@ -38,9 +38,8 @@ class Extension(Plugin):
             self.runtime.store.execute('ALTER TABLE memories DROP COLUMN scope')
         self.queue = asyncio.Queue(maxsize=100)
         self.index_lock = asyncio.Lock()
-        self.page('manage', '长期记忆', Path(__file__).parent / 'web' / 'dist', icon='memory', order=10, aliases=('/memories',), group_id='system')
         for name, handler, methods in [('memories', self.page_list, ('GET',)), ('memories', self.page_write, ('POST',)),
-                ('settings', self.get_settings, ('GET',)), ('settings', self.set_settings, ('POST',)),
+                ('settings', self.get_settings, ('GET',)), ('settings', self.set_settings, ('POST', 'PATCH')),
                 ('models', self.embedding_models, ('GET',)), ('search', self.page_search, ('POST',)), ('document', self.upload, ('PUT',))]:
             self.api(name, handler, methods=methods)
         self.skill_handler('memory_search', '按语义检索长期记忆和上传文档。可用自然语言描述需要查找的事实。',
@@ -55,19 +54,22 @@ class Extension(Plugin):
         self.schedule_index()
 
     def settings(self):
-        saved = self.runtime.store.kv_get('memory:settings', {})
-        if 'model_id' not in saved and saved.get('provider_id') and saved.get('embedding_model'):
-            match = next((m for m in self.runtime.config.settings.model_entries() if m.provider_id == saved['provider_id'] and m.model_id == saved['embedding_model'] and m.capabilities.embedding), None)
-            if match:
-                saved = {**saved, 'model_id': match.id}
-                self.runtime.store.kv_set('memory:settings', saved)
-        return {'model_id': '', 'auto_memory': True, 'recall_limit': 5, 'min_score': 0.3, **saved}
+        settings = self.runtime.config.settings
+        return {**settings.memory.public(), 'model_id': settings.memory_model_id()}
 
-    def route(self):
-        provider, model = self.runtime.config.settings.selected_embedding_model(self.settings()['model_id'])
+    def embedding_route(self, model_id):
+        provider, model = self.runtime.config.settings.selected_embedding_model(model_id)
         if not provider or not model or not model.embedding_dimensions:
             raise ValueError('请先配置可用的向量模型')
         signature = hashlib.sha256(encode([provider.id, provider.api_base, model.model_id, model.embedding_dimensions, model.extra_body.get('dimensions')]).encode()).hexdigest()
+        return provider, model, signature
+
+    def route(self):
+        settings = self.runtime.config.settings
+        provider, model, signature = self.embedding_route(settings.memory_model_id())
+        memory = settings.memory
+        if memory.vector_route == signature and memory.vector_fingerprint:
+            signature = memory.vector_fingerprint
         return provider, model, signature
 
     async def embedding_models(self, request):
@@ -94,33 +96,47 @@ class Extension(Plugin):
 
     async def set_settings(self, request):
         data = await request.json()
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or data.keys() - {'model_id', 'auto_memory', 'auto_recall', 'recall_limit', 'min_score', 'reuse_vectors'}:
             raise ValueError('配置无效')
-        model_id = data.get('model_id', '')
+        if data.get('reuse_vectors') is True:
+            async with self.index_lock, self.runtime.control.lock:
+                self.save_settings(data)
+        else:
+            async with self.runtime.control.lock:
+                self.save_settings(data)
+        return await self.get_settings(request)
+
+    def save_settings(self, data):
+        settings = self.runtime.config.settings
+        current = self.settings()
+        options = {**current, **{key: value for key, value in data.items() if key != 'reuse_vectors'}}
+        model_id = options['model_id']
         if not isinstance(model_id, str):
             raise ValueError('模型无效')
-        if model_id:
-            provider, model = self.runtime.config.settings.selected_embedding_model(model_id)
-            if not provider or not model or not model.embedding_dimensions:
-                raise ValueError('请选择可用的向量模型')
-        limit, score = data.get('recall_limit', 5), data.get('min_score', 0.3)
-        if type(limit) is not int or not 1 <= limit <= 20 or type(score) not in (int, float) or not math.isfinite(score) or not -1 <= score <= 1 or type(data.get('auto_memory', True)) is not bool:
+        limit, score = options['recall_limit'], options['min_score']
+        if (type(limit) is not int or not 1 <= limit <= 20 or type(score) not in (int, float)
+                or not math.isfinite(score) or not -1 <= score <= 1
+                or type(options['auto_memory']) is not bool or type(options['auto_recall']) is not bool):
             raise ValueError('配置无效')
-        config = {'model_id': model_id, 'auto_memory': data.get('auto_memory', True), 'recall_limit': limit, 'min_score': score}
-        if data.get('reuse_vectors') is True:
-            async with self.index_lock:
-                _, old_model, old_signature = self.route()
-                provider, model = self.runtime.config.settings.selected_embedding_model(model_id)
-                if not provider or not model or not model.embedding_dimensions or model_id == old_model.id or self.model_features(old_model) != self.model_features(model):
-                    raise ValueError('新旧向量模型配置不一致，无法直接更换')
-                new_signature = hashlib.sha256(encode([provider.id, provider.api_base, model.model_id, model.embedding_dimensions, model.extra_body.get('dimensions')]).encode()).hexdigest()
-                with self.runtime.store.db:
-                    self.runtime.store.db.execute('UPDATE memory_vectors SET fingerprint=? WHERE fingerprint=?', (new_signature, old_signature))
-                    self.runtime.store.db.execute('INSERT OR REPLACE INTO kv VALUES (?,?)', ('memory:settings', encode(config)))
-        else:
-            self.runtime.store.kv_set('memory:settings', config)
-        self.schedule_index()
-        return await self.get_settings(request)
+        model_changed = model_id != current['model_id'] or (
+            'model_id' in data and not model_id and bool(settings.memory.legacy_embedding_model))
+        changes = {key: value for key, value in options.items() if value != current[key]}
+        if model_changed:
+            if model_id:
+                self.embedding_route(model_id)
+            changes.update(model_id=model_id, legacy_provider_id='', legacy_embedding_model='',
+                           vector_route='', vector_fingerprint='')
+        if data.get('reuse_vectors') is True and model_changed:
+            _, old_model, old_signature = self.route()
+            _, model, new_signature = self.embedding_route(model_id)
+            if self.model_features(old_model) != self.model_features(model):
+                raise ValueError('新旧向量模型配置不一致，无法直接更换')
+            # Commit the chosen route and its existing index together in the framework config.
+            changes.update(vector_route=new_signature, vector_fingerprint=old_signature)
+        if changes:
+            self.runtime.control.configuration.save_managed(memory=settings.memory.model_copy(update=changes))
+        if model_changed:
+            self.schedule_index()
 
     async def embed(self, texts):
         provider, model, signature = self.route()
@@ -164,7 +180,24 @@ class Extension(Plugin):
                     return
 
     async def page_list(self, request):
-        return self.runtime.store.rows('SELECT * FROM memories ORDER BY updated DESC LIMIT 500')
+        params = request.query_params
+        store = self.runtime.store
+        if 'page' not in params and 'limit' not in params:
+            return store.rows('SELECT * FROM memories ORDER BY updated DESC LIMIT 500')
+        try:
+            page = int(params.get('page', '1'))
+            limit = int(params.get('limit', '10'))
+        except ValueError:
+            raise ValueError('无效的记忆分页参数') from None
+        if page < 1 or not 1 <= limit <= 100:
+            raise ValueError('无效的记忆分页参数')
+        total = store.one('SELECT count(*) AS n FROM memories')['n']
+        page = min(page, max(1, (total + limit - 1) // limit))
+        items = store.rows(
+            'SELECT * FROM memories ORDER BY updated DESC, key ASC LIMIT ? OFFSET ?',
+            (limit, (page - 1) * limit),
+        )
+        return {'items': items, 'total': total, 'page': page}
 
     async def page_write(self, request):
         args = await request.json()
@@ -227,11 +260,14 @@ class Extension(Plugin):
     async def recall_for_wake(self, inv, query):
         if not self.runtime.tool_access.main_identity(inv) or not query.strip():
             return ''
+        settings = self.settings()
+        if not settings['auto_recall']:
+            return ''
         try:
             self.route()
         except ValueError:
             return ''
-        rows = await self.search_memory({'query': query[:12000], 'limit': self.settings()['recall_limit']})
+        rows = await self.search_memory({'query': query[:12000], 'limit': settings['recall_limit']})
         if not rows:
             return ''
         notes = [fields([(f'记忆 {index}', row['text'][:4000])])

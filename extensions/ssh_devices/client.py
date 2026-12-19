@@ -18,6 +18,9 @@ from pathlib import Path
 import asyncssh
 
 
+TRANSFER_BLOCK_SIZE = 64 * 1024
+
+
 class PluginError(ValueError):
     pass
 
@@ -56,6 +59,20 @@ def seconds(value, maximum=86400):
     return parsed
 
 
+def error_message(exc):
+    if isinstance(exc, PluginError):
+        return str(exc)
+    if isinstance(exc, asyncssh.HostKeyNotVerifiable):
+        return '设备身份与之前保存的公钥不一致，已拒绝连接。请先核对设备地址和身份。'
+    if isinstance(exc, asyncssh.PermissionDenied):
+        return 'SSH 登录失败。请核对该设备的用户名，并让用户为这个账号添加插件公钥。'
+    if isinstance(exc, asyncssh.SFTPBadMessage):
+        return 'SFTP 收到了无效的协议消息；不能仅据此断定子系统未启用。请检查服务端 SFTP 配置或启动输出。终端仍可单独使用，不要自动修改 SSH 服务配置或重放文件写操作。'
+    if isinstance(exc, asyncio.TimeoutError):
+        return 'SSH 操作超时；操作可能已执行，请先检查结果，不要自动重试。'
+    return f'SSH 操作失败（{type(exc).__name__}），请检查设备地址、网络、SSH 服务或文件权限。'
+
+
 class FirstConnection(asyncssh.SSHClient):
     def validate_host_public_key(self, host, addr, port, key):
         return True
@@ -72,6 +89,44 @@ class Connection:
     cwd: str = ""
     platform: str = ""
     last_used: float = field(default_factory=time.monotonic)
+
+
+@dataclass
+class FileTransfer:
+    id: str
+    session_id: str
+    device: str
+    action: str
+    path: str
+    stall_timeout: int
+    status: str = "queued"
+    bytes_done: int = 0
+    total_bytes: int | None = None
+    error: str = ""
+    result: dict = field(default_factory=dict)
+    task: asyncio.Task | None = None
+
+    def snapshot(self):
+        status = self.status
+        if self.task.cancelled():
+            status = "cancelled"
+        elif not self.task.done() and self.task.cancelling():
+            status = "cancelling"
+        percent = None
+        if status == "completed":
+            percent = 100
+        elif self.total_bytes is not None:
+            percent = min(99.9, round(self.bytes_done * 100 / self.total_bytes, 1)) if self.total_bytes else 0
+        return {
+            "transfer_id": self.id, "session_id": self.session_id, "device": self.device,
+            "action": self.action, "path": self.path, "status": status,
+            "bytes": self.bytes_done, "total_bytes": self.total_bytes, "percent": percent,
+            "stall_timeout": self.stall_timeout, "error": self.error, **self.result,
+        }
+
+    def cancel(self):
+        if not self.task.done() and not self.task.cancelling():
+            self.task.cancel()
 
 
 class SSHDevices:
@@ -91,6 +146,7 @@ class SSHDevices:
         self.devices = self.state["devices"]
         self.sessions = self.state["sessions"]
         self.connections = {}
+        self.transfers = {}
         self.pin_locks = {}
         self.key = self.load_key()
 
@@ -164,6 +220,7 @@ class SSHDevices:
                     closing.append(connection)
             self.devices.pop(record["id"])
             self.save()
+            await self.cancel_transfers(affected)
             await asyncio.gather(*(self.close(c) for c in closing))
             return {"removed": record["id"], "name": record["name"]}
         if action not in ("add", "update"):
@@ -195,6 +252,8 @@ class SSHDevices:
                     connection.cwd = ""
                     closing.append(connection)
         self.save()
+        if changed:
+            await self.cancel_transfers({s["id"] for s in self.sessions.values() if s["device_id"] == record["id"]})
         await asyncio.gather(*(self.close(c) for c in closing))
         return {"saved": True, "device": dict(record), "connected": False}
 
@@ -212,6 +271,7 @@ class SSHDevices:
                 await asyncio.wait_for(ssh.wait_closed(), 5)
 
     async def terminate(self):
+        await self.cancel_transfers()
         await asyncio.gather(*(self.close(c) for c in list(self.connections.values())))
 
     async def reap_idle(self):
@@ -283,9 +343,11 @@ class SSHDevices:
                 self.sessions.pop(record["id"], None)
                 self.connections.pop(record["id"], None)
                 self.save()
+                await self.cancel_transfers({record["id"]})
                 await self.close(connection)
                 return {"removed": record["id"]}
             # Interrupt a running operation rather than waiting for its lock.
+            await self.cancel_transfers({record["id"]})
             await self.close(connection)
             if action == "reset":
                 async with connection.lock:
@@ -393,6 +455,10 @@ class SSHDevices:
                     "请检查服务端 Subsystem sftp、sftp-server.exe 路径及是否有启动脚本向协议标准输出打印文字。"
                     "终端功能可单独使用；可先通过 ssh_terminal 的只读命令检查配置，不要自动修改 SSH 服务配置。"
                 ) from None
+            except asyncio.CancelledError:
+                if client:
+                    client.exit()
+                raise
             connection.sftp = client
             if not connection.cwd:
                 connection.cwd = connection.home
@@ -530,8 +596,112 @@ class SSHDevices:
                 result["note"] = "终端已关闭；命令可能已执行或仍有后台进程，请先检查结果，不要自动重试。"
             return result
 
-    async def files(self, session_id, action, path=".", content="", target="", local_path=None):
-        actions = {"list", "stat", "read", "write", "mkdir", "rename", "remove", "download", "upload"}
+    def start_transfer(self, session_id, action, path, local_path, publish=None):
+        record = self.session(session_id)
+        if action == "upload" and not local_path.is_file():
+            raise PluginError("上传需要共享工作空间中的文件。")
+        for finished in [job for job in self.transfers.values() if job.task.done()][:-99]:
+            self.transfers.pop(finished.id)
+        job = FileTransfer(
+            uuid.uuid4().hex, record["id"], self.devices[record["device_id"]]["name"],
+            action, path, record["timeout"],
+        )
+        connection = self.connection(record)
+        job.task = asyncio.create_task(self.run_transfer(job, record, connection, local_path, publish))
+        self.transfers[job.id] = job
+        return job
+
+    def transfer(self, session_id, transfer_id):
+        job = self.transfers.get(transfer_id)
+        if job is None or job.session_id != session_id:
+            raise PluginError("传输任务不存在，请使用启动时返回的 session_id 和 transfer_id。")
+        return job
+
+    async def cancel_transfers(self, session_ids=None):
+        jobs = [
+            job for job in self.transfers.values()
+            if not job.task.done() and (session_ids is None or job.session_id in session_ids)
+        ]
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*(job.task for job in jobs), return_exceptions=True)
+
+    async def run_transfer(self, job, record, connection, local_path, publish):
+        try:
+            async with connection.lock:
+                job.status = "connecting"
+                await self.connect(record, connection)
+                try:
+                    timeout = job.stall_timeout or None
+                    sftp = await asyncio.wait_for(self.sftp(connection), timeout)
+                    job.path = self.remote_path(connection, job.path)
+                    job.status = "running"
+                    if job.action == "upload":
+                        await self.upload(sftp, job, local_path, timeout)
+                    else:
+                        await self.download(sftp, job, local_path, timeout)
+                except (TimeoutError, asyncio.CancelledError):
+                    if connection.sftp is not None:
+                        connection.sftp.exit()
+                        connection.sftp = None
+                    raise
+                finally:
+                    self.touch(record, connection)
+            if publish:
+                job.status = "publishing"
+                job.result = await asyncio.to_thread(publish)
+            job.total_bytes = job.bytes_done
+            job.status = "completed"
+        except asyncio.CancelledError:
+            job.status = "cancelled"
+            raise
+        except TimeoutError:
+            job.error = "建立 SSH/SFTP 连接超时。" if job.status == "connecting" else "SFTP 等待数据或操作响应超时。"
+            job.status = "timed_out"
+        except Exception as exc:
+            job.status = "failed"
+            job.error = error_message(exc)
+
+    @staticmethod
+    @contextlib.asynccontextmanager
+    async def transfer_file(sftp, path, mode, timeout):
+        remote = await asyncio.wait_for(sftp.open(path, mode), timeout)
+        try:
+            yield remote
+        except BaseException:
+            with contextlib.suppress(asyncssh.Error, OSError, TimeoutError):
+                await asyncio.wait_for(remote.close(), 5)
+            raise
+        else:
+            await asyncio.wait_for(remote.close(), timeout)
+
+    async def upload(self, sftp, job, local_path, timeout):
+        block_size = min(TRANSFER_BLOCK_SIZE, sftp.limits.max_write_len)
+        with local_path.open("rb") as source:
+            job.total_bytes = os.fstat(source.fileno()).st_size
+            async with self.transfer_file(sftp, job.path, "wb", timeout) as remote:
+                while chunk := source.read(block_size):
+                    await asyncio.wait_for(remote.write(chunk), timeout)
+                    job.bytes_done += len(chunk)
+
+    async def download(self, sftp, job, local_path, timeout):
+        block_size = min(TRANSFER_BLOCK_SIZE, sftp.limits.max_read_len)
+        temporary = local_path.with_suffix(".part")
+        try:
+            async with self.transfer_file(sftp, job.path, "rb", timeout) as remote:
+                with contextlib.suppress(asyncssh.SFTPOpUnsupported, asyncssh.SFTPPermissionDenied):
+                    attrs = await asyncio.wait_for(remote.stat(), timeout)
+                    job.total_bytes = attrs.size
+                with temporary.open("wb") as output:
+                    while chunk := await asyncio.wait_for(remote.read(block_size), timeout):
+                        output.write(chunk)
+                        job.bytes_done += len(chunk)
+            temporary.replace(local_path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    async def files(self, session_id, action, path=".", content="", target=""):
+        actions = {"list", "stat", "read", "write", "mkdir", "rename", "remove"}
         if action not in actions:
             raise PluginError("未知文件操作。")
         record = self.session(session_id)
@@ -540,12 +710,12 @@ class SSHDevices:
             await self.connect(record, connection)
             try:
                 result = await asyncio.wait_for(
-                    self.file_operation(connection, action, path, content, target, local_path), record["timeout"] or None)
+                    self.file_operation(connection, action, path, content, target), record["timeout"] or None)
                 return {"session_id": record["id"], **result}
             finally:
                 self.touch(record, connection)
 
-    async def file_operation(self, connection, action, path, content, target, local_path):
+    async def file_operation(self, connection, action, path, content, target):
         sftp = await self.sftp(connection)
         path = self.remote_path(connection, path)
         if action == "list":
@@ -569,20 +739,6 @@ class SSHDevices:
             if b"\x00" in data:
                 raise PluginError("请使用 download 下载二进制文件。")
             return {"path": path, "content": data[:cap].decode("utf-8", errors="replace"), "truncated": len(data) > cap}
-        if action == "download":
-            target = Path(local_path)
-            temporary = target.with_suffix(".part")
-            size = 0
-            try:
-                async with sftp.open(path, "rb") as remote:
-                    with temporary.open("wb") as output:
-                        while chunk := await remote.read(65536):
-                            output.write(chunk)
-                            size += len(chunk)
-                temporary.replace(target)
-            finally:
-                temporary.unlink(missing_ok=True)
-            return {"path": path, "bytes": size}
         if action == "write":
             if not isinstance(content, str):
                 raise PluginError("write 的 content 必须是文本。")
@@ -590,14 +746,6 @@ class SSHDevices:
             async with sftp.open(path, "wb") as remote:
                 await remote.write(data)
             return {"path": path, "bytes": len(data)}
-        if action == "upload":
-            size = 0
-            with Path(local_path).open("rb") as source:
-                async with sftp.open(path, "wb") as remote:
-                    while chunk := source.read(65536):
-                        await remote.write(chunk)
-                        size += len(chunk)
-            return {"path": path, "bytes": size}
         if action == "mkdir":
             await sftp.makedirs(path, exist_ok=True)
         elif action == "rename":

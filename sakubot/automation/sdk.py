@@ -39,9 +39,9 @@ class Connection:
                 return await self.rpc('call', tool=name, arguments=arguments)
             return invoke
         tools = {name:remote(name) for name in self.boot['tools']}
-        async def wake(content, *, data=None, wake_details='', send_result_to_source=True):
+        async def wake(content, *, data=None, wake_details='', message_tail=None, send_result_to_source=True):
             return await self.rpc('wake', content=content, data=data, wake_details=wake_details,
-                                  send_result_to_source=send_result_to_source)
+                                  message_tail=message_tail, send_result_to_source=send_result_to_source)
         async def notify(content, *, send_result_to_source=True, include_context=False):
             return await self.rpc('notify', content=content, send_result_to_source=send_result_to_source, include_context=include_context)
         def log(message, **data):

@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from . import __version__
 from .config import Config, Settings
-from .event_log import list_events, list_wakes
+from .event_log import list_events, list_wakes, wake_detail
 from .model_api import register_model_api
 from .speech_api import register_speech_api
 from .console_api import register_console_api
@@ -28,6 +28,7 @@ from .store import Store
 
 config = Config()
 store = Store(config.root)
+config.migrate_builtin_settings(store)
 runtime = Runtime(config, store)
 config_lock = runtime.control.lock
 STATIC = Path(__file__).parent / "static"
@@ -166,7 +167,7 @@ async def patch_config(request: Request):
         "model": {"main_model_id", "lightweight_model_id", "tts_model_id"},
         "runtime": {"enabled"},
         "conversation": {"conversation"},
-        "settings": {"request_retry", "progress_reminder", "wake_prompt_template", "main_persona_id", "max_steps", "context_chars", "agent_concurrency", "compression_enabled", "compression_threshold", "compression_notice", "conversation"},
+        "settings": {"request_retry", "progress_reminder", "wake_prompt_template", "main_persona_id", "max_steps", "context_chars", "agent_concurrency", "main_fork_tools_enabled", "compression_enabled", "compression_threshold", "compression_idle_threshold", "compression_idle_min_minutes", "compression_idle_max_minutes", "compression_notice", "conversation"},
     }
     section = data.get("section")
     values = data.get("values")
@@ -183,7 +184,7 @@ async def patch_config(request: Request):
         async with config_lock:
             await runtime.set_main_enabled(values.get("enabled"))
         return {"ok": True, "config": config.public()}
-    result = await apply_config({**config.settings.model_dump(), **values})
+    result = await runtime.control.configuration.patch(values)
     reviewed = store.kv_get("console_setup", {})
     reviewed[section] = True
     store.kv_set("console_setup", reviewed)
@@ -221,7 +222,8 @@ async def emit_event(request: Request):
         actor="owner", label="管理页面",
         target=runtime.main_target(), include_context=bool(data.get("include_context")),
         send_result_to_source=data.get("send_result_to_source", True) if data.get("kind", "context") != "context" else True,
-        temporary_context=data.get("temporary_context", ""), wake_details=data.get("wake_details"), priority=100)
+        temporary_context=data.get("temporary_context", ""), wake_details=data.get("wake_details"),
+        message_tail=data.get('message_tail'), priority=100)
 
 
 @app.post("/api/events/{identifier}/cancel", dependencies=[Depends(authorize)])
@@ -241,6 +243,14 @@ async def run(identifier: str):
         raise HTTPException(404, "运行不存在")
     row["tool_calls"] = store.rows("SELECT * FROM tool_calls WHERE run_id=? ORDER BY id", (identifier,))
     return row
+
+
+@app.get('/api/runs/{identifier}/wake-detail', dependencies=[Depends(authorize)])
+async def run_wake_detail(identifier: str, event_id: int | None = Query(None, ge=1)):
+    detail = wake_detail(store, identifier, event_id)
+    if detail is None:
+        raise HTTPException(404, '运行不存在')
+    return detail
 
 
 @app.get("/api/deliveries", dependencies=[Depends(authorize)])

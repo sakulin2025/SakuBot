@@ -92,7 +92,16 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
         return FileResponse(path, filename=identifier+'.zip', media_type='application/zip',
             background=BackgroundTask(path.unlink, missing_ok=True))
 
-    @app.api_route("/api/extensions/{plugin}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], dependencies=auth)
+    methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+
+    @app.api_route("/api/system/{owner}/{path:path}", methods=methods, dependencies=auth)
+    async def system_api(owner: str, path: str, request: Request):
+        if not required(owner):
+            raise HTTPException(404, "系统能力不存在")
+        return await runtime.registry.dispatch(owner, path, request)
+
+    # Keep existing clients working while native panels use the system namespace.
+    @app.api_route("/api/extensions/{plugin}/{path:path}", methods=methods, dependencies=auth)
     async def plugin_api(plugin: str, path: str, request: Request):
         return await runtime.registry.dispatch(plugin, path, request)
 

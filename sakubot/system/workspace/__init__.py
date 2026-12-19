@@ -1,5 +1,4 @@
 import asyncio
-from pathlib import Path
 
 from fastapi.responses import FileResponse
 
@@ -25,7 +24,6 @@ class Extension(Plugin):
         self.skill_handler('workspace_shell_stop', '停止指定后台 Shell 任务及其进程组，返回最终状态和已有输出。已结束的任务直接返回记录。',
             {'type': 'object', 'properties': {'id': {'type': 'string', 'description': '后台任务 id'}}, 'required': ['id'], 'additionalProperties': False}, self.shell_stop, skill='files', tool_exposure='core')
         self.skill_handler('workspace_publish', '将共享工作空间文件发布为框架附件；主 Agent 可直接向主对话发送图片、视频、语音或文件，网页始终同步，其他源按能力接收。协作 Agent 只返回附件信息供主 Agent 处理。path 为工作空间相对路径；kind=auto 按扩展名识别。URL 7天有效，源文件不删除。', {'type': 'object', 'properties': {'path': {'type': 'string', 'description': '工作空间相对文件路径'}, 'kind': {'type': 'string', 'enum': ['auto', 'image', 'video', 'audio', 'file'], 'description': '消息内容类型；auto 按文件扩展名识别'}, 'name': {'type': 'string', 'description': '可选显示文件名'}, 'send': {'type': 'boolean', 'default': True, 'description': '是否将附件作为主对话消息提交；false 只发布并返回附件信息'}}, 'required': ['path'], 'additionalProperties': False},self.publish_file, skill='files', tool_exposure='core')
-        self.page('manage', '工作空间', Path(__file__).parent / 'web' / 'dist', icon='folder', order=5, aliases=('/workspace',), group_id='system')
         handlers = {'workspace_list': (self.workspace.list, {'path': text('相对目录，默认根目录'), 'offset': {'type': 'integer', 'minimum': 0}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 200}, 'query': text()}, (), '分页浏览共享工作空间。顶层 path 和 version 对应当前列出的目录；items 中每项的 version 对应该子文件或子目录。移动、删除当前目录使用顶层 version，无需列出父目录。目录条目变化后需重新获取版本。'),
             'workspace_read': (self.workspace.read, {'path': text(), 'offset': {'type': 'integer', 'minimum': 0}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 500}}, ('path',), '按行读取共享文本文件，content 为原文，numbered_content 带从1开始的行号。局部修改使用 edit 或 patch，不要求 version 相同。二进制文件只返回属性。'),
             'workspace_write': (self.workspace.write, {'path': text(), 'content': text('完整正文'), 'version': text('可选读取版本；新文件省略'), 'base_content': text('可选读取时的完整原文；提供时按内容而非版本判断覆盖冲突')}, ('path', 'content'), '原子写入完整文本。新文件无需 version；覆盖现有文件可提供 base_content 进行正文比较，或提供 version。局部修改优先使用 edit/patch，避免整文件覆盖。'),
@@ -72,7 +70,7 @@ class Extension(Plugin):
         runner.validate_wait(args.get('wait_seconds', 10))
         if not args['message'].strip():
             raise ValueError('message 不能为空')
-        response_id = await self.respond_main(args['message'], invocation=invocation)
+        response_id = await self.respond_main(args['message'], invocation=invocation, send_to_source=True)
         result = await runner.job(args['id'], args.get('wait_seconds', 10))
         return {**result, 'submitted': True, 'response_id': response_id}
 
@@ -87,13 +85,13 @@ class Extension(Plugin):
                     'completed': '已完成', 'failed': '失败', 'timed_out': '超时',
                     'cancelled': '已停止', 'interrupted': '已中断',
                 }.get(job['status'], '已结束')
-                details = ['任务状态：' + status]
+                details = [{'key': 'task_status', 'label': '任务状态', 'value': status}]
                 if job.get('description'):
-                    details.insert(0, '任务用途：' + job['description'][:200])
+                    details.insert(0, {'key': 'task_description', 'label': '任务用途', 'value': job['description'][:200]})
                 try:
                     await self.emit('wake', '后台 Shell 任务已结束。用 wake_event_info 确认任务，再检查结果并向主人汇报。',
                         target='main', actor=origin.get('actor', ''), priority=40, uid='shell-result:' + job['id'],
-                        wake_details='\n'.join(details),
+                        message_tail=[{'name': 'source', 'source': self.id, 'fields': details}],
                         meta={'shell_job_id': job['id'], 'origin_agent': origin.get('agent_id', 'main'),
                               'origin_run': origin.get('run_id', ''), 'result_is_data': True})
                     self.workspace.shell_runner.mark_notified(job["id"])

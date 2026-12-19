@@ -7,13 +7,14 @@ from zoneinfo import ZoneInfo
 
 from .prompt_text import fields
 from .source_trust import metadata
+from .message_tail import categories, message as tail_message, render_sections
 
 ZONE = ZoneInfo('Asia/Shanghai')
 WEEKDAYS = '一二三四五六日'
 LEGACY_HEADER = re.compile(r'\A【消息资料】\n- 事件 ID：(\d+)\n- 时间：(\d+(?:\.\d+)?)(?=\n)')
 LEGACY_QQ = re.compile(r'\A外部会话消息 · (Group|Private):\d+\n([^\n]+?)（QQ [^）]+）(?:，回复消息 [^：]+)?：\n', re.I)
 INTERNAL_FIELDS = {
-    'wake_details', 'prompt_text', 'segments', 'raw', 'packet', 'injected_context', 'history_context',
+    'wake_details', 'message_tail', 'prompt_text', 'segments', 'raw', 'packet', 'injected_context', 'history_context',
     'temporary_context', 'reply_context', 'source_risk_warning', 'source_change_notice',
     'image_paths', 'wake_request_id', 'wake_run_id', 'absorbed_run_id', 'insertion_run_id',
 }
@@ -57,13 +58,7 @@ def presented_time(event, data):
 
 
 def render(body, *, event_id=None, when='', details=''):
-    sections = [body]
-    header = fields([('事件 ID', event_id), ('时间', when)])
-    if header:
-        sections.append('【消息资料】\n' + header)
-    if isinstance(details, str) and details.strip():
-        sections.append('【附加资料】\n' + details.strip())
-    return '\n\n'.join(sections)
+    return '\n\n'.join(filter(None, (body, render_sections(categories(when=when, details=details)))))
 
 
 def legacy_automation_observation(data):
@@ -118,15 +113,18 @@ def event_message(event):
     data = metadata(event)
     body, legacy_details, _ = legacy_body(event.get('source'), event['text'])
     return {
+        **tail_message(body, when=presented_time(event, data),
+                       details=data.get('wake_details', legacy_details), message_tail=data.get('message_tail'),
+                       source=event.get('source', ''), identifier='event:' + str(event['id'])),
         'role': 'assistant' if data.get('role') == 'assistant' else 'user',
-        'content': render(body, event_id=event['id'], when=presented_time(event, data),
-                          details=data.get('wake_details', legacy_details)),
         '_event_id': event['id'],
     }
 
 
 def normalize_legacy_message(row):
     """Remove old transport detail dumps from reloaded history, retain audit records as written."""
+    if row.get('_message_tail'):
+        return row
     if row.get('role') not in ('assistant', 'user') or not isinstance(row.get('content'), str):
         return row
     content = row['content']
@@ -187,12 +185,13 @@ def inspect_invocation(invocation, event_id=None):
                 'event_id': event['id'], 'time': presented_time(event, data), 'timezone': 'Asia/Shanghai',
                 'type': event['kind'], 'source': event['source'], 'sender_id': event.get('actor'),
                 'sender_name': event.get('label'), 'target': event.get('target'), 'body': body,
-                'details': data.get('wake_details', legacy_details), 'metadata': extras,
+                'details': data.get('wake_details', legacy_details), 'message_tail': data.get('message_tail', []), 'metadata': extras,
             })
         return {'events': items}
     direct = invocation.metadata.get('direct_wakes', [])
     return {'events': [], 'direct_wakes': [
         {'body': item['goal'], 'time': friendly_time(item.get('at')), 'timezone': 'Asia/Shanghai',
-         'details': item.get('wake_details') or '', 'metadata': clean_metadata(item.get('metadata') or {})}
+         'details': item.get('wake_details') or '', 'message_tail': item.get('message_tail', []),
+         'metadata': clean_metadata(item.get('metadata') or {})}
         for item in direct
     ]}

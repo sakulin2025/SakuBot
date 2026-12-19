@@ -444,14 +444,14 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
   cursor: pointer;
 }
 .wb-page {
-  --wb-soft: color-mix(in srgb, var(--accent) 7%, var(--palette-bg-ffffff));
+  --wb-soft: color-mix(in srgb, var(--accent) 7%, var(--surface));
   padding-bottom: 20px;
 }
 .wb-panel {
   margin-top: 18px;
   overflow: hidden;
   border-radius: 16px;
-  box-shadow: 0 3px 18px var(--palette-shadow-29234405);
+  box-shadow: 0 3px 18px var(--focus-ring);
 }
 .wb-toolbar {
   display: flex;
@@ -479,7 +479,7 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
   height: 34px;
   background: var(--wb-soft);
   color: var(--accent);
-  border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--palette-border-ffffff));
+  border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--border));
   border-radius: 10px;
 }
 .wb-count {
@@ -543,7 +543,7 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
 .wb-table-scroll :deep(th) {
   font-size: 11px;
   letter-spacing: 0.03em;
-  background: var(--palette-bg-fafafe);
+  background: var(--accent-soft);
   padding: 12px 20px;
   color: var(--muted);
 }
@@ -557,7 +557,7 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
   transition: background 0.18s ease;
 }
 .wb-table-scroll :deep(tbody tr:hover) {
-  background: var(--palette-bg-faf9ff);
+  background: var(--accent-soft);
 }
 .wb-cell {
   max-width: 280px;
@@ -604,10 +604,10 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
 .wb-actions-col {
   position: sticky;
   right: 0;
-  background: var(--palette-bg-ffffff);
+  background: var(--surface);
   border-left: 1px solid var(--border);
   width: 1%;
-  box-shadow: -8px 0 12px var(--palette-shadow-29234403);
+  box-shadow: -8px 0 12px var(--focus-ring);
 }
 .wb-row-actions {
   display: flex;
@@ -651,8 +651,8 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
   gap: 18px;
   align-items: flex-start;
   padding: 24px;
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--palette-border-ffffff));
-  background: linear-gradient(130deg, var(--wb-soft), var(--palette-bg-fafafe));
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border));
+  background: linear-gradient(130deg, var(--wb-soft), var(--accent-soft));
   border-radius: 12px;
   color: var(--accent);
 }
@@ -704,7 +704,7 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
   width: 48px;
   height: 48px;
   border-radius: 14px;
-  background: var(--palette-bg-fff1f1);
+  background: var(--negative-soft);
   color: var(--negative);
 }
 .wb-remove-target strong {
@@ -716,12 +716,12 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
   padding: 28px;
   border: 1px solid var(--border);
   border-radius: 16px;
-  background: var(--palette-bg-ffffff);
+  background: var(--surface);
 }
 .wb-skeleton > div {
   height: 42px;
   border-radius: 10px;
-  background: linear-gradient(90deg, var(--palette-bg-f5f4fa), var(--palette-bg-eeecf6), var(--palette-bg-f5f4fa));
+  background: linear-gradient(90deg, var(--accent-soft), var(--accent-soft), var(--accent-soft));
   background-size: 200% 100%;
   animation: wb-shimmer 1.6s ease infinite;
 }
@@ -766,10 +766,4 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
     animation: none;
   }
 }
-
- :global(html[data-theme="dark"]) .wb-page { --wb-soft: var(--palette-dark-bg-39314b); }
-:global(html[data-theme="dark"]) .wb-section-icon { border-color: var(--border); }
-:global(html[data-theme="dark"]) .wb-table-scroll :deep(th), :global(html[data-theme="dark"]) .wb-actions-col { background: var(--surface-alt); }
-:global(html[data-theme="dark"]) .wb-table-scroll :deep(tbody tr:hover) { background: var(--palette-dark-bg-2f293a); }
-:global(html[data-theme="dark"]) .wb-key { background: var(--surface-alt); border-color: var(--border); }
 </style>

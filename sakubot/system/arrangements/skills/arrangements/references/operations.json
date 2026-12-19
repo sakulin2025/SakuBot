@@ -1,0 +1,61 @@
+{
+  "arrangement_manage": {
+    "returns": "list 返回 Arrangement[]；get/save 返回 Arrangement；delete 返回 {deleted:id}；status 返回 Catalog；history 返回 {items:Round[],next_before:number|null}。Arrangement 含 id/version/data/event_source；list/get 另含 today_count/eligible/reason/conditions。data 含 name/enabled/priority/daily_max/start_time/end_time/state_conditions/condition_mode。Catalog 含 config/at/local_date/reason/conditions/items/pending_deliveries。config 含 data/version/next_at/last_result。Round 含 id/at/arrangement_id/data/payload/delivery_status/attempts/retry_at/error。data 含 round_id/at/scheduled_at/reason/arrangement_id/name/candidate_count。payload 为安排事件载荷或空对象。投递状态 none/pending/delivered；事件生成即计次，与投递和动作执行结果无关。reason 为 paused/outside_window/conditions/disabled/daily_limit/outside_item_window/item_conditions/no_candidates/triggered 或空字符串；单项 eligible 表示当前满足，不是必定会被抽中。时间为 Unix 秒，local_date 为统一时区日期。\nbindings 为可选变更数组，先校验再与源同事务保存。action=save/delete默认save；新增省略id，编辑/解绑须id与绑定字符串expected_version。未提及绑定保留；空数组不清空。wake必填target_kind和prompt；script必填target_kind、真实script_id、params。name省略自动命名。源查询返回bindings、wildcard_bindings、binding_count，各绑定含version；通配绑定须前往通用绑定管理修改。",
+    "actions": {
+      "list": {
+        "parameters": {},
+        "returns": "Arrangement[]，含当前筛选结果和今日次数。"
+      },
+      "get": {
+        "parameters": {
+          "id": "查询取得的真实 ID，必填"
+        },
+        "returns": "Arrangement，含当前筛选结果和今日次数。"
+      },
+      "save": {
+        "parameters": {
+          "id": "新建省略，更新必填",
+          "definition": "部分配置对象，新建必填 name；enabled默认true、priority默认1、daily_max默认1、start_time/end_time默认null、state_conditions默认[]、condition_mode默认all",
+          "expected_version": "更新必填，使用最近查询的整数 version",
+          "bindings": "bindings 为可选变更数组，先校验再与源同事务保存。action=save/delete默认save；新增省略id，编辑/解绑须id与绑定字符串expected_version。未提及绑定保留；空数组不清空。wake必填target_kind和prompt；script必填target_kind、真实script_id、params。name省略自动命名。源查询返回bindings、wildcard_bindings、binding_count，各绑定含version；通配绑定须前往通用绑定管理修改。"
+        },
+        "returns": "Arrangement，新 ID 和稳定 event_source 由框架返回，version 更新。"
+      },
+      "delete": {
+        "parameters": {
+          "id": "必填",
+          "expected_version": "必填"
+        },
+        "returns": "{deleted,deleted_bindings}，删除精确绑定，保留通配绑定、历史和正在运行的任务。"
+      },
+      "status": {
+        "parameters": {},
+        "returns": "Catalog，包括全局条件结果及各项筛选原因。"
+      },
+      "history": {
+        "parameters": {
+          "id": "可选，只列该安排触发记录；省略为全部轮询",
+          "limit": "默认50，1～200",
+          "before": "可选，上一页 next_before"
+        },
+        "returns": "{items:Round[],next_before:number|null}，按生成时间倒序。"
+      }
+    }
+  },
+  "arrangement_config": {
+    "returns": "{id:1,data:Configuration,version:integer,next_at:number|null,last_result:object}。Configuration 含 enabled/start_time/end_time/timezone/interval_minutes/jitter_minutes/state_conditions/condition_mode。next_at 为持久化的下次轮询 Unix 秒，总开关关闭时 null。last_result 未运行时{}，否则含 round_id/at/scheduled_at/reason/arrangement_id/name/candidate_count。",
+    "actions": {
+      "get": {
+        "parameters": {},
+        "returns": "当前统一配置和版本。"
+      },
+      "save": {
+        "parameters": {
+          "definition": "部分配置对象。默认enabled=true、start_time=09:00、end_time=23:00、timezone=Asia/Shanghai、interval_minutes=60、jitter_minutes=15、state_conditions=[]、condition_mode=all。interval_minutes>jitter_minutes>=0。全局时间不可为null。状态规则{state_id,operator:eq|ne,value:任意有限JSON}；未知状态不匹配。",
+          "expected_version": "必填，使用最近 get 的整数 version"
+        },
+        "returns": "保存后的统一配置和新版本。重新启用或变更轮询间隔、波动会重新抽取 next_at；其余编辑保留原 next_at。"
+      }
+    }
+  }
+}

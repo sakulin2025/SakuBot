@@ -90,18 +90,16 @@ async function toggleMain() {
   </div>
 </template>
 <style scoped>
-.main-layout { padding-top: 72px; }
-.topbar { position: fixed; top: 0; left: 236px; right: 0; z-index: 20; }
-.sidebar-account > :deep(.theme-switcher) { flex-direction: row; }
+.main-layout { padding-top: var(--topbar-height); }
+.topbar { position: fixed; top: 0; left: var(--sidebar-width); right: 0; z-index: 20; }
+.sidebar-account > :deep(.theme-switcher) { flex: 1; flex-direction: row; }
+.topbar .mobile-menu { display: none; }
 .main-content:not(.chat-content):not(.plugin-content) { padding-bottom: 96px; }
-.main-content.chat-content { height: calc(100dvh - 72px); max-width: none; width: 100%; padding: 0; }
+.main-content.chat-content, .main-content.plugin-content { height: calc(100dvh - var(--topbar-height)); max-width: none; width: 100%; padding: 0; }
 .chat-content :deep(.route-surface) { height: 100%; }
-.main-content.plugin-content { height: calc(100dvh - 72px); max-width: none; width: 100%; padding: 0; }
 .plugin-content :deep(.route-surface), .plugin-content :deep(.plugin-frame) { height: 100%; min-height: 0; }
-@media (max-width: 1180px) { .topbar { left: 213px; } }
 @media (max-width: 700px) {
-  .main-layout { padding-top: 61px; }
   .topbar { left: 0; }
-  .main-content.chat-content, .main-content.plugin-content { height: calc(100dvh - 61px); }
+  .topbar .mobile-menu { display: inline-flex; }
 }
 </style>

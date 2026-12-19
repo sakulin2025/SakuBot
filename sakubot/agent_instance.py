@@ -338,7 +338,7 @@ class AgentInstance:
         self.tools.clear()
         self.callbacks.clear()
 
-    async def run(self, goal, *, invocation=None, context="", instructions="", persist=True, timeout=300, run_id=None, target=None, metadata=None, temporary_context="", wake_details=None, insertion='queue', _injected=None, _owner=''):
+    async def run(self, goal, *, invocation=None, context="", instructions="", persist=True, timeout=300, run_id=None, target=None, metadata=None, temporary_context="", wake_details=None, message_tail=None, insertion='queue', _injected=None, _owner=''):
         self.ensure_active()
         if self.ephemeral:
             persist = False
@@ -354,12 +354,15 @@ class AgentInstance:
                 contexts.append({"role": "user", "content": '【本轮任务要求】\n' + instructions, "_temporary": True})
             return await self.runtime.emit("wake", "agent-instance", goal or "处理注入的上下文", target=target,
                 meta={**(metadata or {}), "injected_context": contexts}, temporary_context=temporary_context,
-                wake_details=wake_details, insertion=insertion)
+                wake_details=wake_details, message_tail=message_tail, insertion=insertion)
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 200000:
             raise ValueError("Agent 任务无效")
         temporary_messages(temporary_context)
-        from .wake_content import details_text, friendly_time, render
+        from .wake_content import details_text, friendly_time
+        from .message_tail import categories as tail_categories, normalize as normalize_tail, message as tail_message
         wake_details = details_text((metadata or {}).get('wake_details', '') if wake_details is None else wake_details)
+        message_tail = normalize_tail((metadata or {}).get('message_tail') if message_tail is None else message_tail)
+        tail_categories(details=wake_details, message_tail=message_tail, source=_owner or self.id)
         requested_at = time.time()
         queued_insertion_id = None
         if insertion == 'next_boundary' and self.active_wake:
@@ -367,7 +370,7 @@ class AgentInstance:
             active_run = self.active_wake
             payload = {'goal': goal, 'context': context, 'instructions': instructions,
                 'temporary_context': temporary_context, 'injected': _injected or [],
-                'metadata': metadata or {}, 'wake_details': wake_details}
+                'metadata': metadata or {}, 'wake_details': wake_details, 'message_tail': message_tail}
             future = asyncio.get_running_loop().create_future()
             self.runtime.store.execute("INSERT INTO agent_wake_insertions VALUES (?,?,?,?,?,'pending',?)",
                 (identifier, self.id, active_run, _owner, encode(payload), time.time()))
@@ -391,7 +394,7 @@ class AgentInstance:
             inv.metadata["data"] = copy.deepcopy(metadata or {})
             inv.metadata['wake_goal'] = goal
             inv.metadata['direct_wakes'] = [{'goal': goal, 'metadata': copy.deepcopy(metadata or {}),
-                                             'wake_details': wake_details, 'at': requested_at}]
+                                             'wake_details': wake_details, 'message_tail': message_tail, 'at': requested_at}]
             if self.ephemeral:
                 inv.send_result_to_source = False
             profile = self.runtime.prepare_agent(inv)
@@ -414,7 +417,8 @@ class AgentInstance:
                 if value:
                     inv.temporary_context.append(requirement(value, _owner or self.id))
             messages.append(context_row(
-                {"role": "user", "content": render(goal, when=friendly_time(requested_at), details=wake_details)},
+                tail_message(goal, when=friendly_time(requested_at), details=wake_details,
+                             message_tail=message_tail, source=_owner or self.id, identifier=run_id),
                 'wake', source=_owner or self.id))
             self.runtime.store.execute("INSERT INTO runs (id,event_id,started,status,trace,error) VALUES (?,NULL,?,'running',?,'')", (run_id, time.time(), encode({'agent_id': self.id, 'wake_goal': goal, 'agent_profile': {'name': profile['name']}})))
             job = asyncio.current_task()
@@ -432,7 +436,7 @@ class AgentInstance:
                         inv.control = AgentRunControl(self, inv, deadline)
                         try:
                             await self.runtime.collect_wake_context(inv)
-                            await self.runtime.recall_for_wake(inv, goal + ('\n' + str(context) if context else ''))
+                            await self.runtime.recall_for_wake(inv, goal)
                             result, usage = await self.runtime.agent_loop(messages, inv)
                         finally:
                             self.active_wake = None

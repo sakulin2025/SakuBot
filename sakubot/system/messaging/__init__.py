@@ -20,7 +20,7 @@ class Extension(Plugin):
         part = object_schema({'type': {'type': 'string', 'enum': ['text', 'image', 'video', 'audio', 'file']},
             'text': text('text 类型正文'), 'url': text('媒体 HTTP/HTTPS 地址或框架附件 URL'),
             'path': text('共享工作空间中的本地文件相对路径；与 url 二选一'), 'name': text('可选文件名')}, ('type',))
-        self.skill_handler('message_send', '向当前主对话发送一组文字、图片、视频、音频或文件，使用框架响应路由，网页始终同步。仅主 Agent 或设置允许的主副本直接调用；协作 Agent 把产物交回主 Agent，自动化固定通知使用 script_notify。媒体传 url 或共享工作空间 path，文件会发布为框架附件。返回 submitted 表示已提交，不代表所有对话源送达；不支持的消息类型不影响其他源。普通最终文字直接回答即可，调用此工具后不要重复发送同一内容。',
+        self.skill_handler('message_send', '向当前主对话主动发送一组文字、图片、视频、音频或文件，沿用本轮响应目标和话题，即使关闭本轮自动汇报也会提交外部投递。网页始终同步。仅主 Agent 或设置允许的主副本直接调用；协作 Agent 把产物交回主 Agent，自动化固定通知使用 script_notify。媒体传 url 或共享工作空间 path，文件会发布为框架附件。返回 submitted 表示已提交，不代表所有对话源送达；不支持的消息类型不影响其他源。普通最终文字直接回答即可，调用此工具后不要重复发送同一内容。',
             {'type': 'object', 'properties': {'parts': {'type': 'array', 'items': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['text', 'image', 'video', 'audio', 'file'], 'description': '内容块类型：text/image/video/audio/file；不同类型使用对应正文或媒体字段'}, 'text': {'type': 'string', 'description': 'text 类型正文'}, 'url': {'type': 'string', 'description': '媒体 HTTP/HTTPS 地址或框架附件 URL'}, 'path': {'type': 'string', 'description': '共享工作空间中的本地文件相对路径；与 url 二选一'}, 'name': {'type': 'string', 'description': '可选文件名'}}, 'required': ['type'], 'additionalProperties': False, 'description': '一个列表元素；按发送顺序的消息内容块；type=text 用 text，媒体用 url 或工作空间 path 二选一'}, 'minItems': 1, 'maxItems': 10, 'description': '按发送顺序的消息内容块；type=text 用 text，媒体用 url 或工作空间 path 二选一'}}, 'required': ['parts'], 'additionalProperties': False}, self.send, audience='main', tool_exposure='core', skill='delivery')
 
     async def sources(self, invocation, args) :
@@ -32,9 +32,10 @@ class Extension(Plugin):
 
     async def set_source_trust(self, invocation, args) :
         from sakubot.source_trust import may_manage
-        if not may_manage(self.runtime, invocation):
-            raise ValueError('本轮并非由可信主会话源唤醒，或已吸收不可信输入，不能修改信任状态；切换响应源不能提升权限')
-        self.runtime.conversation.set_trust(args['source_id'], args['trusted'], requester='agent', run_id=invocation.run_id)
+        async with self.runtime.control.lock:
+            if not may_manage(self.runtime, invocation):
+                raise ValueError('本轮并非由可信主会话源唤醒，或已吸收不可信输入，不能修改信任状态；切换响应源不能提升权限')
+            self.runtime.conversation.set_trust(args['source_id'], args['trusted'], requester='agent', run_id=invocation.run_id)
         return await self.sources(invocation, {})
 
     async def select_source(self, invocation, args) :
@@ -77,5 +78,5 @@ class Extension(Plugin):
             if '_path' in item:
                 item.update(self.artifact(item.pop('_path'), item['name']))
         response_id = uuid.uuid4().hex
-        await self.respond_main(prepared, invocation=invocation, response_id=response_id)
+        await self.respond_main(prepared, invocation=invocation, response_id=response_id, send_to_source=True)
         return {'submitted': True, 'response_id': response_id, 'parts': len(prepared)}

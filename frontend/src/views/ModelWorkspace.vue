@@ -23,7 +23,7 @@ const tabs = computed(() => [
 <template>
   <div>
     <SPageHeader title="模型" />
-    <STabs v-model="tab" :items="tabs">
+    <STabs v-model="tab" :items="tabs" variant="segmented" sticky>
       <Transition name="s-page" mode="out-in">
         <div :key="tab" class="workspace-body">
           <ModelsView v-if="tab === 'models'" embedded />

@@ -77,27 +77,28 @@ function order(key: string) {
 .data-table th {
   font-size: 10px;
   font-weight: 500;
-  background: var(--palette-bg-fbfcfe);
-  color: var(--palette-text-a6adbb);
-  padding: 13px 21px;
+  background: var(--surface-alt);
+  color: var(--muted);
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
 .data-table td {
-  font-size: 11px;
-  color: var(--palette-text-7c8598);
-  padding: 18px 21px;
-  border-bottom: 1px solid var(--palette-border-f0f2f6);
+  font-size: 12px;
+  color: var(--ink);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--accent-border);
   vertical-align: middle;
+  border-color: var(--border);
 }
 .data-table tr:last-child td {
   border-bottom: 0;
 }
 .data-table tr:hover td {
-  background: var(--palette-bg-fdfdff);
+  background: var(--surface-alt);
 }
 .data-table td strong {
-  color: var(--palette-text-646e82);
+  color: var(--ink);
   font-weight: 550;
 }
 .data-table .mono {
@@ -128,26 +129,25 @@ function order(key: string) {
   color: var(--muted);
 }
 .data-table th {
-  background: var(--palette-bg-fafafe);
-  color: var(--palette-text-9294a7);
+  background: var(--surface-alt);
+  color: var(--muted);
   font-size: 11px;
   letter-spacing: 0.02em;
   font-weight: 550;
   border-color: var(--border);
+  padding: 10px 16px;
 }
 .data-table td {
-  border-color: var(--palette-border-f0f0f6);
+  border-color: var(--border);
+  color: var(--ink);
+  padding: 12px 16px;
+  font-size: 12px;
 }
 .data-table tbody tr:hover {
-  background: var(--palette-bg-faf9fe);
+  background: var(--surface-alt);
 }
 .data-table td:first-child,
 .data-table th:first-child {
   padding-left: 22px;
 }
-
-html[data-theme="dark"] .data-table th { background: var(--palette-dark-bg-262330); color: var(--muted); border-color: var(--border); }
-html[data-theme="dark"] .data-table td { color: var(--palette-dark-text-c1bbcc); border-color: var(--border); }
-html[data-theme="dark"] .data-table td strong { color: var(--ink); }
-html[data-theme="dark"] .data-table tr:hover td { background: var(--palette-dark-bg-2a2635); }
 </style>

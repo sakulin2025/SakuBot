@@ -670,7 +670,7 @@ onUnmounted(() => {
   overscroll-behavior: contain;
   padding: 12px 26px calc(var(--composer-height) + 42px);
   scrollbar-width: thin;
-  scrollbar-color: var(--palette-bg-ddd7ee) transparent;
+  scrollbar-color: var(--accent-soft) transparent;
 }
 .chat-history {
   text-align: center;
@@ -706,20 +706,20 @@ onUnmounted(() => {
   max-width: 90%;
   padding: 12px 16px;
   border-radius: 3px 14px 14px;
-  background: var(--palette-bg-f5f3fa);
+  background: var(--surface);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 1.85;
 }
 .user .chat-bubble {
-  background: var(--palette-bg-eee9fc);
+  background: var(--accent-soft);
   border-radius: 14px 3px 14px 14px;
-  color: var(--palette-text-554876);
+  color: var(--ink);
 }
 .assistant .chat-bubble {
-  background: var(--palette-bg-f8f7fb);
-  border: 1px solid var(--palette-border-efeaf5);
+  background: var(--surface);
+  border: 1px solid var(--border);
 }
 .chat-event {
   margin: 10px 0;
@@ -728,7 +728,7 @@ onUnmounted(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 10px;
-  background: var(--palette-bg-fdfcfe);
+  background: var(--surface-alt);
 }
 .chat-event-head {
   display: flex;
@@ -753,7 +753,7 @@ onUnmounted(() => {
 .chat-run {
   margin: 10px 0 16px 13px;
   padding-left: 16px;
-  border-left: 2px solid var(--palette-border-e7e0f4);
+  border-left: 2px solid var(--accent-border);
   max-width: min(90%, 900px);
 }
 .chat-tools-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; font-size: 11px; color: var(--muted); }
@@ -766,14 +766,16 @@ onUnmounted(() => {
 .chat-run-button:hover strong { color: var(--accent); }
 .chat-run-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chat-run-head strong { color: var(--ink); font-weight: 550; overflow-wrap: anywhere; }
-.chat-run-head .tool-running { background: linear-gradient(110deg, var(--ink) 20%, var(--palette-bg-ae7ee9) 45%, var(--palette-bg-f1d8ff) 50%, var(--palette-bg-ae7ee9) 55%, var(--ink) 80%); background-size: 220% 100%; background-clip: text; -webkit-background-clip: text; color: transparent; animation: tool-glow 2s linear infinite, tool-sway 1.8s ease-in-out infinite; }
+.chat-run-head .tool-running { background: linear-gradient(110deg, var(--ink) 20%, var(--accent) 45%, var(--accent-soft) 50%, var(--accent) 55%, var(--ink) 80%); background-size: 220% 100%; background-clip: text; -webkit-background-clip: text; color: transparent; animation: tool-glow 2s linear infinite, tool-sway 1.8s ease-in-out infinite; }
 .tool-duration { white-space: nowrap; }
 @keyframes tool-glow { to { background-position: -220% 0; } }
 @keyframes tool-sway { 50% { transform: translateX(2px); } }
 @media (prefers-reduced-motion: reduce) { .chat-run-head .tool-running { animation: none; background: none; color: var(--accent); } }
 .tool-detail { display: grid; gap: 14px; }
 .tool-detail strong { font-size: 12px; }
-.tool-detail pre { font: 12px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; background: var(--palette-bg-f4f2f8); padding: 12px; border-radius: 6px; margin: 8px 0 0; }
+.tool-detail pre { font: 12px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; background: var(--surface-alt); padding: 12px; border-radius: 6px; margin: 8px 0 0;
+  color: var(--ink);
+}
 .chat-live-dot {
   width: 5px;
   height: 5px;
@@ -785,13 +787,13 @@ onUnmounted(() => {
   display: flex;
   gap: 5px;
   padding: 14px 16px;
-  background: var(--palette-bg-f8f7fb);
+  background: var(--surface-alt);
   border-radius: 12px;
 }
 .chat-typing i {
   width: 5px;
   height: 5px;
-  background: var(--palette-bg-b2a4d8);
+  background: var(--accent);
   border-radius: 50%;
   animation: chat-pulse 1s infinite;
 }
@@ -815,10 +817,4 @@ onUnmounted(() => {
     max-width: 96%;
   }
 }
-
- :global(html[data-theme="dark"]) .chat-bubble, :global(html[data-theme="dark"]) .assistant .chat-bubble, :global(html[data-theme="dark"]) .chat-typing { background: var(--palette-dark-bg-2c2937); color: var(--ink); border-color: var(--border); }
-:global(html[data-theme="dark"]) .user .chat-bubble { background: var(--palette-dark-bg-3a3152); color: var(--palette-dark-text-e8dfff); }
-:global(html[data-theme="dark"]) .chat-event { background: var(--surface-alt); border-color: var(--border); }
-:global(html[data-theme="dark"]) .chat-run { border-color: var(--palette-dark-border-4c425e); }
-:global(html[data-theme="dark"]) .tool-detail pre { background: var(--surface-alt); color: var(--ink); }
 </style>

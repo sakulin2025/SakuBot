@@ -1,24 +1,33 @@
 import asyncio
-import json
-from pathlib import Path
-from sakubot.plugin import Plugin
-from sakubot.plugin_support import field, collection, settings_section, fields_schema
-import asyncssh
 import uuid
-from .client import SSHDevices, PluginError
+
+import asyncssh
+
+from sakubot.plugin import Plugin
+from sakubot.plugin_support import collection, field
+
+from .client import SSHDevices, PluginError, error_message, seconds
 from .mcp_sources import MCPSources, SECTION as MCP_SECTION
-def error_message(exc):
-    if isinstance(exc, PluginError):
-        return str(exc)
-    if isinstance(exc, asyncssh.HostKeyNotVerifiable):
-        return '设备身份与之前保存的公钥不一致，已拒绝连接。请先核对设备地址和身份。'
-    if isinstance(exc, asyncssh.PermissionDenied):
-        return 'SSH 登录失败。请核对该设备的用户名，并让用户为这个账号添加插件公钥。'
-    if isinstance(exc, asyncssh.SFTPBadMessage):
-        return 'SFTP 收到了无效的协议消息；不能仅据此断定子系统未启用。请检查服务端 SFTP 配置或启动输出。终端仍可单独使用，不要自动修改 SSH 服务配置或重放文件写操作。'
-    if isinstance(exc, asyncio.TimeoutError):
-        return 'SSH 操作超时；操作可能已执行，请先检查结果，不要自动重试。'
-    return f'SSH 操作失败（{type(exc).__name__}），请检查设备地址、网络、SSH 服务或文件权限。'
+
+
+TRANSFER_SECTION = collection(
+    'transfers', '文件传输', [], key='transfer_id', create=False, edit=False, remove=False,
+    columns=[
+        field('path', '远端路径'), field('device', '设备'),
+        field('action', '方向', 'select', options=[
+            {'value': 'upload', 'label': '上传'}, {'value': 'download', 'label': '下载'},
+        ]),
+        field('status', '状态', 'select', options=[
+            {'value': 'queued', 'label': '排队中'}, {'value': 'connecting', 'label': '连接中'},
+            {'value': 'running', 'label': '传输中'}, {'value': 'publishing', 'label': '生成附件'},
+            {'value': 'cancelling', 'label': '正在取消'},
+            {'value': 'completed', 'label': '已完成'}, {'value': 'failed', 'label': '失败'},
+            {'value': 'timed_out', 'label': '超时'}, {'value': 'cancelled', 'label': '已取消'},
+        ]),
+        field('bytes', '已传字节'), field('total_bytes', '总字节'), field('progress', '进度'),
+    ],
+)
+
 
 class Extension(Plugin):
     
@@ -30,7 +39,33 @@ class Extension(Plugin):
         self.mcp=MCPSources(self)
         self.skill_function(self.mcp_tool, name="ssh_mcp", skill='ssh-device-manager', tool_exposure='deferred')
         for name, method in [('ssh_public_key',self.public_key_tool),('ssh_device',self.device_tool),('ssh_session',self.session_tool),('ssh_terminal',self.terminal_tool),('ssh_parallel',self.parallel_tool),('ssh_file',self.file_tool)]: self.skill_function(method,name=name, skill='ssh-device-manager', tool_exposure='deferred')
-        self.management('SSH 设备',[collection('devices','设备',[field('name','名称',required=True),field('description','描述','text',required=True,placeholder='说明设备用途，例如实验室 Windows 主机'),field('address','地址',required=True),field('username','用户名',required=True),field('port','端口','number',default=22,min=1,max=65535)]),collection('sessions','会话',[field('device_id','设备','select',options_from='devices',immutable=True),field('description','描述','text'),field('timeout','命令超时 · 秒','number',default=60,min=0,max=86400),field('idle_timeout','空闲超时 · 秒','number',default=0,min=0,max=604800)],columns=[field('device','设备'),field('description','用途'),field('connected','已连接','boolean'),field('busy','运行中','boolean'),field('cwd','工作目录'),field('shell','Shell')],row_commands=[{'id':'connect','label':'连接'},{'id':'disconnect','label':'断开'},{'id':'reset','label':'重置'}]),MCP_SECTION,{'id':'key','label':'公钥','kind':'text'}],self.view,self.manage,group_id='network')
+        devices = collection('devices', '设备', [
+            field('name', '名称', required=True),
+            field('description', '描述', 'text', required=True, placeholder='说明设备用途，例如实验室 Windows 主机'),
+            field('address', '地址', required=True),
+            field('username', '用户名', required=True),
+            field('port', '端口', 'number', default=22, min=1, max=65535),
+        ])
+        sessions = collection(
+            'sessions', '会话', [
+                field('device_id', '设备', 'select', options_from='devices', immutable=True),
+                field('description', '描述', 'text'),
+                field('timeout', '操作超时 · 秒', 'number', default=60, min=0, max=86400,
+                      placeholder='命令总时限，或文件传输等待响应的时限'),
+                field('idle_timeout', '空闲超时 · 秒', 'number', default=0, min=0, max=604800),
+            ],
+            columns=[
+                field('device', '设备'), field('description', '用途'), field('connected', '已连接', 'boolean'),
+                field('busy', '运行中', 'boolean'), field('cwd', '工作目录'), field('shell', 'Shell'),
+            ],
+            row_commands=[
+                {'id': 'connect', 'label': '连接'}, {'id': 'disconnect', 'label': '断开'}, {'id': 'reset', 'label': '重置'},
+            ],
+        )
+        self.management(
+            'SSH 设备', [devices, sessions, TRANSFER_SECTION, MCP_SECTION, {'id': 'key', 'label': '公钥', 'kind': 'text'}],
+            self.view, self.manage, group_id='network',
+        )
     async def start(self):self.background(self.client.reap_idle())
     async def stop(self):
         await super().stop()
@@ -40,8 +75,20 @@ class Extension(Plugin):
             await self.client.terminate()
     def prompt_context(self,invocation):return '访问设备前先查询 ssh_mcp 与 mcp_servers，优先复用已配置、可用且能完成任务的 MCP 管道，使用 mcp_tools 加载后调用；能力不足时再创建 ssh_session。SSH 连接是通用设备，不区分宿主机。用户索要公钥后收集名字、描述、地址、用户名；端口默认22，不主动询问。Windows 使用持久 PowerShell，Linux/macOS 使用 /bin/sh。不同会话可并行；断线不重放命令。文件通过共享工作空间上传下载。'
     async def view(self):
-        sessions=await self.client.session_action('list')
-        return {'data':{'devices':list(self.client.devices.values()),'sessions':sessions.get('sessions',[]),'mcp':self.mcp.view(),'key':self.client.public_key()['public_key']+'\n\n'+self.client.public_key()['trust_command']}}
+        sessions = await self.client.session_action('list')
+        transfers = []
+        for job in reversed(self.client.transfers.values()):
+            row = job.snapshot()
+            percent = row['percent']
+            transfers.append({**row, 'progress': f'{percent:g}%' if percent is not None else None})
+        key = self.client.public_key()
+        return {'data': {
+            'devices': list(self.client.devices.values()),
+            'sessions': sessions['sessions'],
+            'transfers': transfers,
+            'mcp': self.mcp.view(),
+            'key': key['public_key'] + '\n\n' + key['trust_command'],
+        }}
     async def manage(self,data):
         section,key,value=data['section'],data.get('key',''),dict(data.get('value',{}))
         if section=='devices':
@@ -54,18 +101,47 @@ class Extension(Plugin):
             action=data['command'] if data['action']=='command' else 'remove' if data['action']=='remove' else 'update' if key else 'open'
             return await self.client.session_action(action,device=device,session_id=key,details=value if action in ('open','update') else {})
         raise ValueError('操作无效')
-    async def file_tool(self, invocation, session_id:str, action:str, path:str='.', content:str='', target:str='', local_path:str='') :
-        """优先使用已配置且适用的 MCP 文件访问管道，能力不足时再使用 SSH 会话。通过 SSH 会话 SFTP 操作远端文件。list/stat/read/write/mkdir/rename/remove/download/upload。上传提供工作空间内 local_path，下载保存到共享 artifacts/ssh 并返回框架附件 URL 和相对路径，主 Agent 可用 workspace_publish 发送；不依赖 QQ 当前消息附件。传输按块进行。失败写操作需要核实实际结果。"""
-        local=None
-        if action=='upload':local=str(self.workspace.path(local_path,allow_root=False))
-        elif action=='download':
-            folder=self.workspace.path('artifacts/ssh');folder.mkdir(parents=True,exist_ok=True)
-            local=str(folder/uuid.uuid4().hex)
-        result=await self.client.files(session_id,action,path,content,target,local)
-        if action=='download':
-            name=path.replace('\\','/').rsplit('/',1)[-1] or 'download'
-            result.update(artifact=self.artifact(local,name),workspace_path=Path(local).relative_to(self.workspace.root).as_posix())
-        return result
+    async def file_tool(self, invocation, session_id: str, action: str, path: str='.',
+                        content: str='', target: str='', local_path: str='',
+                        transfer_id: str='', wait_seconds: int=5):
+        """优先使用已配置且适用的 MCP 文件访问管道。通过 SSH 会话 SFTP 操作远端文件。upload/download 每次传一个完整文件，后台自动分块。返回 transfer_id、status、bytes、total_bytes 和 percent；只有 status=completed 表示传输完成，下载附带 workspace_path 和 artifact。未完成时使用同一会话 ID 与 transfer_id 调用 transfer_status；需要停止时使用 transfer_cancel。会话 timeout 是传输等待单次 SFTP 响应的时限，连续传输没有总时限。上传失败或取消可能留下不完整的远端文件，先核实再决定是否重传。
+
+        Args:
+            session_id(string): SSH 会话 ID。查询和取消使用传输启动结果中的 session_id。
+            action(string): list/stat/read/write/mkdir/rename/remove/upload/download/transfer_status/transfer_cancel。
+            path(string): 远端路径。
+            content(string): write 的完整文本。
+            target(string): rename 的目标路径。
+            local_path(string): upload 的共享工作空间相对文件路径。
+            transfer_id(string): transfer_status 与 transfer_cancel 必填，使用启动结果里的 ID。
+            wait_seconds(integer): upload/download/transfer_status/transfer_cancel 本次最多等待 0–30 秒，默认 5 秒；0 立即返回。等待到期时可继续查询任务。
+        """
+        if action in ('upload', 'download', 'transfer_status', 'transfer_cancel'):
+            wait_seconds = seconds(wait_seconds, 30)
+            if action == 'upload':
+                local = self.workspace.path(local_path, allow_root=False)
+                job = self.client.start_transfer(session_id, action, path, local)
+            elif action == 'download':
+                folder = self.workspace.path('artifacts/ssh')
+                folder.mkdir(parents=True, exist_ok=True)
+                local = folder / uuid.uuid4().hex
+                name = path.replace('\\', '/').rsplit('/', 1)[-1] or 'download'
+
+                def publish():
+                    return {
+                        'artifact': self.artifact(local, name),
+                        'workspace_path': local.relative_to(self.workspace.root).as_posix(),
+                    }
+
+                job = self.client.start_transfer(session_id, action, path, local, publish)
+            else:
+                job = self.client.transfer(session_id, transfer_id)
+                if action == 'transfer_cancel':
+                    job.cancel()
+            if wait_seconds and not job.task.done():
+                await asyncio.wait({job.task}, timeout=wait_seconds)
+            return job.snapshot()
+        return await self.client.files(session_id, action, path, content, target)
 
     async def result(self, operation):
         try:
@@ -109,7 +185,7 @@ class Extension(Plugin):
                 action(string): list/open/get/update/connect/disconnect/reset/remove；disconnect 保留记录，remove 删除会话记录，reset 清除终端目录和环境。
                 device(string): open 的设备 ID 或名字；list 可按设备筛选；其他动作留空。
                 session_id(string): get/update/connect/disconnect/reset/remove 的会话 ID；open/list 留空。
-                details(object): open/update 可设置 description（连接用途描述）、timeout（单次操作超时秒数，默认60，0不限）、idle_timeout（空闲断开秒数，默认0不断开）。其他动作传空对象。
+                details(object): open/update 可设置 description（连接用途描述）、timeout（命令和普通文件操作总超时，或文件传输单次 SFTP 操作的等待时限。默认60秒，0不限）、idle_timeout（空闲断开秒数，默认0不断开）。其他动作传空对象。
             """
         return await self.result(self.client.session_action(action, device, session_id, details))
 

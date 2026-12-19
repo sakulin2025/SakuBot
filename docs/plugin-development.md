@@ -4,7 +4,7 @@
 
 ## 技能函数与工具组
 
-业务功能优先通过独立技能函数提供：`skill_search → skill_read → skill_tool(skill,func,args)`。技能函数直接调用后端，不要求 tool_load，也不分别暴露给模型。需要模型逐步交互的工具由 `tool_search` 按插件或 MCP 服务器搜索，`tool_load(type,id,lifetime='wake')` 整组加载。lifetime 支持 wake、30m、1h、2h、today（下一次北京时间零点）；定时加载按 Agent 跨轮保存，普通使用不续期，到期须重新加载。
+业务功能优先通过独立技能函数提供：`skill_search → skill_read → skill_tool(skill,func,args)`。技能函数直接调用后端，不要求 tool_load，也不分别暴露给模型。需要了解当前工具参数时，由 tool_search 搜索插件或 MCP 服务器，再用 tool_load(type,id,lifetime='wake') 按组提供后续请求的定义。lifetime 支持 wake、30m、1h、2h、today（下一次北京时间零点），仅控制定义注入的期限；已知已注册工具的名称和参数时可直接调用，不因未加载、未出现在当前请求或呈现到期而拒绝。调用始终受当前注册、参数、权限与可用状态约束。
 
 新插件推荐 `self.skill_function(handler, skill='技能目录', name='函数名', tool_exposure=None)`，在 SKILL.md 的 functions 中声明 backend。显式 Schema 使用 `self.skill_handler(...)`。显式 tool_exposure='internal' 可保留旧自动化程序兼容方法；需要同时提供模型工具时设 deferred，按插件整组加载。少量基础入口可用 core。
 
@@ -227,13 +227,15 @@ self.remove_agent("writer")
 | `await agent.reset()` | 中断当前及排队运行并清空上下文 |
 | `await agent.wait_for(future, invocation=inv)` | 在当前协作运行中等待外部结果 |
 
-`wake()` 还支持 `persist=True`、`run_id`、`target`、`metadata`、`temporary_context=""` 和 `wake_details=""`。框架将 `instructions` 作为靠近任务的本轮用户要求。固定的第一条系统消息由框架根据人格和职责组装。同一 Agent 或其正在等待的上级 Agent 可以排入后续唤醒，当前执行结束后才能等待结果。临时上下文只参与该次 wake 内的模型请求，留在本次追踪记录中，下一次 wake 的历史及压缩摘要不包含它。结果包含 `run_id`、`agent_id`、`instance_id`、`result`、`usage`、`data`。`metadata` 的副本成为 `invocation.metadata["data"]`，工具可更新它，结果通过 `data` 返回。
+`wake()` 还支持 `persist=True`、`run_id`、`target`、`metadata`、`temporary_context=""`、`wake_details=""` 和 `message_tail=None`。框架将 `instructions` 作为靠近任务的本轮用户要求。固定的第一条系统消息由框架根据人格和职责组装。同一 Agent 或其正在等待的上级 Agent 可以排入后续唤醒，当前执行结束后才能等待结果。临时上下文只参与该次 wake 内的模型请求，留在本次追踪记录中，下一次 wake 的历史及压缩摘要不包含它。结果包含 `run_id`、`agent_id`、`instance_id`、`result`、`usage`、`data`。`metadata` 的副本成为 `invocation.metadata["data"]`，工具可更新它，结果通过 `data` 返回。
 
 `wake(..., insertion="queue")` 默认排队；主 Agent 使用 `insertion="next_boundary"` 时，待处理消息不再绑定某一次运行。空闲启动、每次模型请求前、压缩和请求回调后，以及最终答复前都会检查并按事件顺序批量吸收；旧运行结束后尚未投喂的消息继续由后续运行吸收。同一批没有附带上下文的普通消息会合并为一个 user 输入；有上下文的消息保留“注入内容、临时要求、正文”的角色及顺序，仍由同一次模型请求处理。整批工具调用执行完才到达模型安全位置，不会撤销或跳过已经返回的工具调用。
 
-每个吸收批次合并做一次 `recall_for_wake` 检索，首次包含启动消息和已排队消息，后续只检索新增消息；检索资料在本轮临时生效。准备期间到达的消息再次收集处理，之后构建模型请求。启动/完成生命周期、人格、模型、工具和报告设置仍属于整轮，不逐消息重建；主对话响应路由沿用原规则。
+每个吸收批次合并做一次 `recall_for_wake` 检索，首次包含启动消息和已排队消息，后续只检索新增消息。查询按事件顺序仅拼接原始正文，不加入消息包装、时间、会话资料、附加资料或注入上下文；独立唤醒的查询仅使用原始 `goal`。检索资料在本轮临时生效。准备期间到达的消息再次收集处理，之后构建模型请求。启动/完成生命周期、人格、模型、工具和报告设置仍属于整轮，不逐消息重建；主对话响应路由沿用原规则。
 
 消息原始事件和 ID 保留；网页的 `wake_stage` 区分排队/待吸收、已合并但未提交、已提交模型、完成和中断。`wake_submitted` 在模型请求准备发送时持久化：提交后失败或取消不自动重放，尚未提交的消息保留待处理。准备失败不会反复重试同一批；新唤醒或显式重启后再处理。临时注入不写入正常历史和压缩摘要，仍可在该次 API 请求追踪中查看。单次模型提醒 `invocation.inject_temporary()` 仍只用于下一次请求。
+
+唤醒详情默认展示原始消息、实际消息和临时注入。实际消息直接来自首次包含该唤醒的请求，保留框架包装后的消息资料、时间、会话信息与附加资料；不会根据当前模板重新生成。精简接口为 `GET /api/runs/{identifier}/wake-detail`，普通事件可传 `event_id`，独立 Agent 运行省略。响应包含状态、错误、请求轮次及带原始位置和来源的消息列表，不返回整份追踪或工具调用记录；点击“高级详情”后才加载现有完整运行接口。尚无请求记录或缺少来源信息时，界面明确显示对应状态。
 
 协作 Agent 的 `next_boundary` 仍合并到当前实例运行；调用方等待该运行结果并获得 `absorbed=True`、`insertion_id`。其 Task 和 Future 不跨重启恢复。主对话默认插入模式在运行设置配置，插件 wake 默认仍为 `queue`。
 
@@ -293,11 +295,11 @@ await agent.wake("分析", temporary_context="这次只检查变化，不操作�
 agent.on("tool_round", lambda event: event["invocation"].inject_temporary("判断是否需要更新进度"))
 ```
 
-### 唤醒正文与附加资料
+### 唤醒正文与尾随分类
 
 `goal` 或 `emit("wake", content)` 是消息正文。每条持久唤醒在正文后显示事件 ID 与北京时间，包含星期和时段。直接运行的 Agent 显示时间且使用真实可查的资料，无需制造事件 ID。
 
-`wake_details` 可选，填入对本轮有用的自然语言，例如消息来自哪个会话、谁发来的、引用了哪句话。省略或留空时不显示「附加资料」段。外部原始资源、观测载荷、内部定位 ID 等保存在 `metadata` 中，主智能体可通过 `wake_event_info` 查询本轮事件和已吸收消息。上下文和工具使用要求仍可通过 `temporary_context` 显式传递。正文、附加资料、上下文均应避免把程序结构直接序列化为模型提示词。
+`message_tail` 可选，使用[消息尾随分类](message-tail.md)的分类和字段列表。框架自动提供 `<info>` 时间；会话、发送者等资料放入 `<source>`，按同一 Agent 紧邻上一条业务消息的完整快照逐字段比较。未变化字段或整类省略；缺失直接省略、再次出现发送。事件 ID 保留在内部记录和查询中，不写入尾随正文。`wake_details` 保留为 `source.details` 单一自然语言字段，不解析文本结构。外部原始资源、观测载荷、内部定位 ID 等保存在 `metadata` 中，主智能体可通过 `wake_event_info` 查询本轮事件和已吸收消息。上下文和工具使用要求仍可通过 `temporary_context` 显式传递。
 
 ```python
 await self.emit("wake", "请判断是否需要提醒主用户换电池。",
@@ -315,7 +317,7 @@ state = self.cancel_wake(queued["id"])
 # state: {id, uid, cancelled, status}
 ```
 
-`cancel_wake` 只取消状态为 pending 的 wake；运行中、已完成或重复取消时返回 `cancelled=False` 及当前状态，不中断 Agent。不存在时 status=missing。取消后的事件不参与后续上下文。管理接口 `POST /api/events/{id}/cancel` 使用同一实现；`POST /api/events` 的唤醒事件支持 `wake_details` 与 `temporary_context`。
+`cancel_wake` 只取消状态为 pending 的 wake；运行中、已完成或重复取消时返回 `cancelled=False` 及当前状态，不中断 Agent。不存在时 status=missing。取消后的事件不参与后续上下文。管理接口 `POST /api/events/{id}/cancel` 使用同一实现；`POST /api/events` 的唤醒事件支持 `message_tail`、`wake_details` 与 `temporary_context`。
 
 专业团队成员每轮工具后收到一次临时进度提示，由成员用 `team_update_progress` 决定性更新；`team_tasks` 与任务页面返回 progress、progress_at、tool_rounds。仅主 Agent 经工具查询到终态结果时取消相应 pending 完成通知，并标记已知；若通知尚未入队，后续也不会再排入。网页轮询和其他成员查询不改变主 Agent 的通知状态。
 - 暂停或恢复：`invocation`、`run_id`。
@@ -325,7 +327,7 @@ state = self.cancel_wake(queued["id"])
 
 ## 7. 待确认与暂停恢复
 
-专业团队已经使用此机制，参考 `sakubot/plugins/team/confirmations.py`：
+专业团队已经使用此机制，参考 `sakubot/system/team/confirmations.py`：
 
 1. 给成员实例注册 `team_wait_confirmation` 临时工具。
 2. 工具创建 Future，持久化请求，`emit("wake", ...)` 唤醒主 Agent。
@@ -776,7 +778,7 @@ class Extension(Plugin):
 
 ## 长期记忆与语义召回
 
-先在模型管理中配置支持 OpenAI 兼容 `/embeddings` 接口的 Embedding 模型，再在记忆设置中选择。保存启用的 Embedding 模型时会检查接口并记录维度。未配置时语义记忆不可用，已有记忆保留；配置或更换模型后插件后台为已有记录建立对应索引。模型可使用 `memory_write` 保存事实、`memory_search` 语义检索；唤醒时插件将相关结果作为当前轮临时上下文注入，其他轮不会继承。主人网页或 QQ 主对话完成后，后台使用文本模型提取明确、稳定的事实，不采集密码等凭据。可关闭自动记忆。上传的 UTF-8 TXT、Markdown、可提取文字的 PDF 和 DOCX 会分块索引；扫描版 PDF 不含 OCR。
+先在模型管理中配置支持 OpenAI 兼容 `/embeddings` 接口的 Embedding 模型，再在记忆设置中选择。保存启用的 Embedding 模型时会检查接口并记录维度。未配置时语义记忆不可用，已有记忆保留；配置或更换模型后插件后台为已有记录建立对应索引。模型可使用 `memory_write` 保存事实、`memory_search` 语义检索；“自动召回记忆”默认开启，可独立关闭，开启时显示召回条数设置。自动召回在唤醒时将相关结果作为当前轮临时上下文注入，其他轮不会继承；关闭不影响主动检索。主人网页或 QQ 主对话完成后，后台使用文本模型提取明确、稳定的事实，不采集密码等凭据。可关闭自动记忆。上传的 UTF-8 TXT、Markdown、可提取文字的 PDF 和 DOCX 会分块索引；扫描版 PDF 不含 OCR。
 
 文档上传使用 `PUT /api/extensions/memory/document?name=<编码后的文件名>`，请求体为原始文件字节（`application/octet-stream`）。UTF-8 文本支持 BOM。文件暂存到磁盘，提取后的文本分批向量化，所有片段成功后一次提交，返回 `{name, chunks}`。导入使用实际存储空间和向量供应商资源。
 
@@ -837,7 +839,7 @@ QQ 的 `main_sessions` 为 `{type: "group" | "private", number: "数字号码"}`
 
 ### 对话源信任
 
-每个已声明源默认 `trusted=false`，信任独立于在线状态，存于框架 KV `conversation.source_trust`。管理端来源表的开关即时生效。`message_sources` 返回 `trusted`；`message_set_source_trust(source_id, trusted)` 只允许主智能体在可信实际输入的唤醒中调用，执行时再次检查。网页管理端为已认证的可信控制入口。输出路由切换不授予信任修改权；吸收不可信输入会使该轮永久失去信任管理权；源撤销信任也立即撤销工具调用资格。插件创建的新源不得自动授予信任。
+每个已声明源默认 `trusted=false`，信任独立于在线状态，存于框架配置 `conversation_source_trust`。升级时从旧 KV 导入。管理端来源表的开关即时生效。`message_sources` 返回 `trusted`；`message_set_source_trust(source_id, trusted)` 只允许主智能体在可信实际输入的唤醒中调用，执行时再次检查。网页管理端为已认证的可信控制入口。输出路由切换不授予信任修改权；吸收不可信输入会使该轮永久失去信任管理权；源撤销信任也立即撤销工具调用资格。插件创建的新源不得自动授予信任。
 
 `receive_main` 在接收时快照来源信任，运行时还检查当前信任。升级前无快照的外部消息按不可信处理。每个不可信来源消息在模型请求中附加 `source_risk_warning` 临时系统消息，不进入持久历史；模板是 `conversation.untrusted_source_template`。变量 `source.id/name/trusted` 对应实际输入而非当前响应源；空渲染或错误回退默认风险警告。
 
@@ -899,6 +901,8 @@ reply_context用于本轮临时位置与关联资料，不作为普通事件正�
 
 ## 日历与日程
 
+「定时任务 → 安排」管理内建[安排事件源](arrangements.md)，以统一随机轮询和状态条件筛选，每轮按权重抽选一个，并通过 `arrangements.triggered.*` 连接现有事件绑定。Agent 用 `arrangement_manage` 和 `arrangement_config` 管理；安排本身不配置执行动作。
+
 插件通过 `self.calendars` 访问共享日历服务，通过 `self.calendar_provider(...)` 声明订阅提供者。参见 [日历与日程](calendar.md) 的对象、资料引用、周期、提供者和事件协议。
 
 ## 系统状态
@@ -938,3 +942,7 @@ MCP 是框架内置客户端，通过插件页的 MCP 标签页管理，不依�
 `open_transport()` 旧工厂继续可用。需要报告诊断时可声明 `open_transport(*, diagnostics=None)`，框架在声明时检查是否接受该关键字，每次连接只调用一次工厂。`diagnostics` 属于当次连接，可调用 `set_phase(name)`（`ssh_connect/platform_detect/process_start/http_tunnel/mcp_initialize`）、`feed_stderr(bytes, final=False)`、`set_exit_code(code)`；关闭时先收齐 stderr，再调用 `feed_stderr(b'', final=True)`。配置凭据先用 `add_secrets(values)` 注册脱敏。不要跨连接复用诊断对象，不将诊断混入 MCP stdout。框架返回阶段、截止时间和最近 200 行 `stderr_tail`；直到完整工具发现和注册完成后才发布就绪状态。
 
 技能脚本与工具按需展示的完整契约见 [技能执行与检索](skill-execution.md)。现有 `main(ctx,event,tools)` 自动化入口继续用于持久注册与事件绑定；技能脚本提供普通具名 Python 函数，通过 skill_tool 调用，保留调用者身份，不使用自动化 tools 字典。
+
+## 规划触发源与快捷执行器
+
+安排和定时源通过既有事件总线发布具名事件，管理工具支持一次保存源与绑定。源窗口复用事件绑定和执行器组件，保留通配绑定的独立作用范围。script_binding的编辑和删除携带查询所得绑定expected_version。API、Agent工具和原生页面共享验证与事务边界；不要从快捷配置绕过调用者授权。详见[定时事件源](timers.md)。

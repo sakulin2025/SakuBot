@@ -1,4 +1,5 @@
 import type { PluginPage } from './types'
+import { systemPages } from './system-pages'
 export interface NavItem {
   path: string
   label: string
@@ -28,9 +29,16 @@ export function buildNavigation(pages: PluginPage[]): NavGroup[] {
       items: [
         ['model', '模型', 'model'],
         ['agents', '智能体', 'persona'],
-        ['plugins', '插件与技能', 'plugins'],
-        ['settings', '运行设置', 'settings'],
+        ['plugins', '插件与工具', 'plugins'],
+        ['settings', '设置', 'settings'],
       ].map(([path, label, icon], order) => ({ path: '/' + path, label: label!, icon: icon!, order })),
+    },
+    {
+      label: '系统功能',
+      order: 30,
+      items: systemPages.map((page, order) => ({
+        path: page.path, label: page.label, icon: page.icon, order, routeName: 'system:' + page.id,
+      })),
     },
   ]
   for (const page of pages) {

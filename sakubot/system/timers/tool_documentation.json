@@ -1,0 +1,47 @@
+{
+  "schedule_manage": {
+    "returns": "list/status无id返回Timer[]，get/status有id/save返回Timer；delete返回{deleted,deleted_bindings}；history返回{items,next_before}。Timer含id、data、整数version、next_at(number|null)、completed、error、event_source、bindings、wildcard_bindings、binding_count。data含name/enabled/timing/interval_seconds/daily_time/at/timezone。History项含id/source_id/at/payload/delivery_status/attempts/retry_at/error，payload含timer_id/name/timing/timezone/scheduled_at/observed_at，时间为Unix秒。投递状态pending/delivered。一次性完成保留enabled设置、completed=true，不因修改绑定再次触发。bindings 为可选变更数组，先校验再与源同事务保存。action=save/delete默认save；新增省略id，编辑/解绑须id与绑定字符串expected_version。未提及绑定保留；空数组不清空。wake必填target_kind和prompt；script必填target_kind、真实script_id、params。name省略自动命名。源查询返回bindings、wildcard_bindings、binding_count，各绑定含version；通配绑定须前往通用绑定管理修改。",
+    "actions": {
+      "list": {
+        "parameters": {},
+        "returns": "Timer[]。"
+      },
+      "get": {
+        "parameters": {
+          "id": "真实定时源ID，必填"
+        },
+        "returns": "Timer。"
+      },
+      "status": {
+        "parameters": {
+          "id": "可选"
+        },
+        "returns": "单个Timer或Timer[]。"
+      },
+      "save": {
+        "parameters": {
+          "id": "新建省略，更新必填",
+          "definition": "部分更新{name,enabled,timing:once|interval|daily,interval_seconds,daily_time,at,timezone}。新建必填name，默认interval/300秒；daily须HH:MM，once须含时区ISO8601。",
+          "expected_version": "更新必填，最近查询的源整数version",
+          "bindings": "bindings 为可选变更数组，先校验再与源同事务保存。action=save/delete默认save；新增省略id，编辑/解绑须id与绑定字符串expected_version。未提及绑定保留；空数组不清空。wake必填target_kind和prompt；script必填target_kind、真实script_id、params。name省略自动命名。源查询返回bindings、wildcard_bindings、binding_count，各绑定含version；通配绑定须前往通用绑定管理修改。"
+        },
+        "returns": "保存后的Timer。"
+      },
+      "delete": {
+        "parameters": {
+          "id": "必填",
+          "expected_version": "必填"
+        },
+        "returns": "{deleted,deleted_bindings}。"
+      },
+      "history": {
+        "parameters": {
+          "id": "可选",
+          "limit": "1～200，默认50",
+          "before": "上页next_before"
+        },
+        "returns": "{items,next_before:number|null}，按生成时间倒序。"
+      }
+    }
+  }
+}

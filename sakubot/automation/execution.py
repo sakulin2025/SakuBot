@@ -138,6 +138,7 @@ class Executor:
             if op=='wake':
                 return await self.runtime.emit('wake', 'scripts', content, target='main',
                     wake_details=packet.get('wake_details', ''),
+                    message_tail=packet.get('message_tail'),
                     send_result_to_source=packet.get('send_result_to_source', True),
                     meta={'script_id': row['script_id'], 'script_run_id': row['id'],
                           'script_chain': payload.get('chain', []), 'script_data': packet.get('data'),

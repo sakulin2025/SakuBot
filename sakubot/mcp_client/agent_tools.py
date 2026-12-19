@@ -80,7 +80,7 @@ def register(service):
             for item in items[offset:offset + limit]]}
 
     from sakubot.tool_leases import lifetime_schema
-    registry.add(Tool('mcp_tools', '按 MCP 服务器分页查看工具目录，或 action=load 整组加载该服务器当前授权的工具，lifetime 与 tool_load 相同。常规发现优先 tool_search(type="mcp")、tool_load(type="mcp",id=...)。加载不执行工具，下一次模型请求后调用。',
+    registry.add(Tool('mcp_tools', '按 MCP 服务器分页查看工具目录，或 action=load 将当前授权的工具定义整组提供给后续模型请求，lifetime 与 tool_load 相同。常规发现优先 tool_search(type="mcp")、tool_load(type="mcp",id=...)。加载只控制定义呈现，不执行或授权工具；已知名称和参数可直接调用，不必先加载。',
         object_schema({'action': {'type': 'string', 'enum': ['list', 'load']}, 'server_id': {'type': 'string'},
                        'query': {'type': 'string'}, 'offset': {'type': 'integer', 'minimum': 0},
                        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}, 'lifetime': lifetime_schema()}), tools, plugin_id='mcp', audience='main'))

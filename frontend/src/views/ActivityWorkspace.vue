@@ -23,7 +23,7 @@ const tab = computed({
 <template>
   <div>
     <SPageHeader title="活动中心" />
-    <STabs v-model="tab" :items="tabs">
+    <STabs v-model="tab" :items="tabs" variant="segmented" sticky>
       <Transition name="s-page" mode="out-in">
         <div :key="tab" class="workspace-body">
           <EventsView v-if="tab === 'events'" embedded />

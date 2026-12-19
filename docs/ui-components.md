@@ -54,7 +54,7 @@ async function save() {
 | `SForm` | `model`、`rules`、`disabled` | 校验成功后触发 submit；暴露 validate/resetValidation/element |
 | `SFormItem` | `label`、`for`、`prop`、`error`、`required` | label / 默认插槽；显示表单校验错误 |
 | `SPageHeader` | `title`、`count` | 默认插槽为右侧操作 |
-| `STabs` | 字符串 `v-model`、`items=[{value,label,count,disabled}]` | `change(string)`；默认插槽提供 active |
+| `STabs` | 字符串 `v-model`、`items=[{value,label,count,disabled,separatorBefore}]`、`variant="segmented"`、`sticky` | `change(string)`；默认插槽提供 active；`separatorBefore` 在该页签前显示竖线和间隔 |
 | `STable` | `rows`、`columns=[{key,label,sortable}]`、`rowKey=id`、`loading`、`emptyText` | row / cell-字段名 插槽；sort-change；也支持直接放 thead/tbody |
 | `SDialog` | `open`、`title`、`wide` | close；默认 / footer 插槽 |
 | `STag` | `status`、`label` | 状态标签 |

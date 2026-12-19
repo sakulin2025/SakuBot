@@ -139,6 +139,40 @@ export interface RequestMessageSource {
   event_id?: number
   source?: string
 }
+export interface WakeDetailMessage {
+  index: number
+  message: unknown
+  source: RequestMessageSource
+  tail?: MessageTailDecision | null
+}
+export interface MessageTailField {
+  key: string
+  label: string
+  value: string | null
+  identity?: string
+  status: 'sent' | 'unchanged' | 'missing'
+  reason: 'added' | 'changed' | 'unchanged' | 'missing' | 'restored'
+}
+export interface MessageTailDecision {
+  baseline: string | null
+  restored?: boolean
+  categories: {
+    name: string
+    source: string
+    status: 'sent' | 'partial' | 'unchanged' | 'missing'
+    reason?: string
+    fields: MessageTailField[]
+  }[]
+}
+export interface WakeDetail {
+  id: string
+  status: string
+  error: string
+  step: number | null
+  request_state: 'recorded' | 'not_submitted' | 'unavailable'
+  messages: WakeDetailMessage[]
+  injections: WakeDetailMessage[]
+}
 export interface Memory {
   key: string
   text: string

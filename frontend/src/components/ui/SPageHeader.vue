@@ -9,7 +9,7 @@ defineProps<{ title: string; count?: number; floating?: boolean }>()
 </template>
 
 <style>
-.floating-actions { position: fixed; right: 28px; bottom: 24px; z-index: 20; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: calc(100vw - 32px); padding: 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--palette-bg-ffffffdb); box-shadow: 0 8px 30px var(--palette-shadow-30254b26); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.floating-actions { position: fixed; right: 28px; bottom: 24px; z-index: 20; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: calc(100vw - 32px); padding: 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-glass); box-shadow: 0 8px 30px var(--focus-ring); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 @media (max-width: 700px) { .floating-actions { right: 12px; bottom: 12px; } }
 .page-heading {
   display: flex;
@@ -32,7 +32,7 @@ defineProps<{ title: string; count?: number; floating?: boolean }>()
   top: 0;
   left: 0;
   font-size: 10px;
-  color: var(--palette-text-989faf);
+  color: var(--muted);
   font-weight: 500;
 }
 .heading-count {
@@ -42,9 +42,9 @@ defineProps<{ title: string; count?: number; floating?: boolean }>()
   justify-content: center;
   min-width: 23px;
   height: 23px;
-  background: var(--palette-bg-e9ecf2);
-  border: 1px solid var(--palette-border-e1e5ed);
-  color: var(--palette-text-7b8495);
+  background: var(--surface-alt);
+  border: 1px solid var(--accent-border);
+  color: var(--muted);
   border-radius: 6px;
   margin-top: 2px;
 }
@@ -72,7 +72,7 @@ defineProps<{ title: string; count?: number; floating?: boolean }>()
 }
 .heading-count {
   border-radius: 8px;
-  background: var(--palette-bg-eeeaf9);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
@@ -94,5 +94,4 @@ defineProps<{ title: string; count?: number; floating?: boolean }>()
   }
 }
 
-html[data-theme="dark"] .floating-actions { background: var(--palette-dark-bg-292633e8); border-color: var(--border); box-shadow: 0 8px 30px var(--palette-dark-shadow-00000077); }
 </style>

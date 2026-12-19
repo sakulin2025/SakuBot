@@ -1,4 +1,4 @@
-"""Agent-scoped tool-group loading; absolute deadlines never renew on use."""
+"""Agent-scoped tool-definition presentation; deadlines never restrict execution."""
 import time
 from datetime import datetime, timedelta
 
@@ -10,7 +10,7 @@ DURATIONS = {'30m': 1800, '1h': 3600, '2h': 7200}
 
 def lifetime_schema():
     return {'type': 'string', 'enum': list(LIFETIMES), 'default': 'wake',
-            'description': '有效期：wake 当前完整唤醒轮结束；30m/1h/2h 从加载成功计时；today 到下一次北京时间零点。重复加载覆盖，不因使用续期。'}
+            'description': '工具定义呈现期限：wake 当前完整唤醒轮结束；30m/1h/2h 从加载成功计时；today 到下一次北京时间零点。重复加载覆盖，不因使用续期；不限制已知工具按当前权限执行。'}
 
 
 class ToolLeases:

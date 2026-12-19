@@ -13,8 +13,8 @@ const tab = computed({
 })
 </script>
 <template>
-  <SPageHeader title="插件与技能" />
-  <STabs v-model="tab" :items="tabs">
+  <SPageHeader title="插件与工具" />
+  <STabs v-model="tab" :items="tabs" variant="segmented" sticky>
     <Transition name="s-page" mode="out-in">
       <div :key="tab">
         <PluginsView v-if="tab === 'plugins'" />

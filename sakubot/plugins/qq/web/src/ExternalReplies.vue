@@ -515,7 +515,7 @@ onMounted(load);
 <style scoped>
 .trigger-accordion { display:grid;gap:10px; }
 .trigger-item { border:1px solid var(--border);border-radius:11px;background:var(--surface);overflow:hidden;transition:border-color .2s,opacity .2s; }
-.trigger-item:has(.trigger-expand.open) { border-color:var(--palette-border-cfc7ee); }
+.trigger-item:has(.trigger-expand.open) { border-color:var(--accent-border); }
 .trigger-item.disabled { opacity:.55; }
 .trigger-header { display:flex;align-items:center;gap:10px;padding:13px 15px;cursor:pointer;font-weight:550; }
 .trigger-item.disabled .trigger-header { cursor:not-allowed; }

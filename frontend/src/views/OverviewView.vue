@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import { useConsole } from '../stores/console'
 import UiIcon from '../components/UiIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
 const store = useConsole()
+const setupExpanded = ref(!store.ready)
+watch(() => store.ready, (ready) => {
+  setupExpanded.value = !ready
+})
 const steps = computed(() => [
   {
     key: 'model',
@@ -45,49 +49,67 @@ function openCompression() {
 </script>
 <template>
   <div class="overview">
-  <section class="setup-panel">
+  <section class="setup-panel" :class="{ 'is-collapsed': !setupExpanded }">
     <div class="setup-header">
       <div class="section-heading">
         <span class="section-icon"><UiIcon name="dashboard" :size="19" /></span>
-        <h2>初始化</h2>
-        <span class="completion-count">
+        <h2>{{ setupExpanded ? '初始化' : (store.ready ? '初始化已完成' : '初始化未完成') }}</h2>
+        <span v-if="setupExpanded" class="completion-count">
           {{ store.completed }}
           <span>/ {{ store.requiredSteps.length }}</span>
         </span>
       </div>
-      <RouterLink v-if="next" :to="next.path" class="button primary compact">
-        继续配置
-        <UiIcon name="arrow" :size="15" />
-      </RouterLink>
-      <UiBadge v-else status="done" label="配置完成" />
+      <div class="setup-header-actions">
+        <template v-if="setupExpanded">
+          <RouterLink v-if="next" :to="next.path" class="button primary compact">
+            继续配置
+            <UiIcon name="arrow" :size="15" />
+          </RouterLink>
+          <UiBadge v-else status="done" label="配置完成" />
+        </template>
+        <button
+          class="setup-toggle"
+          type="button"
+          :aria-expanded="setupExpanded"
+          :aria-label="setupExpanded ? '收起初始化面板' : '展开初始化面板'"
+          aria-controls="setup-content"
+          @click="setupExpanded = !setupExpanded"
+        >
+          <UiIcon name="right" :size="16" :class="{ expanded: setupExpanded }" />
+        </button>
+      </div>
     </div>
-    <progress
-      class="setup-progress"
-      :value="store.completed"
-      :max="store.requiredSteps.length"
-      aria-label="初始化进度"
-    ></progress>
-    <div class="setup-grid">
-      <RouterLink
-        v-for="(step, index) in steps"
-        :key="step.key"
-        :to="step.path"
-        class="setup-step"
-        :class="{ completed: complete(step.key), current: next?.key === step.key }"
-      >
-        <div class="step-top">
-          <span class="step-icon"><UiIcon :name="step.icon" :size="23" /></span>
-          <span class="step-number">
-            <UiIcon v-if="complete(step.key)" name="check" :size="16" />
-            <template v-else>0{{ index + 1 }}</template>
-          </span>
+    <div id="setup-content" class="setup-content" :inert="!setupExpanded">
+      <div class="setup-content-inner">
+        <progress
+          class="setup-progress"
+          :value="store.completed"
+          :max="store.requiredSteps.length"
+          aria-label="初始化进度"
+        ></progress>
+        <div class="setup-grid">
+          <RouterLink
+            v-for="(step, index) in steps"
+            :key="step.key"
+            :to="step.path"
+            class="setup-step"
+            :class="{ completed: complete(step.key), current: next?.key === step.key }"
+          >
+            <div class="step-top">
+              <span class="step-icon"><UiIcon :name="step.icon" :size="23" /></span>
+              <span class="step-number">
+                <UiIcon v-if="complete(step.key)" name="check" :size="16" />
+                <template v-else>0{{ index + 1 }}</template>
+              </span>
+            </div>
+            <h3>{{ step.title }}</h3>
+            <div class="step-bottom">
+              <span>{{ complete(step.key) ? '已配置' : '待配置' }}</span>
+              <UiIcon name="external" :size="17" />
+            </div>
+          </RouterLink>
         </div>
-        <h3>{{ step.title }}</h3>
-        <div class="step-bottom">
-          <span>{{ complete(step.key) ? '已配置' : '待配置' }}</span>
-          <UiIcon name="external" :size="17" />
-        </div>
-      </RouterLink>
+      </div>
     </div>
   </section>
   <div class="metric-grid">
@@ -143,6 +165,20 @@ function openCompression() {
 .overview-footer { display: flex; justify-content: center; margin-top: auto; padding-top: 48px; }
 .overview-footer a { display: inline-flex; align-items: center; gap: 9px; color: var(--muted); text-decoration: none; font-size: 12px; transition: color .2s; }
 .overview-footer a:hover { color: var(--accent); }
+.setup-panel { transition: padding .24s ease; }
+.setup-panel.is-collapsed { padding: 4px 10px; }
+.is-collapsed .setup-header h2 { margin: 0; font-size: 13px; }
+.setup-header-actions { display: flex; align-items: center; gap: 12px; }
+.setup-toggle { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.setup-toggle:hover { color: var(--accent); }
+.setup-toggle :deep(svg) { transition: transform .24s ease; }
+.setup-toggle :deep(svg.expanded) { transform: rotate(90deg); }
+.setup-content { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows .24s ease, opacity .24s ease; }
+.is-collapsed .setup-content { grid-template-rows: 0fr; opacity: 0; }
+.setup-content-inner { min-height: 0; overflow: hidden; }
 .setup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (prefers-reduced-motion: reduce) {
+  .setup-panel, .setup-content, .setup-toggle :deep(svg) { transition: none; }
+}
 @media (max-width: 700px) { .setup-grid { grid-template-columns: 1fr; } .overview { min-height: calc(100dvh - 180px); } }
 </style>

@@ -3,7 +3,7 @@ import json
 import time
 from functools import partial
 
-from .message_text import conversation_details
+from .message_text import conversation_tail
 
 
 class MainSources:
@@ -89,4 +89,4 @@ class MainSources:
         return {'message': record, 'source_label': 'QQ',
             'sender': {'id': record['sender_id'], 'name': record['sender_name'], 'nickname': nickname},
             'channel': {'id': session, 'name': channel_name},
-            'wake_details': conversation_details(record)}
+            'message_tail': conversation_tail(record)}

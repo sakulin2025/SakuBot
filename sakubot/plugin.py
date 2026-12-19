@@ -13,7 +13,7 @@ from starlette.routing import compile_path
 
 import jsonschema
 from .store import encode
-from .components import SYSTEM_ROOT, BUILTIN_ROOT, required, builtin, canonical, system_ids
+from .components import BUILTIN_ROOT, required, builtin, canonical, system_ids
 from .injections import injection
 
 PAGE_GROUPS = {
@@ -241,14 +241,14 @@ class Plugin:
     async def emit(self, kind, content, **kwargs):
         return await self.runtime.emit(kind, self.name, content, **kwargs)
 
-    async def virtual_wake(self, goal, *, agent='main', temporary_context='', wake_details=None, timeout=600, visible=False, metadata=None):
+    async def virtual_wake(self, goal, *, agent='main', temporary_context='', wake_details=None, message_tail=None, timeout=600, visible=False, metadata=None):
         """唤醒目标 Agent（默认主 Agent）的一次性临时副本：上下文快照与权限和原身一致，
         运行结束即销毁，结果不自动投递到会话。返回与 handle.wake 相同的运行结果。"""
         handle = self.runtime.agents.fork(agent, self.id, visible=visible)
         identifier = handle.id
         try:
             return await handle.wake(goal, temporary_context=temporary_context, wake_details=wake_details,
-                                     timeout=timeout, metadata=metadata)
+                                     message_tail=message_tail, timeout=timeout, metadata=metadata)
         finally:
             self.runtime.agents.remove_fork(identifier)
 
@@ -261,10 +261,11 @@ class Plugin:
     async def receive_main(self, identifier, content, **kwargs):
         return await self.runtime.conversation.receive(self.id, identifier, content, **kwargs)
 
-    async def respond_main(self, parts, *, invocation=None, response_id=None):
+    async def respond_main(self, parts, *, invocation=None, response_id=None, send_to_source=None):
         if invocation and invocation.origin != 'script':
             self.runtime.tool_access.require_main(invocation)
-        return await self.runtime.conversation.respond(parts, invocation=invocation, response_id=response_id)
+        return await self.runtime.conversation.respond(parts, invocation=invocation, response_id=response_id,
+                                                       send_to_source=send_to_source)
 
     def tool(self, name, description, parameters, handler, *, audience="all", exposure="deferred"):
         if audience not in ("all", "main"):
@@ -463,13 +464,8 @@ class Registry:
         return {identifier for identifier in self.authorized_plugin_ids(inv) if self.availability(identifier)["available"]}
 
     def _eligible_tools(self, inv, *, online=False):
-        if inv.instance:
-            inv.instance.ensure_active()
-            if not inv.instance.tools_enabled:
-                return {}
-            source = inv.instance.fork_source
-            if source and not self.runtime.agents.get(source).tools_enabled:
-                return {}
+        if not self.runtime.tool_access.enabled(inv):
+            return {}
         visible = self.visible_plugin_ids(inv) if online else self.authorized_plugin_ids(inv)
         tools = dict(self.tools)
         if inv.instance and inv.instance.active:
@@ -549,31 +545,12 @@ class Registry:
                 inv._model_tools[name] = (tool, replace(tool, parameters=self._ordered_schema(tool.parameters)))
 
     def _tool_for_call(self, name, inv):
-        if inv.origin == 'agent' and inv._model_tools is None:
-            self.model_tools(inv)
+        """Resolve execution against live authorization, independently of presentation."""
         tool = self._eligible_tools(inv).get(name)
         if tool is None:
             if inv._model_tools is not None:
                 inv._model_tools.pop(name, None)
-            raise ValueError("函数不存在或当前人格不可见")
-        if inv._model_tools is not None:
-            previous = inv._model_tools.get(name)
-            # A model response can arrive after a deadline. Check again at dispatch,
-            # including the second check after an asynchronous before-call hook.
-            self.model_tools(inv)
-            entry = inv._model_tools.get(name)
-            if self.eager_tools(inv) and (not entry or not self._unchanged_tool(tool, *entry)):
-                inv._model_tools.pop(name, None)
-                raise ValueError('工具已撤销、不可用或定义已变更，请按下一次模型请求中的函数列表调用')
-            if previous and not entry and self._unchanged_tool(tool, *previous):
-                raise ValueError('工具组有效期已结束，请重新 tool_load，并在下一次模型请求后调用')
-            if not entry or not self._unchanged_tool(tool, *entry):
-                inv._model_tools.pop(name, None)
-                raise ValueError("工具未加载、已过期或定义已变更，请重新 tool_load，并在下一次模型请求后调用")
-            snapshots = inv.metadata.get("function_snapshots")
-            if snapshots and not any(row.get("function") == entry[1].schema()["function"]
-                                     for row in snapshots[-1].get("functions", [])):
-                raise ValueError("函数尚未在最近的模型请求中提供，请在下一次模型请求后调用")
+            raise ValueError("工具未注册、已禁用或当前智能体无权调用")
         if tool.plugin_id:
             state = self.availability(tool.plugin_id)
             if not state["available"]:
@@ -617,7 +594,8 @@ class Registry:
             if inv.instance:
                 await inv.instance.dispatch("tool_call", {"run_id": inv.run_id, "phase": "before", "name": name, "arguments": args, "invocation": inv})
                 if self._tool_for_call(name, inv) is not tool:
-                    raise ValueError("函数声明已变更，请在下一次唤醒重试")
+                    raise ValueError("工具在调用前已更新，请按当前参数重试")
+                jsonschema.validate(args, tool.parameters)
             self.runtime.conversation.process('tool.started', run_id=inv.run_id, call_id=inv.call_id, agent_id=inv.agent_id, name=name, plugin_id=plugin, arguments=args)
             with self.runtime.tool_access.handler(inv, tool.plugin_id):
                 task = asyncio.create_task(tool.handler(inv, args))
@@ -775,12 +753,14 @@ class Registry:
     def installed_catalog(self):
         definitions = {}
         preinstalled = set(self.runtime.store.kv_get('preinstalled:state', {}).get('ids', []))
-        for root in (SYSTEM_ROOT, BUILTIN_ROOT, self.runtime.config.root / "plugins"):
+        for root in (BUILTIN_ROOT, self.runtime.config.root / "plugins"):
             if not root.is_dir():
                 continue
             for path in sorted(root.iterdir()):
                 name = path.name if path.is_dir() else path.stem
                 if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name):
+                    continue
+                if required(name):
                     continue
                 if path.is_dir() and not (path / "__init__.py").is_file():
                     continue
@@ -793,14 +773,14 @@ class Registry:
                     metadata = {}
                 if name in definitions:
                     continue
-                definitions[name] = {"builtin": root in (SYSTEM_ROOT, BUILTIN_ROOT), "name": name, "label": str(metadata.get("label") or name),
+                definitions[name] = {"builtin": root == BUILTIN_ROOT, "name": name, "label": str(metadata.get("label") or name),
                     "preinstalled": root == self.runtime.config.root / 'plugins' and name in preinstalled,
-                    "required": root == SYSTEM_ROOT, "version": str(metadata.get("version") or ""),
+                    "required": False, "version": str(metadata.get("version") or ""),
                     "program_path": str(path),
                     "shadowed_paths": [str(self.runtime.config.root / "plugins" / name)]
-                        if root in (SYSTEM_ROOT, BUILTIN_ROOT) and (self.runtime.config.root / "plugins" / name).exists() else [],
+                        if root == BUILTIN_ROOT and (self.runtime.config.root / "plugins" / name).exists() else [],
                     **self.availability(name), "icon": str(metadata.get("icon") or "plugins"),
-                    "selected": root == SYSTEM_ROOT or name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
+                    "selected": name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
         from .plugin_settings import declaration, configuration, missing
         for item in definitions.values():
             spec = declaration(self.runtime, item['name']) if not item['builtin'] else None

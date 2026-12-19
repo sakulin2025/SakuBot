@@ -115,7 +115,9 @@ class Control:
                 await self.runtime.emit('wake','system_control',
                     '系统管理操作已结束。用 wake_event_info 确认操作，再按需使用 system_operations 查看结果。',
                     uid='management-result:' + op['id'],
-                    wake_details='操作状态：' + {'done': '完成', 'failed': '失败', 'interrupted': '中断'}[op['status']],
+                    message_tail=[{'name': 'source', 'source': 'system_control', 'fields': [
+                        {'key': 'operation_status', 'label': '操作状态',
+                         'value': {'done': '完成', 'failed': '失败', 'interrupted': '中断'}[op['status']]}]}],
                     meta={'management_operation': op['id']},
                     send_result_to_source=op['context'].get('send_result_to_source',False))
             self.runtime.store.execute("UPDATE system_operations SET context=json_set(context,'$.notify',json('false')) WHERE id=?",(op['id'],))

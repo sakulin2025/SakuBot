@@ -21,7 +21,7 @@ class FailedRequestRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.store = Store(Path(directory.name))
         self.addCleanup(self.store.db.close)
-        settings = NS(ready=lambda: True, conversation=NS(source_change_enabled=True,
+        settings = NS(ready=lambda: True, conversation_source_trust={}, conversation=NS(source_change_enabled=True,
                       wake_insertion='same_source_boundary', same_source_priority=False))
         self.runtime = NS(store=self.store, conversation=None, current_run=None,
                           config=NS(settings=settings), live=Mock(), chat=Mock(),

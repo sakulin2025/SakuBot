@@ -16,9 +16,10 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | `control/startup_wake.py` | 独立预约和投递一次下次启动唤醒 |
 | `control/service.py` | 框架拥有的执行队列和共享管理入口 |
 | `supervisor.py` | 父进程托管工作进程，不需要 Docker socket |
-| `plugins/system_control` | 主智能体工具、Skill、管理页面 |
+| `sakubot/system/system_control` | 随系统启动的主智能体工具、Skill 和管理接口 |
+| `frontend/src/views/settings/RestartSystemAction.vue` | 「设置 → 安全与维护」中的重启入口 |
 
-管理面板与智能体使用同一套底层服务。队列和操作查询 API 不依赖插件生命周期。插件停用会取消尚未执行的智能体管理请求；正在执行的操作由核心收尾。
+控制台重启与智能体管理工具使用同一套底层服务。队列和操作查询 API 不依赖插件生命周期。插件停用会取消尚未执行的智能体管理请求；正在执行的操作由核心收尾。
 
 ## 工具
 

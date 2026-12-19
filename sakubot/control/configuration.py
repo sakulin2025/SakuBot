@@ -5,6 +5,9 @@ from pydantic import ValidationError
 from ..config import Settings
 
 
+MANAGED_SETTINGS = {'memory', 'web_search', 'conversation_source_trust', 'arrangement_schedule'}
+
+
 class Configuration:
     def __init__(self, control):
         self.control, self.runtime = control, control.runtime
@@ -17,6 +20,7 @@ class Configuration:
 
     async def _apply(self, draft):
         previous = self.runtime.config.settings
+        draft = {**draft, **{name: getattr(previous, name) for name in MANAGED_SETTINGS}}
         providers=draft.get('providers', [])
         if not isinstance(providers,list) or any(not isinstance(row,dict) for row in providers):
             raise ValueError('供应商配置须为对象列表')
@@ -80,11 +84,20 @@ class Configuration:
         return {'ok': True, 'config': self.runtime.config.public()}
 
     async def patch(self, values):
-        if not isinstance(values, dict) or set(values) - set(Settings.model_fields):
+        if not isinstance(values, dict) or set(values) - (set(Settings.model_fields) - MANAGED_SETTINGS):
             raise ValueError('配置字段无效')
         # A full snapshot is created at execution time, not when an operation is queued.
         async with self.control.lock:
             return await self._apply({**self.runtime.config.settings.model_dump(), **values})
+
+    def save_managed(self, **values):
+        # The owning service validates the change and holds the configuration lock.
+        if set(values) - MANAGED_SETTINGS:
+            raise ValueError('配置字段无效')
+        config = self.runtime.config
+        settings = config.settings.model_copy(update=values)
+        config.save(settings, require_ready=False)
+        self.runtime.model.settings = settings
 
     async def maintain(self):
         runtime = self.runtime

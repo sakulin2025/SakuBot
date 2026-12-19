@@ -30,7 +30,7 @@ def persistent_messages(messages):
         if row.get('role') not in ('user', 'assistant', 'tool') or not is_persistent(row):
             continue
         item = {key: value for key, value in row.items()
-                if not key.startswith('_') or key in ('_event_id', '_summary', '_source_notice')}
+                if not key.startswith('_') or key in ('_event_id', '_summary', '_source_notice', '_message_tail', '_message_tail_restore')}
         event_id = row.get('_context', {}).get('event_id')
         if event_id:
             item['_event_id'] = event_id
@@ -91,6 +91,14 @@ def load(runtime, exclude_event_id=0):
 
 def turn_messages(messages):
     return persistent_messages(row for row in messages if row.get('_context'))
+
+
+def save_tail_history(runtime, messages, positions):
+    """Freeze newly admitted context events at their first actual submission."""
+    for position in positions:
+        rows = persistent_messages(row for row in messages if row.get('_history_position') == position)
+        runtime.store.execute('UPDATE main_context_turns SET messages=? WHERE position=?',
+                              (encode({'active': rows}), position))
 
 
 

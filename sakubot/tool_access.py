@@ -31,6 +31,21 @@ class ToolAccess:
             return (self.runtime.current_run or {}).get('id') == invocation.run_id
         return invocation.instance is not None and invocation.instance.active_wake == invocation.run_id
 
+    def enabled(self, invocation):
+        instance = invocation.instance
+        if instance:
+            instance.ensure_active()
+            if not instance.tools_enabled:
+                return False
+            if instance.fork_source and not self.runtime.agents.get(instance.fork_source).tools_enabled:
+                return False
+        settings = invocation.metadata.get('_model_settings') if invocation.origin == 'agent' else None
+        if settings is not None:
+            _, model = settings.selected_model(model_id=invocation.model_id)
+            if not model or not model.capabilities.tools:
+                return False
+        return True
+
     def main_identity(self, invocation):
         if invocation is None or invocation.origin != 'agent':
             return False

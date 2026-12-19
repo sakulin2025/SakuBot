@@ -152,7 +152,8 @@ def register_chat_api(app, authorize, runtime, config):
         data = await request.json()
         if not isinstance(data, dict) or set(data) != {'source_id', 'trusted'}:
             raise ValueError('信任设置无效')
-        runtime.conversation.set_trust(data['source_id'], data['trusted'])
+        async with runtime.control.lock:
+            runtime.conversation.set_trust(data['source_id'], data['trusted'])
         return runtime.conversation.catalog()
 
     @app.put('/api/conversation-sources/current', dependencies=[Depends(authorize)])

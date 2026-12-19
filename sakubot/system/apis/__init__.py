@@ -1,5 +1,4 @@
 """System endpoint discovery and management; credentials stay console-only."""
-from pathlib import Path
 from sakubot.plugin import Plugin, object_schema, text
 from sakubot.apis.catalog import METHODS
 
@@ -16,7 +15,6 @@ class Extension(Plugin):
     name = 'apis'
 
     def setup(self):
-        self.page('manage', 'API 服务', Path(__file__).parent / 'web/dist', icon='code', group_id='system', order=5)
         self.trigger_source('request.*', 'API 请求', event_schema=EVENT,
             id_description='apis.request.<端点ID>；用 api_endpoint 创建并取得稳定 source，再用 script_binding 或 event_listen 连接。')
         values = object_schema({

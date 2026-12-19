@@ -46,6 +46,14 @@ allowed_agents/tools 支持逐行 ID/原始工具名字符串或字符串数组�
 
 连接和工具调用期间持续保留最近 200 行 `stderr_tail`，处理 UTF-8、UTF-16/BOM、CRLF 及 PowerShell CLIXML，stdout 始终只用于 MCP 协议。失败的 `error` 包含阶段、原始原因、进程退出码（如已知）及 stderr；`hint` 提供已识别问题的处理路径。stderr 是整个 source 进程的输出，并发调用时不能据此断言某一行属于哪个调用。诊断只在授权查询及工具结果中提供，配置中的环境变量与请求头值会脱敏，不将原始 stderr 写入系统日志。失败调用不会自动重放。
 
+## 文件传输
+
+`ssh_file` 通过现有 SSH 会话传输完整文件。上传提供共享工作空间的相对路径 `local_path` 和远端 `path`。下载提供远端 `path`，完成后返回 `workspace_path` 和 `artifact`。
+
+工具默认等 5 秒，仍在传输时会返回任务 ID 并在后台继续。使用同一组 `session_id` 和 `transfer_id` 调用 `transfer_status` 查看已传字节、总字节和百分比，或在「SSH 设备 → 文件传输」查看进度。`wait_seconds` 支持 0–30 秒。
+
+会话的 `timeout` 用于等待每次 SFTP 响应，默认 60 秒。传输持续推进时没有总时限。同一会话的终端和文件操作仍然串行。可用 `transfer_cancel` 停止任务。上传中断后应检查远端目标文件。任务记录保留在当前插件实例中。
+
 ## GUI 程序的两个常见问题
 
 ### macOS TCC 归属

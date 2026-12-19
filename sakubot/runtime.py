@@ -234,7 +234,7 @@ class Runtime:
         return target
 
     async def emit(self, kind, source, content, *, actor="", label="", target="", meta=None,
-                   uid=None, priority=20, expires=0, include_context=False, temporary_context="", send_result_to_source=True, insertion='queue', wake_details=None):
+                   uid=None, priority=20, expires=0, include_context=False, temporary_context="", send_result_to_source=True, insertion='queue', wake_details=None, message_tail=None):
         if kind not in ("context", "wake", "notify"):
             raise ValueError("事件类型仅支持 context / wake / notify")
         if not isinstance(content, str) or len(content) > 200000:
@@ -247,6 +247,12 @@ class Runtime:
             raise ValueError('唤醒插入模式无效')
         if wake_details is not None and kind != 'wake':
             raise ValueError('附加资料仅用于 wake')
+        from .message_tail import normalize as normalize_tail
+        meta = dict(meta or {})
+        saved_tail = meta.pop('message_tail', None)
+        tail = normalize_tail(saved_tail if message_tail is None else message_tail)
+        if tail:
+            meta['message_tail'] = tail
         if kind == 'wake':
             from .wake_content import details_text
             meta = dict(meta or {})
@@ -255,6 +261,8 @@ class Runtime:
                 meta['wake_details'] = extra
             else:
                 meta.pop('wake_details', None)
+        from .message_tail import categories as tail_categories
+        tail_categories(details=meta.get('wake_details', ''), message_tail=tail, source=source)
         uid = uid or uuid.uuid4().hex
         if kind == 'notify':
             if not content.strip():
@@ -323,6 +331,7 @@ class Runtime:
         return await self.agents.get(identifier, owner).wake(goal, invocation=invocation, context=context, run_id=run_id)
 
     async def recall_for_wake(self, inv, query):
+        """Recall from the original wake text, before model-message packaging."""
         if inv.instance and not inv.instance.plugin_context_enabled:
             return
         visible = self.registry.visible_plugin_ids(inv)
@@ -405,11 +414,7 @@ class Runtime:
             await self.notify_main_source_wakes(inv, batch)
             # Share the query budget across events so later messages are represented.
             budget = max(1, 20000 // len(batch))
-            queries = []
-            for row in batch:
-                metadata = json.loads(row['meta'])
-                parts = [row['text'], metadata.get('wake_details') or ''] + [item['content'] for item in metadata.get('injected_context', []) if isinstance(item, dict) and isinstance(item.get('content'), str)]
-                queries.append(('\n'.join(parts))[:budget])
+            queries = [row['text'][:budget] for row in batch]
             inv.metadata['_recall_event_ids'] = [row['id'] for row in batch]
             try:
                 await self.recall_for_wake(inv, '\n'.join(queries)[:20000])
@@ -470,14 +475,18 @@ class Runtime:
             for value in (data.get('temporary_context'), data.get('instructions')):
                 if value:
                     messages.append(requirement(value, row['owner']))
-            from .wake_content import friendly_time, render
+            from .wake_content import friendly_time
+            from .message_tail import message as tail_message
             when = row['created']
             inv.metadata.setdefault('direct_wakes', []).append({
                 'goal': data['goal'], 'wake_details': data.get('wake_details', ''),
+                'message_tail': data.get('message_tail', []),
                 'metadata': data.get('metadata', {}), 'at': when,
             })
-            messages.append(context_row({'role': 'user', 'content': render(
-                data['goal'], when=friendly_time(when), details=data.get('wake_details', ''))}, 'wake', source=row['owner']))
+            messages.append(context_row(tail_message(
+                data['goal'], when=friendly_time(when), details=data.get('wake_details', ''),
+                message_tail=data.get('message_tail'), source=row['owner'], identifier='insertion:' + row['id']),
+                'wake', source=row['owner']))
             self.store.log('info', row['owner'], 'agent.wake.absorbed', run_id=inv.run_id,
                 data={'agent_id': inv.agent_id, 'insertion_id': row['id']})
         return len(rows)
@@ -518,9 +527,12 @@ class Runtime:
             available = self.registry.model_tools(inv) if selected and selected.capabilities.tools else []
             tools = [tool.schema() for tool in available]
             wake_context(messages, inv, self.prompt_environment(inv))
+            from . import message_tail as tails
+            tails.prepare(messages)
             await self.compression.compact(messages, inv, tools, request_tail=inv.temporary_next)
             await self.prepare_wake_batch(messages, inv)
             wake_context(messages, inv, self.prompt_environment(inv))
+            tails.prepare(messages)
             available = self.registry.model_tools(inv) if selected and selected.capabilities.tools else []
             tools = [tool.schema() for tool in available]
             one_shot = [transient_row(row, scope='request') for row in ordered(inv.temporary_next)]
@@ -544,6 +556,10 @@ class Runtime:
 
             def capture_request(payload):
                 nonlocal request_captured
+                positions = tails.freeze(request_messages)
+                if inv.agent_id == 'main' and positions:
+                    from .main_context import save_tail_history
+                    save_tail_history(self, messages, positions)
                 self.metrics.request(inv,payload)
                 if inv.agent_id == 'main':
                     for event_id in [inv.metadata.get('_main_event_id'), *inv.metadata.get('absorbed_events', [])]:
@@ -561,7 +577,8 @@ class Runtime:
                     trace_context(inv, request_messages, step + 1)
                 inv.metadata.setdefault('api_requests', []).append({'step': step + 1, 'at': time.time(),
                     'attempt': inv.metadata.get('_request_attempt', 0), 'body': copy.deepcopy(payload),
-                    'message_sources': message_sources, 'prefix': prefix})
+                    'message_sources': message_sources,
+                    'message_tails': [tails.describe(row) for row in request_messages], 'prefix': prefix})
                 self.save_trace(inv, messages, usage)
                 request_captured = True
             inv.metadata['retry_checkpoint']={'failed':False,'temporary_context':copy.deepcopy(inv.temporary_context),
@@ -805,7 +822,7 @@ class Runtime:
                 "agent_states": {key:{"busy":value.busy,"resetting":value.resetting} for key,value in self.agents.instances.items()},
                 "plugin_states":availability,
                 "queue": self.store.rows("SELECT status,count(*) AS count FROM events WHERE kind='wake' GROUP BY status"),
-                "plugins": [{"name": plugin.id} for plugin in self.registry.plugins],
+                "plugins": [{"name": plugin.id} for plugin in self.registry.plugins if not required(plugin.id)],
                 "tools": [{"name": tool.name, "description": tool.description, "plugin_id": tool.plugin_id} for tool in self.registry.tools.values() if availability.get(tool.plugin_id,{}).get("available")]}
 
     def function_catalog(self, agent_id="main"):

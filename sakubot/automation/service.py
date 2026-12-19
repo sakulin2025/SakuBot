@@ -16,6 +16,7 @@ from .context import current_chain
 from .events import TriggerQueueFull, validate_event
 from .execution import Executor
 from . import wake
+from .bindings import version as binding_version, check_version as check_binding_version
 
 
 class Scripts:
@@ -93,20 +94,25 @@ class Scripts:
                     reason = '脚本触发已停用'
             except Exception:
                 eligible, reason = False, '参数或脚本已变化，请重新保存绑定'
-            result.append({**row,'available':available and eligible,'eligible':eligible,'declared':bool(source),'reason':reason})
+            result.append({**row,'version':binding_version(row),'available':available and eligible,'eligible':eligible,'declared':bool(source),'reason':reason})
         return result
 
     def trigger_consumers(self):
         """All live event demand, including expiring watches without script bindings."""
         return [*self.bindings(),*self.listeners.consumers()]
 
-    def save_binding(self, data):
+    def prepare_binding(self, data, *, require_version=False):
         if not isinstance(data, dict):
             raise ValueError('绑定格式无效')
         key = identifier(data.get('id') or uuid.uuid4().hex[:12])
         old = self.runtime.store.one('SELECT data FROM automation_bindings WHERE id=?', (key,))
         old = json.loads(old['data']) if old else {}
+        if require_version and data.get('id') and not old:
+            raise ValueError('绑定不存在，请重新读取')
+        if old and (require_version or 'expected_version' in data):
+            check_binding_version(old, data.get('expected_version'))
         value = {**old, **data, 'id':key}
+        value.pop('expected_version', None)
         value.setdefault('target_kind', 'script')
         if value['target_kind'] not in ('script', 'wake'):
             raise ValueError('绑定目标仅支持 script / wake')
@@ -118,7 +124,7 @@ class Scripts:
         if not isinstance(value.get('source'),str) or not re.fullmatch(r'[A-Za-z0-9_.*:-]{1,512}',value['source']):
             raise ValueError('来源 ID 无效')
         source = self.sources.resolve(value['source'])
-        value.setdefault('name', (script['name'] if script else '唤醒主智能体') + ' · ' + (source['name'] if source else value['source']))
+        value.setdefault('name', ((script['name'] if script else '唤醒主智能体') + ' · ' + (source['name'] if source else value['source']))[:100])
         value.setdefault('enabled', True)
         value.setdefault('source_params', {})
         value.setdefault('params', {})
@@ -141,11 +147,17 @@ class Scripts:
         if validator:
             validator(value['source_params'])
         value['updated'] = time.time()
-        self.runtime.store.execute('INSERT OR REPLACE INTO automation_bindings VALUES (?,?)', (key, encode(value)))
+        value['version'] = binding_version(value)
+        return value
+
+    def save_binding(self, data, *, require_version=False):
+        value = self.prepare_binding(data, require_version=require_version)
+        with self.runtime.store.db:
+            self.runtime.store.db.execute('INSERT OR REPLACE INTO automation_bindings VALUES (?,?)', (value['id'], encode(value)))
         self.spawn(self.sources.reconcile())
         return value
 
-    def delete(self, kind, key, confirm=False):
+    def delete(self, kind, key, confirm=False, *, expected_version=None, require_version=False):
         identifier(key)
         if confirm is not True:
             raise ValueError('请确认删除')
@@ -162,8 +174,12 @@ class Scripts:
             # Keep revisions and private state for audit; deletion removes registration only.
             self.runtime.store.execute('DELETE FROM automation_scripts WHERE id=?', (key,))
         elif kind == 'binding':
-            self.runtime.store.execute('DELETE FROM automation_bindings WHERE id=?', (key,))
-            self.runtime.store.execute("UPDATE automation_runs SET status='cancelled',finished=?,error='触发绑定已删除' WHERE binding_id=? AND status='queued'",(time.time(),key))
+            from .bindings import apply
+            if require_version or expected_version is not None:
+                row = self.runtime.store.one('SELECT data FROM automation_bindings WHERE id=?', (key,))
+                check_binding_version(json.loads(row['data']) if row else None, expected_version)
+            with self.runtime.store.db:
+                apply(self.runtime.store.db, [('delete', key)])
             self.spawn(self.sources.reconcile())
         else:
             raise ValueError('删除类型无效')

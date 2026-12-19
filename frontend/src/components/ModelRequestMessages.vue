@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { RequestMessageSource } from '../types'
+import type { MessageTailDecision, RequestMessageSource } from '../types'
 import StructuredValue from './StructuredValue.vue'
+import MessageTailDetails from './MessageTailDetails.vue'
 
 const props = defineProps<{
   messages: unknown[]
   sources?: RequestMessageSource[]
+  tails?: (MessageTailDecision | null | undefined)[]
+  messagePositions?: number[]
   sendOrder?: boolean
 }>()
 const expanded = ref(false)
@@ -57,7 +60,7 @@ const sourceLabel = (source?: RequestMessageSource) => source?.kind ? sourceLabe
           <span class="subtle" :title="sources?.[position]?.source">{{ sourceLabel(sources?.[position]) }}</span>
           <span v-if="sources?.[position]?.event_id != null" class="subtle">事件 #{{ sources?.[position]?.event_id }}</span>
         </div>
-        <span class="subtle">#{{ position + 1 }}</span>
+        <span class="subtle">#{{ (messagePositions?.[position] ?? position) + 1 }}</span>
       </div>
       <StructuredValue :value="details" />
       <div v-if="parts?.length" class="message-parts">
@@ -73,6 +76,7 @@ const sourceLabel = (source?: RequestMessageSource) => source?.kind ? sourceLabe
           <StructuredValue v-else :value="part.value" />
         </div>
       </div>
+      <MessageTailDetails v-if="tails?.[position] || sources?.[position]?.kind === 'wake'" :tail="tails?.[position]" />
     </article>
     <SButton v-if="!sendOrder && messages.length > 10" class="button" @click="expanded = !expanded">
       {{ expanded ? '收起' : `显示全部 ${messages.length} 条` }}

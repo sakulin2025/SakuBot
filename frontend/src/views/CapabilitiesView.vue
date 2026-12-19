@@ -19,7 +19,7 @@ const tabs = [
 <template>
   <div>
     <SPageHeader title="能力" />
-    <STabs v-model="tab" :items="tabs">
+    <STabs v-model="tab" :items="tabs" variant="segmented" sticky>
       <Transition name="s-page" mode="out-in">
         <div :key="tab">
           <FunctionsView v-if="tab === 'functions'" embedded />

@@ -72,6 +72,10 @@ def projection(messages):
     result=[]
     for row in messages:
         prepared={key:copy.deepcopy(value) for key,value in row.items() if key in ('role','content','tool_calls','tool_call_id','name','_event_id')}
+        if row.get('_message_tail'):
+            from .message_tail import render_sections
+            tail = row['_message_tail']
+            prepared['content'] = '\n\n'.join(filter(None, (tail['body'], render_sections(tail['categories']))))
         content=prepared.get('content')
         if isinstance(content,str) and len(content)>8000:
             prepared['content']=content[:5000]+'\n[长内容省略，完整原文保存在该归档；需要细节用context_archive读取]\n'+content[-2000:]

@@ -16,14 +16,7 @@ class SkillFunction:
 
 
 def enabled(runtime, invocation):
-    instance = invocation.instance
-    if instance:
-        instance.ensure_active()
-        if not instance.tools_enabled:
-            return False
-        if instance.fork_source and not runtime.agents.get(instance.fork_source).tools_enabled:
-            return False
-    return True
+    return runtime.tool_access.enabled(invocation)
 
 
 def register(service, owner, skill, name, description, parameters, handler, *, audience='all'):

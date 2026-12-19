@@ -4,6 +4,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from sakubot.prompt_text import fields, line
+from sakubot.message_tail import section
 
 
 ZONE = ZoneInfo('Asia/Shanghai')
@@ -39,6 +40,15 @@ def conversation_details(message, *, external=False):
         ('会话', 'QQ ' + ('外部' if external else '') + ('群聊' if group else '私聊')),
         ('发送者', sender_display(message)),
     ])
+
+
+def conversation_tail(message, *, external=False):
+    group = str(message['session_id']).lower().startswith('group:')
+    return [section('source', [
+        ('session', '会话', 'QQ ' + ('外部' if external else '') + ('群聊' if group else '私聊')),
+        ('sender', '发送者', sender_display(message)),
+    ], source='qq', identities={'session': str(message['session_id']).lower(),
+                                'sender': message['sender_id']})]
 
 
 def format_messages(messages):

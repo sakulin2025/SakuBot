@@ -1,4 +1,3 @@
-from pathlib import Path
 from sakubot.plugin import Plugin,object_schema,text
 
 class Extension(Plugin):
@@ -20,7 +19,6 @@ class Extension(Plugin):
         }), id_description='states.changed.<插件ID>.<状态名>，值或有效性改变才触发；相同值续期不触发')
         self.skill_function(self.manage,name='system_state', skill='system-state', tool_exposure='internal')
         self.api('catalog',self.catalog)
-        self.page('manage','系统状态',Path(__file__).parent/'web/dist',icon='activity',group_id='system',order=4)
     async def start(self):self.background(self.runtime.states.loop(self))
     async def catalog(self,request):return {'items':self.runtime.states.list()}
     async def manage(self,action:str='list',id:str='',value=None,expected_version:int=None,definition:dict=None):
