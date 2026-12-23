@@ -4,6 +4,8 @@ import sqlite3
 import time
 import uuid
 
+from .components import RETIRED
+
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -65,8 +67,10 @@ class Store:
             self.db.execute("ALTER TABLE main_context_turns ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
         if "summary" not in {row["name"] for row in self.db.execute("PRAGMA table_info(runs)")}:
             self.db.execute("ALTER TABLE runs ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
-        if "resolution" not in {row["name"] for row in self.db.execute("PRAGMA table_info(tool_calls)")}:
-            self.db.execute("ALTER TABLE tool_calls ADD COLUMN resolution TEXT NOT NULL DEFAULT '{}'")
+        columns = {row["name"] for row in self.db.execute("PRAGMA table_info(tool_calls)")}
+        for column in ("resolution", "display"):
+            if column not in columns:
+                self.db.execute(f"ALTER TABLE tool_calls ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'")
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS main_context_position ON main_context_turns(position) WHERE position>0")
         self.db.execute("CREATE INDEX IF NOT EXISTS main_context_run ON main_context_turns(run_id) WHERE run_id!=''")
         self.db.execute("CREATE INDEX IF NOT EXISTS main_context_response ON main_context_turns(response_id) WHERE response_id!=''")
@@ -79,6 +83,10 @@ class Store:
                    OR json_extract(meta,'$.insertion_run_id') IS NOT NULL
                    OR json_extract(meta,'$.absorbed_run_id') IS NOT NULL)
               AND coalesce(json_extract(meta,'$.wake_submitted'),0)=0""")
+        self.db.executemany("""UPDATE events
+            SET status='cancelled', error='来源功能已移除',
+                meta=json_set(meta,'$.exclude_context',json('true'))
+            WHERE source=? AND kind='wake' AND status='pending'""", ((source,) for source in sorted(RETIRED)))
         self.db.execute("UPDATE events SET status='interrupted', error='进程中断，需人工检查后决定是否重新唤醒' WHERE status IN ('running','waiting')")
         self.db.execute("UPDATE runs SET status='interrupted', finished=? WHERE status IN ('running','waiting')", (time.time(),))
         self.db.execute("UPDATE deliveries SET status='uncertain', error='进程中断，远端结果未知，不自动重试' WHERE status='sending'")

@@ -92,7 +92,7 @@ def legacy_body(source, body):
             return ('专业团队任务已结束，请按需查看结果。',
                     fields([('成员', data['agent_name']), ('任务', data['goal'])]), data)
     prefixes = {
-        'team': ('团队成员等待你的答复。', '团队成员等待答复，可用 team_requests 查看。'),
+        'team': ('团队成员等待你的答复。', '团队成员等待答复。'),
         'workspace': ('后台 Shell 任务已结束', '后台 Shell 任务已结束，请按需查看结果。'),
         'minecraft_status': ('Minecraft 服务器变化，请结合主人习惯', 'Minecraft 服务器状态有变化，请根据事件资料判断是否提醒。'),
     }

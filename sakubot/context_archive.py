@@ -51,14 +51,18 @@ def working_summary(text):
             '_summary': True}
 
 
-def units(messages):
-    """Keep each persisted event and each untagged assistant tool batch indivisible."""
-    result=[]
-    pending=set()
+def units(messages, *, by_turn=False):
+    """Keep persisted events and tool batches together, optionally grouping untagged turns."""
+    result = []
+    pending = set()
+    previous_event = None
     for row in messages:
-        event=row.get('_history_position') or row.get('_event_id')
-        if not result or (not pending and (event != (result[-1][0].get('_history_position') or result[-1][0].get('_event_id')) or not event)):
+        event = row.get('_history_position') or row.get('_event_id')
+        new_turn = not event and (not by_turn or row.get('role') == 'user'
+                                  or row.get('_summary') or (result and result[-1][0].get('_summary')))
+        if not result or (not pending and (event != previous_event or new_turn)):
             result.append([])
+            previous_event = event
         result[-1].append(row)
         pending.update(call['id'] for call in row.get('tool_calls',[]) if call.get('id'))
         if row.get('role')=='tool':pending.discard(row.get('tool_call_id'))

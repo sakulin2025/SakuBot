@@ -269,8 +269,9 @@ class Conversation:
         self.deliver(parts, response_id, route, exclude=exclude)
         return response_id
 
-    def process(self, kind, **data):
-        self.runtime.live.publish(kind, **data)
+    def process(self, kind, *, publish_live=True, **data):
+        if publish_live:
+            self.runtime.live.publish(kind, **data)
         if data.get('agent_id') != 'main':
             return
         current = self.runtime.current_run

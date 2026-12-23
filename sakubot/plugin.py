@@ -6,15 +6,20 @@ import re
 import time
 import uuid
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from starlette.routing import compile_path
 
 import jsonschema
+from .tool_display import ToolDisplay
 from .store import encode
-from .components import BUILTIN_ROOT, required, builtin, canonical, system_ids
+from .components import BUILTIN_ROOT, RETIRED, required, builtin, canonical, system_ids
 from .injections import injection
+
+_ACTIVE_TOOL_CALL = ContextVar('active_tool_call', default=None)
 
 PAGE_GROUPS = {
     'system': ('系统功能', 30),
@@ -44,6 +49,7 @@ class Invocation:
     temporary_next: list = field(default_factory=list)
     send_result_to_source: bool = True
     temporary_tools: dict = field(default_factory=dict)
+    workspace_selection: tuple | None = field(default=None, init=False, repr=False)
     _model_tools: dict | None = field(default=None, init=False, repr=False)
     _tool_group_loads: dict = field(default_factory=dict, init=False, repr=False)
 
@@ -75,6 +81,7 @@ class Tool:
     group: str = ""
     visible: object = None
     exposure: str = "deferred"
+    display: ToolDisplay | None = None
 
     def schema(self):
         return {"type": "function", "function": {
@@ -152,6 +159,10 @@ class Plugin:
         """Replace this plugin's managed MCP declarations without opening transports."""
         return self.runtime.mcp.manage_sources(self, entries)
 
+    def manage_workspaces(self, entries):
+        """Replace the Shell destinations owned by this plugin."""
+        self.runtime.workspaces.replace(self.id, entries)
+
     def manage_voices(self, entries):
         """Replace this plugin's declared voices: id, name, model_id, voice_id."""
         from .tts_voices import declare
@@ -160,22 +171,22 @@ class Plugin:
     def settings_form(self, fields, *, validate=None, on_saved=None):
         self._settings_form = {'fields': fields, 'validate': validate, 'on_saved': on_saved}
 
-    def function(self, handler, *, name=None, description=None, exposure="deferred"):
+    def function(self, handler, *, name=None, description=None, exposure="deferred", display=None):
         from .plugin_support import register_function
-        return register_function(self, handler, name, description, exposure=exposure)
+        return register_function(self, handler, name, description, exposure=exposure, display=display)
 
-    def skill_function(self, handler, *, skill, name=None, description=None, tool_exposure=None, audience='all'):
+    def skill_function(self, handler, *, skill, name=None, description=None, tool_exposure=None, audience='all', display=None):
         """Register a native skill function; an optional legacy tool preserves programs."""
         from .plugin_support import describe_function
         self.skill_handler(*describe_function(handler, name, description), skill=skill,
-                           tool_exposure=tool_exposure, audience=audience)
+                           tool_exposure=tool_exposure, audience=audience, display=display)
         return handler
 
-    def skill_handler(self, name, description, parameters, handler, *, skill, tool_exposure=None, audience='all'):
+    def skill_handler(self, name, description, parameters, handler, *, skill, tool_exposure=None, audience='all', display=None):
         parameters = parameters or object_schema()
-        self.runtime.skills.register_function(self.id, skill, name, description, parameters, handler, audience=audience)
+        self.runtime.skills.register_function(self.id, skill, name, description, parameters, handler, audience=audience, display=display)
         if tool_exposure is not None:
-            self.tool(name, description, parameters, handler, audience=audience, exposure=tool_exposure)
+            self.tool(name, description, parameters, handler, audience=audience, exposure=tool_exposure, display=display)
 
     def management(self, title, sections, state, action, *, icon='plugins', order=50, group_id='extensions'):
         from .plugin_support import management
@@ -212,11 +223,6 @@ class Plugin:
     def states(self):
         from .states import StateHandle
         return StateHandle(self)
-
-    @property
-    def affect(self):
-        from .affect import AffectHandle
-        return AffectHandle(self)
 
     def calendar_provider(self, identifier, name, generate, *, parameters=None, categories=()):
         return self.calendars.provider(self.id, identifier, name, generate, parameters, categories)
@@ -267,10 +273,14 @@ class Plugin:
         return await self.runtime.conversation.respond(parts, invocation=invocation, response_id=response_id,
                                                        send_to_source=send_to_source)
 
-    def tool(self, name, description, parameters, handler, *, audience="all", exposure="deferred"):
+    def tool(self, name, description, parameters, handler, *, audience="all", exposure="deferred", display=None):
         if audience not in ("all", "main"):
             raise ValueError("函数使用范围无效")
-        self.runtime.registry.add(Tool(name, description, parameters or object_schema(), handler, plugin_id=self.id, audience=audience, exposure=exposure))
+        self.runtime.registry.add(Tool(name, description, parameters or object_schema(), handler, plugin_id=self.id, audience=audience, exposure=exposure, display=display))
+
+    def tool_matched(self, invocation, name, target):
+        """Report an authorized lookup performed by a tool before executing its target."""
+        self.runtime.registry.resolve_call(invocation, name, target)
 
     def get_agent(self, identifier):
         full_id = identifier if identifier == "main" or ":" in identifier else self.id + ":" + identifier
@@ -561,18 +571,58 @@ class Registry:
             self.runtime.tool_access.require_main(inv)
         return tool
 
-    def resolve_skill_call(self, inv, name, record, func=''):
+    def resolve_skill_call(self, inv, name, record, func='', *, display=None):
         resolution = {'skill': record['id'], 'name': record['name'], 'func': func}
-        self.resolve_call(inv, name, resolution)
+        self.resolve_call(inv, name, resolution, display=display)
 
-    def resolve_call(self, inv, name, resolution):
-        """Persist lookup identity before execution; failures keep this identity."""
-        updated = self.runtime.store.execute("""UPDATE tool_calls SET resolution=?
-            WHERE id=(SELECT id FROM tool_calls WHERE run_id=? AND call_id=? AND tool_name=? ORDER BY id DESC LIMIT 1)
-            AND status='running' AND resolution='{}'""", (encode(resolution), inv.run_id, inv.call_id, name))
+    def publish_tool_display(self, inv, name, display, resolution=None):
+        fields = {'display': display}
+        if resolution is not None:
+            fields['resolution'] = resolution
+        self.runtime.live.publish('tool.resolved', run_id=inv.run_id, call_id=inv.call_id,
+                                  agent_id=inv.agent_id, name=name, **fields)
+
+    @contextmanager
+    def skill_tool_target(self, inv, function, arguments):
+        current = _ACTIVE_TOOL_CALL.get()
+        if not current or current[0] is not inv or current[2].name != 'skill_tool':
+            yield
+            return
+        token = _ACTIVE_TOOL_CALL.set((inv, current[1], function, arguments))
+        try:
+            yield
+        finally:
+            _ACTIVE_TOOL_CALL.reset(token)
+
+    def resolve_call(self, inv, name, resolution, *, display=None):
+        """Persist resolved identity and optional presentation before executing the target."""
+        current = _ACTIVE_TOOL_CALL.get()
+        if not current or current[0] is not inv or current[2].name != name:
+            return
+        _, trace_id, tool, arguments = current
+        store = self.runtime.store
+        row = store.one("SELECT tool_name,display,resolution FROM tool_calls WHERE id=? AND status='running'", (trace_id,))
+        if not row:
+            return
+        recorded = json.loads(row['resolution'])
+        if row['tool_name'] != name:
+            if not recorded or 'target' in recorded:
+                return
+            resolved = {**recorded, 'target': resolution}
+        elif recorded:
+            return
+        else:
+            resolved = resolution
+        presentation = json.loads(row['display'])
+        if display is not None:
+            presentation.update(display)
+        elif tool.display:
+            presentation.update(tool.display.on_match(arguments, resolution))
+        updated = store.execute("""UPDATE tool_calls SET resolution=?,display=?
+            WHERE id=? AND status='running' AND resolution=?""",
+            (encode(resolved), encode(presentation), trace_id, row['resolution']))
         if updated.rowcount:
-            self.runtime.live.publish('tool.resolved', run_id=inv.run_id, call_id=inv.call_id,
-                                      agent_id=inv.agent_id, name=name, resolution=resolution)
+            self.publish_tool_display(inv, row['tool_name'], presentation, resolved)
 
     async def call(self, name, arguments, inv, *, rejection=None):
         store = self.runtime.store
@@ -580,25 +630,46 @@ class Registry:
         last = (inv.metadata.get("function_snapshots") or [{}])[-1]
         plugin = known.plugin_id if known else next((row["plugin_id"] for row in last.get("functions", []) if row["function"]["name"] == name), "")
         raw = arguments if isinstance(arguments, str) else encode(arguments)
+        display = known.display.initial() if known and known.display else {}
         trace_id = store.execute("""INSERT INTO tool_calls
-          (run_id,call_id,tool_name,plugin_id,origin,arguments,status,started)
-          VALUES (?,?,?,?,?,?,'running',?)""", (inv.run_id, inv.call_id, name, plugin, inv.origin, raw, time.time())).lastrowid
+          (run_id,call_id,tool_name,plugin_id,origin,arguments,display,status,started)
+          VALUES (?,?,?,?,?,?,?,'running',?)""", (inv.run_id, inv.call_id, name, plugin, inv.origin, raw, encode(display), time.time())).lastrowid
         store.log("info", plugin or "registry", "tool.started", run_id=inv.run_id, tool_call_id=trace_id, data={"function": name})
         task = None
+        args, invalid_json = arguments, None
+        if isinstance(arguments, str):
+            try:
+                args = json.loads(arguments)
+            except ValueError as exc:
+                invalid_json = exc
+        self.runtime.live.publish('tool.started', run_id=inv.run_id, call_id=inv.call_id, agent_id=inv.agent_id,
+                                  name=name, plugin_id=plugin, arguments=args, display=display)
         try:
             if rejection:
                 raise ValueError(rejection)
             tool = self._tool_for_call(name, inv)
-            args = json.loads(arguments) if isinstance(arguments, str) else arguments
+            if invalid_json:
+                raise invalid_json
             jsonschema.validate(args, tool.parameters)
             if inv.instance:
                 await inv.instance.dispatch("tool_call", {"run_id": inv.run_id, "phase": "before", "name": name, "arguments": args, "invocation": inv})
                 if self._tool_for_call(name, inv) is not tool:
                     raise ValueError("工具在调用前已更新，请按当前参数重试")
                 jsonschema.validate(args, tool.parameters)
-            self.runtime.conversation.process('tool.started', run_id=inv.run_id, call_id=inv.call_id, agent_id=inv.agent_id, name=name, plugin_id=plugin, arguments=args)
-            with self.runtime.tool_access.handler(inv, tool.plugin_id):
-                task = asyncio.create_task(tool.handler(inv, args))
+            if tool.display:
+                matched = tool.display.on_match(args)
+                if matched:
+                    display = {**display, **matched}
+                    store.execute('UPDATE tool_calls SET display=? WHERE id=?', (encode(display), trace_id))
+                    self.publish_tool_display(inv, name, display)
+            self.runtime.conversation.process('tool.started', publish_live=False, run_id=inv.run_id, call_id=inv.call_id,
+                                              agent_id=inv.agent_id, name=name, plugin_id=plugin, arguments=args)
+            token = _ACTIVE_TOOL_CALL.set((inv, trace_id, tool, args))
+            try:
+                with self.runtime.tool_access.handler(inv, tool.plugin_id):
+                    task = asyncio.create_task(tool.handler(inv, args))
+            finally:
+                _ACTIVE_TOOL_CALL.reset(token)
             self.inflight.setdefault(plugin, set()).add(task)
             result = await task
             output = encode(result)
@@ -642,6 +713,7 @@ class Registry:
 
     def remove_entries(self, identifier, *, preserve_leases=False):
         self.runtime.apis.catalog.remove_owner(identifier)
+        self.runtime.workspaces.remove_owner(identifier)
         if hasattr(self.runtime, "mcp"):
             self.runtime.mcp.remove_owner(identifier)
         if identifier in self.runtime.config.managed_owners.values():
@@ -653,7 +725,6 @@ class Registry:
         self.runtime.conversation.remove_owner(identifier)
         self.runtime.skills.remove_owner(identifier)
         self.runtime.calendar.remove_owner(identifier)
-        self.runtime.affect.remove_owner(identifier)
         self.runtime.states.remove_owner(identifier)
         self.runtime.agents.remove(identifier, preserve_leases=preserve_leases)
         self.tools = {name: tool for name, tool in self.tools.items() if tool.plugin_id != identifier}
@@ -663,6 +734,8 @@ class Registry:
 
     async def enable(self, name, start=False):
         name = canonical(name)
+        if name in RETIRED:
+            raise ValueError("插件功能已移除")
         if name in self.tool_sources:
             raise ValueError("名称已由框架工具来源使用")
         if self.loaded(name):
@@ -708,6 +781,7 @@ class Registry:
         except BaseException:
             self.remove_entries(name)
             await self.runtime.mcp.wait_owner_closed(name)
+            await self.runtime.workspaces.wait_owner_closed(name)
             await plugin.stop()
             raise
 
@@ -727,6 +801,7 @@ class Registry:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await self.runtime.mcp.wait_owner_closed(identifier)
+        await self.runtime.workspaces.wait_owner_closed(identifier)
         await plugin.stop()
         self.runtime.store.log("info", identifier, "plugin.disabled")
 
@@ -760,7 +835,7 @@ class Registry:
                 name = path.name if path.is_dir() else path.stem
                 if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name):
                     continue
-                if required(name):
+                if name in RETIRED or required(name):
                     continue
                 if path.is_dir() and not (path / "__init__.py").is_file():
                     continue
@@ -807,5 +882,6 @@ class Registry:
         for plugin in reversed(self.plugins):
             self.remove_entries(plugin.id, preserve_leases=True)
             await self.runtime.mcp.wait_owner_closed(plugin.id)
+            await self.runtime.workspaces.wait_owner_closed(plugin.id)
             await plugin.stop()
         self.plugins.clear()

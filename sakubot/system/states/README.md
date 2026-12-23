@@ -32,8 +32,6 @@ Virtual Life has a structured condition editor in its page. Old DeepSeek gating 
 
 DeepSeek Balance declares readonly `deepseek_balance.pricing_period` (peak/off_peak). Its internal local-time loop computes immediately, at boundaries and periodically for validity renewal. No calendar subscription, model call or balance request is needed. The official pricing rule snapshot and known holiday coverage remain those documented by that plugin; uncovered dates publish unknown.
 
-Virtual Life declares readonly `virtual_life.activity`. Affect dimensions use the same state store, e.g. `virtual_life.affect_vl_mood`. The affect API/UI remains a presentation adapter with backwards-compatible field names, not a second value store. Legacy numeric/text values and timestamps migrate on declaration; old history remains readable. Diaries remain calendar records.
-
 Old calendar-state values are transferred idempotently; original object data is retained in state metadata. Known IDs map to the IDs above, other legacy IDs map to `calendar_legacy.<old_id>` and remain unavailable until a provider declares them. Old DeepSeek subscriptions are archived/disabled. Existing matching calendar-state bindings are translated to the new event IDs without discarding actions; scripts using the removed `calendar_state` tool must switch to `system_state`. Legacy affect tables are retained read-only for historical records. Source data and calendar documents are not deleted as part of migration.
 
 <!-- native-skills:start -->

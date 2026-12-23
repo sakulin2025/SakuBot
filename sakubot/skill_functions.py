@@ -1,5 +1,6 @@
 """Native skill functions use plugin authorization, never model tool loading."""
 from dataclasses import dataclass
+from .tool_display import ToolDisplay
 import re
 import jsonschema
 
@@ -13,13 +14,14 @@ class SkillFunction:
     parameters: dict
     handler: object
     audience: str = 'all'
+    display: ToolDisplay | None = None
 
 
 def enabled(runtime, invocation):
     return runtime.tool_access.enabled(invocation)
 
 
-def register(service, owner, skill, name, description, parameters, handler, *, audience='all'):
+def register(service, owner, skill, name, description, parameters, handler, *, audience='all', display=None):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', skill) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
         raise ValueError('技能或函数名称无效')
     if audience not in ('all', 'main') or not callable(handler):
@@ -29,7 +31,7 @@ def register(service, owner, skill, name, description, parameters, handler, *, a
     key = (identifier, name)
     if key in service.functions:
         raise ValueError('技能函数重复：' + identifier + ':' + name)
-    service.functions[key] = SkillFunction(owner, identifier, name, description, parameters, handler, audience)
+    service.functions[key] = SkillFunction(owner, identifier, name, description, parameters, handler, audience, display)
 
 
 def allowed(service, function, invocation, *, execute=False):

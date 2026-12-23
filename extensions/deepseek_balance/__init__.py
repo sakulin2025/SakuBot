@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 import httpx
 from sakubot.plugin import Plugin
-from sakubot.plugin_support import field, collection
 from .polling import BalancePolling
 
 
@@ -20,18 +19,12 @@ class Extension(BalancePolling, Plugin):
         from .calendar_provider import register
         register(self)
         self.skill_function(self.balance, name='deepseek_balance', skill='usage', tool_exposure='internal')
-        self.management('DeepSeek 余额查询',[collection('providers','供应商',[field('id','ID'),field('name','名称'),field('last_balance','最近余额')],create=False,edit=False,remove=False,row_commands=[{'id':'query','label':'查询余额'}])],self.view,self.manage,group_id='productivity')
 
     def official(self, provider):
         try:
             url=urlsplit(provider.api_base)
             return url.scheme=='https' and url.hostname=='api.deepseek.com' and url.port in (None,443) and not url.username and not url.password
         except ValueError:return False
-
-    def view(self):
-        return {'data':{'providers':[{'id':p.id,'name':p.name,'last_balance':self.state.get('balance:'+p.id)} for p in self.runtime.config.settings.providers if self.official(p)]}}
-
-    async def manage(self,data):return await self.balance(provider_id=data['key'])
 
     async def balance(self, invocation=None, provider_id:str='') :
         """主动查询 DeepSeek 官方供应商的余额。用户问“你还有多少钱”“多少大白饭”“饭钱”“伙食费”“余额/额度”且指 AI 的调用经费时使用；不要回答自己不吃饭，不猜余额。返回账户金额与实际币种，不换算为 token、顿数或聊天次数。此工具只主动查询；后台轮询由插件设置控制。复用框架供应商 Key，不返回密钥。

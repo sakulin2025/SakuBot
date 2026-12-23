@@ -63,7 +63,7 @@ self.remove_skill("example")
 
 加载包插件时自动扫描 skills 的直接子目录，显式同 ID 声明优先。插件停用、删除或重载时自动撤销声明，重新启用再注册。加载后新增目录在下次技能目录查询、检索或读取时自动发现；现有 SKILL.md 的修改在后续读取时生效。启动时的目录或文件读取失败保留为候选，后续访问自动重试，不需要重载整个插件。失败项目在管理页显示原因与待重试状态，恢复后自动清除。显式 remove_skill 的撤销不会被重扫恢复。独立技能目录按需扫描，无需重启。
 
-工作空间与专业团队分别提供 workspace.files 和 team.collaboration。“插件与工具 / 技能”列出系统技能、已启用插件的技能和独立技能；只提供正文和附属文件查看，无写入、编辑、删除或开关操作。
+工作空间提供 workspace.files。“插件与工具 / 技能”列出系统技能、已启用插件的技能和独立技能；只提供正文和附属文件查看，无写入、编辑、删除或开关操作。
 
 ## 模型加载
 
@@ -98,15 +98,17 @@ Skills 是框架基础能力；所属业务插件不可见时，不提供其技�
 文件的写入、移动和删除记入 workspace 追踪日志；AI 工具调用另有框架调用记录。页面操作与 AI 工具共用版本检查和文件服务。
 
 
-## 直接 Shell（0.10.1）
+## Shell 工作空间
 
 工作空间文件与 Shell 工具均常驻，不需要 tool_load；仍遵守当前 Agent 的可见插件与工具权限。
 
-`workspace_shell(command, description, cwd='', timeout=3600, wait_seconds=10, notify=true)` 在容器内通过 /bin/sh -c 执行。command 与 description 必填，description 是一句话用途。wait_seconds 可选，默认10秒，范围0～30秒；0立即返回后台任务。等待窗口内结束直接返回结果，否则返回 running、background=true 和具体 id，原进程继续运行，不会为了转后台重新执行。
+用 `workspace_list_sources()` 查询当前目标和可用工作空间，`workspace_switch(workspace_id)` 切换本次 Agent 运行的默认目标。新运行默认 `local`；主 Agent 在当前运行内接入新来源后，需要重新确认原远程选择。各来源权限沿用所属插件的可见性。列表由游乐场「工作空间」展示，控制台读取 `GET /api/system/workspace/sources`。
+
+`workspace_shell(command, description, cwd='', timeout=3600, wait_seconds=10, notify=true, workspace_id=可选)` 在当前目标执行，显式 ID 只影响该条命令。程序调用默认 `local`，远程目标须显式传 ID。command 与 description 必填，description 是一句话用途。wait_seconds 可选，默认10秒，范围0～30秒；0立即返回后台任务。等待窗口内结束直接返回结果，否则返回 running、background=true 和具体 id，原进程继续运行，不会为了转后台重新执行。
 
 timeout 是命令的总运行上限，默认3600秒，范围1～604800秒，与等待时间独立。所有分支返回 id、status、description、exit_code、timed_out、output、output_bytes、truncated 等字段；运行中的 exit_code 为 null。输出持续排空，保留前48 KiB与后16 KiB。短任务已返回结果时不另发完成唤醒；转后台的任务默认结束后唤醒主 Agent，notify=false 可关闭。
 
-初始 cwd 相对于 /data/workspace；命令可以访问容器当前用户可访问的位置，并不是文件沙箱。每次是独立非交互进程，stdin 为 EOF，cd、环境变量和虚拟环境不跨调用保留。直接传前台命令，不使用 &、nohup 或自行 daemonize。
+初始 cwd 相对于所选工作空间的默认目录，本地为 `/data/workspace`，SSH 设备为远端用户主目录。目标身份决定文件与网络访问范围。每次是独立非交互进程，stdin 为 EOF，cd、环境变量和虚拟环境不跨调用保留。直接传前台命令，不使用 &、nohup 或自行 daemonize。
 
 `workspace_shell_wait(id, message, wait_seconds=10)` 供主 Agent 等待已有任务。id 与 message 必填；先验证任务和等待参数，再将 message 按 message_send 相同的配置、主会话响应源与显式目标路由提交，网页同步，然后等待最多30秒。配置不向源发送时同样遵循该设置。返回 submitted 与 response_id 说明消息已提交，不保证外部源已送达；不要重复发送。仍运行返回 running 与原 id，不启动新命令。该进度消息也计入现有进度汇报策略。协作 Agent 将进度与结果交回主 Agent。
 
@@ -122,7 +124,7 @@ timeout 是命令的总运行上限，默认3600秒，范围1～604800秒，与�
 
 镜像内置 curl、git、jq、rg、node、npm、ffmpeg、ffprobe、sqlite3 和 CA 证书。workspace_shell 已合并前台与后台入口，workspace_shell_run/start/status 已移除，不保留内部别名或参数转接。依赖旧前台结果的自动化脚本通过保存新版本迁移，改用原生 Python 文件或进程 API；新工具调用必须显式处理 running 分支。历史源码版本保留作审计，绑定和私有状态保持原样。
 
-workspace_shell_list 返回最近100条共享任务及用途（不含输出），workspace_shell_stop(id) 停止整个进程组并返回已保留输出。所有命令共用最多16个活动任务；Agent 回合结束或取消等待不终止已提交任务。总超时、显式停止、插件停用或容器关机会清理进程组。
+`workspace_shell_list` 返回最近有权访问的任务及用途，`workspace_shell_stop(id)` 停止任务并返回已保留输出。任务提交后固定 `workspace_id`，切换目标后仍按原任务 ID 等待或停止。全部目标共用最多 16 个活动任务。容器内停止会清理进程组，远端关闭会请求终止并释放通道。远端返回 `remote_state=unknown` 时先核实实际执行结果。文件编辑、发布及网页文件操作使用本地共享文件区，SSH 文件使用 `ssh_file`。
 
 状态为 running、completed、failed、timed_out、cancelled、interrupted。记录保存在 /data/shell_jobs，输出约每秒落盘，完成立即保存；异常退出可能丢失最后一段输出。重启将遗留 running 标为 interrupted，不自动重跑。
 

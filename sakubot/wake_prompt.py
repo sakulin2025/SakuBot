@@ -154,7 +154,8 @@ def render(value, context, *, source_change=False):
         raise ValueError('本轮提示词须为字符串')
     value = rename_delivery_tools(value)
     try:
-        result = compile_template(value, source_change).render(context).strip()
+        # Saved templates still render the retired field as empty.
+        result = compile_template(value, source_change).render({**context, 'affect': {'summary': ''}}).strip()
     except TemplateError as exc:
         raise ValueError('模板渲染失败：' + str(exc)) from None
     if len(result) > 30000:
@@ -201,8 +202,6 @@ def context(runtime, inv):
             'current': {key: current[key] for key in ('id', 'name', 'available', 'trusted')} if current else None,
             'target_ids': target_ids, 'target_names': [sources.get(key, {}).get('name', key) for key in target_ids]},
         'response': {'send_result_to_source': inv.send_result_to_source, 'explicit_target': text(inv.metadata.get('reply_target', ''))},
-        # Old custom templates remain valid. State is sent through a separate user message.
-        'affect': {'summary': ''},
     }
 
 

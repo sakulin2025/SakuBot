@@ -14,7 +14,7 @@ const tabs = [
   { value: 'deliveries', label: '消息投递' },
 ]
 const tab = computed({
-  get: () => (tabs.some((t) => t.value === route.query.tab) ? String(route.query.tab) : 'events'),
+  get: () => tabs.find(item => item.value === route.query.tab)?.value ?? 'events',
   set: (value) => {
     void router.push({ path: '/activity', query: { tab: value } })
   },

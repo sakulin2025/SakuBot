@@ -15,7 +15,7 @@ def source_info(service, source):
 
 def register(service):
     registry = service.runtime.registry
-    registry.add(Tool('mcp_servers', '查询当前 Agent 可用的 MCP 管道与所属插件。访问设备时优先使用已配置、可用且能满足任务的 MCP；主智能体可按需加载，普通子代理的可见工具自动提供。能力不足时再创建 SSH 会话。',
+    registry.add(Tool('mcp_servers', '查询当前 Agent 可用的 MCP 管道与所属插件。访问设备时优先使用已配置、可用且能满足任务的 MCP；主智能体可按需加载，插件智能体的可见工具自动提供。能力不足时再创建 SSH 会话。',
                       object_schema(), service.servers, plugin_id='mcp'))
 
     async def manage(invocation, arguments):

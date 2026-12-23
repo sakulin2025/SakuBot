@@ -120,4 +120,4 @@ operation = runtime.control.operations.get(receipt['operation_id'])
 - `POST /api/system-operations`，正文 `{"action":"...","payload":{...}}`
 - `DELETE /api/system-operations/{id}`，仅取消排队项
 
-工具声明支持 `self.tool(..., audience='main')`，仅主智能体及 main_fork_tools_enabled 允许的主副本直接模型调用可用。模型工具和原生技能共用调用范围、可见性与实时撤权策略；Plugin.call_tool、脚本及普通协作智能体不能调用专属功能。开关默认开启，关闭即时撤权，重新开启从新的唤醒轮生效。默认 all 为通用，自动化编排和团队成员创建、修改继续允许已获授权的普通子代理使用。
+工具声明支持 `self.tool(..., audience='main')`，仅主智能体及 main_fork_tools_enabled 允许的主副本直接模型调用可用。模型工具和原生技能共用调用范围、可见性与实时撤权策略；Plugin.call_tool、脚本及插件智能体不能调用专属功能。开关默认开启，关闭即时撤权，重新开启从新的唤醒轮生效。默认 all 为通用，已获授权的插件智能体可以使用自动化编排。

@@ -14,6 +14,7 @@ import jsonschema
 
 from .skill_functions import enabled
 from .store import encode
+from .tool_display import ToolDisplay
 from .workspace import safe_path
 
 MAX_PACKET = 1024 * 1024
@@ -55,9 +56,18 @@ class SkillRunner:
         spec = self.skills.entries(record, invocation)[func]
         if not spec['available']:
             raise ValueError('技能函数未注册、不可用或超出当前 Agent 权限')
-        self.runtime.registry.resolve_skill_call(invocation, 'skill_tool', record, func)
-        jsonschema.validate(args, spec['parameters'])
         backend = self.skills.functions.get((record['id'], spec['backend'])) if spec['backend'] else None
+        presentation = {'label': func}
+        if backend and backend.display:
+            presentation.update(backend.display.initial())
+        if label := spec.get('label'):
+            presentation.update(ToolDisplay(label=label).initial())
+        try:
+            jsonschema.validate(args, spec['parameters'])
+            if backend and backend.display:
+                presentation.update(backend.display.on_match(args))
+        finally:
+            self.runtime.registry.resolve_skill_call(invocation, 'skill_tool', record, func, display=presentation)
         dependencies = {item: self.skills.functions.get(tuple(item.split(':', 1))) for item in spec['requires']}
         stack = STACK.get()
         if stack and stack[0][0] != invocation.run_id:
@@ -115,7 +125,8 @@ class SkillRunner:
         try:
             async with asyncio.timeout(spec['timeout']):
                 if backend:
-                    result = await self.native(invocation, backend, args)
+                    with registry.skill_tool_target(invocation, backend, args):
+                        result = await self.native(invocation, backend, args)
                 else:
                     boot = {'run_id': run_id, 'skill_id': record['id'], 'func': func,
                             'agent_id': invocation.agent_id, 'workspace': str(self.runtime.workspace.root),

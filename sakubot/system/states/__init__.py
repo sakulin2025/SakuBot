@@ -1,4 +1,4 @@
-from sakubot.plugin import Plugin,object_schema,text
+from sakubot.plugin import Plugin, ToolDisplay,object_schema,text
 
 class Extension(Plugin):
     name='states'
@@ -17,7 +17,7 @@ class Extension(Plugin):
             'values_omitted': {'type': 'boolean', 'description': '事件大小超出投递预算时为 true。'},
             'history_seq': {'type': 'integer', 'description': '原始状态历史记录序号，值省略时提供。'},
         }), id_description='states.changed.<插件ID>.<状态名>，值或有效性改变才触发；相同值续期不触发')
-        self.skill_function(self.manage,name='system_state', skill='system-state', tool_exposure='internal')
+        self.skill_function(self.manage,name='system_state', skill='system-state', tool_exposure='internal', display=ToolDisplay('管理系统状态'))
         self.api('catalog',self.catalog)
     async def start(self):self.background(self.runtime.states.loop(self))
     async def catalog(self,request):return {'items':self.runtime.states.list()}

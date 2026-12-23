@@ -12,7 +12,6 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sakubot.plugin import Plugin
-from sakubot.plugin_support import field, collection
 from .client import GalleryClient, base_url
 from .polling import GalleryPolling
 
@@ -38,12 +37,6 @@ class Extension(GalleryPolling,Plugin):
         self.skill_function(self.image_link,name='gallery_image_link', skill='usage', tool_exposure='internal')
         self.register_admin()
         self.setup_polling()
-        self.management('图库',[
-            collection('recent','最近取图',[field('id','图片 ID'),field('url','图片','image'),field('path','工作空间路径')],
-                create=False,edit=False,remove=False,commands=[{'id':'fetch','label':'取图'},{'id':'pending','label':'待审数量'}]),
-            collection('polling','轮询',[field('phase','状态'),field('next_at','下次检查'),field('last_at','上次检查'),field('error','错误')],create=False,edit=False,remove=False),
-            collection('batches','推送批次',[field('batch_id','批次'),field('target','目标'),field('image_ids','图片 ID'),field('replay','重发','boolean'),field('status','状态'),field('fetched_at','时间')],key='batch_id',create=False,edit=False,remove=False)
-        ],self.view,self.manage,group_id='media')
         self.settings_form(self.fields,validate=self.validate_settings,on_saved=self.settings_saved)
 
     def register_admin(self):
@@ -59,18 +52,6 @@ class Extension(GalleryPolling,Plugin):
 
     def prompt_context(self,invocation):
         return '图库图片按实际ID引用。收藏管理对应合集Collection，调用前读图库技能和API文档；需要管理权限时用gallery_api。推送事件只有图片ID，按需取图，不默认向任何人发送。外链只用gallery_image_link生成，不能传播内部地址或认证信息。'
-
-    def view(self):
-        poll=self.state.get('poll_status',{})
-        rows=[]
-        for batch in self.state.get('batches',[]):
-            rows.append({**{k:v for k,v in batch.items() if k not in ('base_url','acknowledged')},
-                'image_ids':', '.join(batch['image_ids']),'status':'已登记' if batch.get('completed_at') else '待处理'})
-        return {'data':{'recent':self.state.get('recent',[]),'batches':rows,
-            'polling':[{**poll,**{k:datetime.fromtimestamp(poll[k],ZoneInfo(self.config['timezone'])).isoformat() if poll.get(k) else '' for k in ('next_at','last_at')}}]}}
-
-    async def manage(self,data):
-        return await self.pending() if data.get('command')=='pending' else await self.fetch()
 
     async def validate_settings(self,values):
         base_url(values['base_url'])

@@ -33,17 +33,11 @@ SSE 复用现有权限、工具组加载、目录刷新、断线退避和结果�
 
 MCP 函数名采用 mcp__服务器名称__工具名。加载仅用于向后续模型请求提供定义；已经知道当前注册名称与参数时可直接调用，无需等待加载，不要求本轮请求出现该定义。lifetime 默认wake（本轮结束）；可选30m、1h、2h、today，today为下一次北京时间零点。定时呈现按具体 Agent 隔离，跨轮和重启保留，不因调用续期；到期停止注入定义，调用仍按当前注册、可用状态与权限处理。撤销、停用、权限收紧继续阻止调用。
 
-mcp_tools 保留主智能体专属兼容入口：action=list 按 query、offset、limit 分页查看单服务器目录；action=load 也是按服务器整组加载，并接受与 tool_load 相同的 lifetime 枚举。tool_search、tool_load 同样为专属入口，主副本按专属开关执行。管理入口本身位于 plugin 类型的 mcp 组，通过 tool_search/tool_load 加载。普通业务技能直接 skill_tool，与任何工具组加载无关；普通子代理的可见通用工具自动提供。
+聊天中的远端工具调用显示 `MCP: 调用 <连接名> 连接的 <原始方法名> 方法`。调用仍以框架注册的工具 ID 寻址，该 ID 可在工具详情中查看。
 
-工具组不会扩大授权。全局工具开关、服务器 Agent 白名单、成员 MCP 选择与服务器工具范围共同生效。插件来源仍要求所属插件启用且就绪。副本继承来源身份与创建时选择，后续收紧即时生效。远端 MCP 业务工具为通用；框架 mcp_manage 为专属，限主 Agent 或 main_fork_tools_enabled 允许的主副本直接模型调用，插件和脚本不能转调。
+mcp_tools 保留主智能体专属兼容入口：action=list 按 query、offset、limit 分页查看单服务器目录；action=load 也是按服务器整组加载，并接受与 tool_load 相同的 lifetime 枚举。tool_search、tool_load 同样为专属入口，主副本按专属开关执行。管理入口本身位于 plugin 类型的 mcp 组，通过 tool_search/tool_load 加载。普通业务技能直接 skill_tool，与任何工具组加载无关；插件智能体的可见通用工具自动提供。
 
-## 专业团队 MCP 可见性
-
-成员编辑页分别配置「可见插件」与「可见 MCP」。`team_create_member`、`team_update_member` 使用 `visible_plugins` 选择插件 ID，使用独立的 `visible_mcp` 选择 MCP 服务器 ID。`visible_mcp=null` 表示全部符合服务器白名单的来源，`[]` 表示不提供远端 MCP 工具；更新时省略保持原值。`team_get_member` 返回 `available_plugins` 与 `available_mcp`，后者包含真实 id、name、ready、enabled、allowed 等字段；allowed 表示该成员是否满足服务器自身白名单。成员选择不能越过服务器白名单或工具开关。
-
-自管理 Agent 的公共接口为 `handle.with_mcp(server_ids=None)`，与 `with_plugins` 分开。新授权在后续任务快照生效；撤销会阻止当前任务的后续调用。历史上误存进团队 visible_plugins 的现有 MCP ID 会迁移到 visible_mcp，不修改成员人格正文，也不重放失败请求。
-
-专业团队成员及其副本自动获得全部可见且可用的 MCP 工具，无需手动 tool_load 或 mcp_tools(action="load")；可见插件的模型工具同样自动提供。来源首次发现并行等待至各自连接超时，失败来源恢复后在后续模型请求提供工具。服务器白名单、来源启停、工具选择和调用前的实时授权检查继续生效。
+工具组不会扩大授权。全局工具开关、服务器 Agent 白名单、智能体的 MCP 选择与服务器工具范围共同生效。插件来源仍要求所属插件启用且就绪。副本继承来源身份与创建时选择，后续收紧即时生效。远端 MCP 业务工具为通用；框架 mcp_manage 为专属，限主 Agent 或 main_fork_tools_enabled 允许的主副本直接模型调用，插件和脚本不能转调。
 
 ## 插件声明接口
 

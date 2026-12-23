@@ -42,6 +42,7 @@ const values = reactive({
   request_retry: { max_retries: 3, retry_notice: '刚刚开小差了，让我尝试重新集中注意力', exhausted_notice: '（睡着了）', fatal_notice: '没精力理你了…' },
   compression_notice: '稍等，脑子太乱了，给我点时间让我整理一下思绪',
   compression_enabled: true,
+  compression_mode: 'llm_summary' as Configuration['compression_mode'],
   threshold: 80,
   idle_threshold: 40,
   compression_idle_min_minutes: 60,
@@ -156,6 +157,7 @@ function settingsDraft() {
     request_retry: { ...values.request_retry },
     compression_notice: values.compression_notice,
     compression_enabled: values.compression_enabled,
+    compression_mode: values.compression_mode,
     compression_threshold: values.threshold / 100,
     compression_idle_threshold: values.idle_threshold / 100,
     compression_idle_min_minutes: values.compression_idle_min_minutes,
@@ -181,6 +183,7 @@ watch(() => store.config, (config) => {
     request_retry: { ...values.request_retry, ...config.request_retry },
     compression_notice: config.compression_notice,
     compression_enabled: config.compression_enabled,
+    compression_mode: config.compression_mode ?? 'llm_summary',
     threshold: config.compression_threshold * 100,
     idle_threshold: (config.compression_idle_threshold ?? 0.4) * 100,
     compression_idle_min_minutes: config.compression_idle_min_minutes ?? 60,
@@ -372,6 +375,12 @@ function changeGroup(group: string) {
                   aria-labelledby="compression-label"
                 />
               </div>
+              <SFormItem label="压缩模式" for="compression-mode">
+                <SSelect id="compression-mode" v-model="values.compression_mode">
+                  <option value="llm_summary">LLM 摘要</option>
+                  <option value="truncate">直接截断</option>
+                </SSelect>
+              </SFormItem>
               <SFormItem label="常规阈值压缩提示消息" for="compression-notice">
                 <STextarea id="compression-notice" v-model="values.compression_notice" rows="3" maxlength="2000" />
               </SFormItem>

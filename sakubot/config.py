@@ -244,6 +244,7 @@ class Settings(BaseModel):
     request_retry: RequestRetrySettings = Field(default_factory=RequestRetrySettings)
     compression_notice: str = Field("稍等，脑子太乱了，给我点时间让我整理一下思绪", max_length=2000)
     compression_enabled: bool = True
+    compression_mode: Literal["llm_summary", "truncate"] = "llm_summary"
     compression_threshold: float = Field(0.8, ge=0.1, le=0.95)
     compression_idle_threshold: float = Field(0.4, ge=0.1, le=0.95)
     compression_idle_min_minutes: float = Field(60, ge=1, le=1440)
@@ -265,8 +266,12 @@ class Settings(BaseModel):
         value = dict(value)
         if "subagent_concurrency" in value:
             value.setdefault("agent_concurrency", value.pop("subagent_concurrency"))
-        if "plugins" in value:
-            value["plugins"] = list(dict.fromkeys("team" if name == "subagents" else name for name in value["plugins"]))
+        if isinstance(value.get("agent_settings"), dict):
+            from .components import RETIRED
+            value["agent_settings"] = {
+                identifier: settings for identifier, settings in value["agent_settings"].items()
+                if identifier.partition(":")[0] not in RETIRED
+            }
         for retired in ("persona", "group_mode", "group_allowlist"):
             value.pop(retired, None)
         legacy = {key: value.pop(key) for key in ("llm_base", "llm_key", "llm_model", "lightweight_model") if key in value}

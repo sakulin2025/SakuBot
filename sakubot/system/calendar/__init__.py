@@ -4,6 +4,7 @@ from sakubot.plugin import Plugin
 from .tools import CalendarTools
 from .triggers import register
 from sakubot.calendar import holidays,ics
+from sakubot.calendar.schedules import schedule_page
 
 
 class Extension(CalendarTools,Plugin):
@@ -18,6 +19,7 @@ class Extension(CalendarTools,Plugin):
         self.calendar_provider('ics_snapshot','ICS 导入',lambda sub,a,b:ics.parse(sub['data']['params']['content']),parameters={'type':'object','properties':{'content':{'type':'string','description':'UTF-8 ICS 全文'}},'required':['content'],'additionalProperties':False},categories=['ics'])
         for name,method in [('calendar_manage',self.manage),('calendar_schedule',self.schedule),('calendar_subscription',self.subscription),('calendar_data',self.data),('calendar_query',self.query)]:self.skill_function(method,name=name, skill='usage', tool_exposure='internal')
         self.api('state',self.page_state)
+        self.api('schedules', self.page_schedules)
         self.api('action',self.page_action,methods=('POST',))
         register(self)
         if not self.state.get('china_holidays_preinstalled'):
@@ -43,3 +45,14 @@ class Extension(CalendarTools,Plugin):
         payload=await request.json();tool=payload.pop('tool')
         if tool not in ('calendar_manage','calendar_schedule','calendar_subscription','calendar_data','calendar_query'):raise ValueError('日历操作无效')
         return await self.call_tool(tool,payload)
+
+    async def page_schedules(self, request):
+        params = request.query_params
+        try:
+            page = int(params.get('page', '1'))
+        except ValueError:
+            raise ValueError('页码无效') from None
+        result = schedule_page(self.calendars, page=page, calendar_id=params.get('calendar_id') or None,
+                               query=params.get('query', ''), include_cancelled=params.get('include_cancelled') == 'true',
+                               start=params.get('start', ''), end=params.get('end', ''))
+        return {**result, 'calendars': self.calendars.list('calendar')}

@@ -31,7 +31,7 @@ onUnmounted(() => { alive = false })
       <div v-if="row.action !== 'delete'" class="binding-card"><div class="binding-card-actions"><SButton type="button" :disabled="disabled" @click="remove(index)">移除动作</SButton></div><ExecutorFields :value="row" :scripts="scripts" :disabled="disabled" /></div>
       <div v-else class="removed-binding"><span>{{ row.name || '绑定' }} · 待移除</span><SButton type="button" :disabled="disabled" @click="row.action = 'save'">撤销</SButton></div>
     </template>
-    <div v-if="wildcardBindings?.length" class="wildcard-bindings"><strong>通配绑定</strong><div v-for="row in wildcardBindings" :key="row.id" class="wildcard-row"><div>{{ row.name }}<span>{{ row.source }} · {{ row.enabled === false ? '已停用' : '已启用' }}</span></div><SButton type="button" @click="router.push({path:'/system/scripts',query:{tab:'bindings',binding:row.id}})">前往管理</SButton></div></div>
+    <div v-if="wildcardBindings?.length" class="wildcard-bindings"><strong>通配绑定</strong><div v-for="row in wildcardBindings" :key="row.id" class="wildcard-row"><div>{{ row.name }}<span>{{ row.source }} · {{ row.enabled === false ? '已停用' : '已启用' }}</span></div><SButton type="button" @click="router.push({name:'system:space',query:{tab:'bindings',binding:row.id}})">前往管理</SButton></div></div>
   </section>
 </template>
 <style scoped>

@@ -8,12 +8,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from sakubot.config import Config
+from sakubot.components import RETIRED, system_ids
 from sakubot.control.configuration import Configuration
 from sakubot.conversation import Conversation
+from sakubot.plugin import Registry
 from sakubot.store import Store
 from sakubot.system.arrangements.service import Arrangements
 from sakubot.system.memory import Extension as Memory
 from sakubot.system.web.search_settings import SearchSettings
+from sakubot.wake_prompt import LEGACY_AFFECT_DEFAULT, render, validate_environment_template
 
 
 class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
@@ -62,6 +65,42 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('old-search-key', json.dumps(self.config.public()))
         self.assertEqual(json.loads(self.web_file.read_text()), self.old_web)
         self.assertEqual(self.store.kv_get('memory:settings'), self.old_memory)
+
+    async def test_retired_plugins_stay_inactive_with_existing_data(self):
+        root = self.config_path.parent
+        raw = json.loads(self.config_path.read_text())
+        raw['plugins'] = [*sorted(RETIRED), 'qq']
+        raw['agent_settings'] = {'virtual_life:legacy': {}, 'team:member': {}, 'qq:judge': {}}
+        self.config_path.write_text(json.dumps(raw))
+        for name in RETIRED:
+            program = root / 'plugins' / name
+            program.mkdir()
+            (program / '__init__.py').write_text("raise AssertionError('retired plugin imported')\n")
+            self.store.event('wake', name, '旧唤醒', uid=name)
+        self.store.event('wake', 'qq', 'QQ 消息', uid='qq')
+        self.store.kv_set('team:members', [{'name': '历史成员'}])
+
+        restored = Config()
+        self.assertEqual(restored.settings.plugins, ['qq'])
+        self.assertEqual(list(restored.settings.agent_settings), ['qq:judge'])
+        self.assertTrue(RETIRED.isdisjoint(system_ids()))
+        registry = Registry()
+        registry.runtime = SimpleNamespace(config=restored, store=self.store)
+        self.assertTrue(RETIRED.isdisjoint(row['name'] for row in registry.installed_catalog()))
+        with self.assertRaisesRegex(ValueError, '插件功能已移除'):
+            await registry.enable('virtual_life')
+
+        reopened = Store(root)
+        self.addCleanup(reopened.db.close)
+        statuses = {row['uid']: row['status'] for row in reopened.rows('SELECT uid,status FROM events')}
+        self.assertEqual(statuses, {**dict.fromkeys(RETIRED, 'cancelled'), 'qq': 'pending'})
+        self.assertEqual(reopened.kv_get('team:members'), [{'name': '历史成员'}])
+
+    def test_saved_wake_templates_render_retired_affect_field_as_empty(self):
+        self.assertEqual(validate_environment_template(LEGACY_AFFECT_DEFAULT), '')
+        template = '来源 {{ source.name }}{% if affect.summary %}：{{ affect.summary }}{% endif %}'
+        self.assertEqual(validate_environment_template(template), template)
+        self.assertEqual(render(template, {'source': {'name': '网页'}}), '来源 网页')
 
     async def test_managed_writes_survive_restart_without_reimport(self):
         search = SearchSettings()

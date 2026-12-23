@@ -21,6 +21,7 @@ from .personas import Personas
 from .agents import Agents
 from .compression import Compression
 from .workspace import Workspace
+from .workspace_sources import WorkspaceSources
 from .skills import Skills
 from .live import Live
 from .chat import Chat
@@ -49,6 +50,7 @@ class Runtime:
         self.store.on_event = self.chat.event
         self.store.on_log = lambda row: self.live.publish('activity', activity=row) if row['run_id'] else None
         self.workspace = Workspace(config.root / 'workspace', store)
+        self.workspaces = WorkspaceSources(self)
         self.skills = Skills(self)
         from .tool_leases import ToolLeases
         self.tool_leases = ToolLeases(self)
@@ -61,8 +63,6 @@ class Runtime:
         self.states = States(self)
         from .apis import APIService
         self.apis = APIService(self)
-        from .affect import AffectService
-        self.affect = AffectService(self)
         self.agents = Agents(self)
         self.compression = Compression(self)
         self.personas.in_use = self.agents.persona_in_use
@@ -77,7 +77,6 @@ class Runtime:
         self.current_run = None
         self.error = ""
         self.changed = asyncio.Event()
-        self.resource_locks = {}
         self.control = Control(self)
         self.metrics=StatusMetrics(self)
         self.request_prefix = RequestPrefixDiagnostics()
@@ -494,19 +493,17 @@ class Runtime:
     def prompt_environment(self, inv):
         if not self.agents.is_main(inv.agent_id):
             return []
-        affect = self.affect.prompt_data(inv)
-        rows = [injection(affect, source='framework.affect', category='data', role='user')] if affect else []
         template = inv.metadata["_model_settings"].wake_prompt_template
         if template:
             from .wake_prompt import context, render
             try:
                 rendered = render(template, context(self, inv))
                 if rendered:
-                    rows.append(injection(rendered, source='framework.wake_prompt', category='environment', role='user'))
+                    return [injection(rendered, source='framework.wake_prompt', category='environment', role='user')]
             except ValueError as exc:
                 self.store.log('warning', 'framework', 'wake_prompt.failed', run_id=inv.run_id,
                                data={'error': str(exc)[:500]})
-        return rows
+        return []
 
     async def agent_loop(self, messages, inv, *, lightweight=False, max_steps=None):
         self.prepare_agent(inv)

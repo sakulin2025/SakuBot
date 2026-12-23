@@ -1,4 +1,4 @@
-"""Incremental context archiving with a bounded working summary and retained raw tail."""
+"""Context compression by incremental summary or by truncating old turns."""
 import asyncio
 import copy
 import json
@@ -6,6 +6,7 @@ import time
 import uuid
 
 from .context_archive import ContextArchive, working_summary, projection, units
+from .context_rows import is_persistent
 from .store import encode
 from .token_budget import estimate
 
@@ -52,7 +53,6 @@ class Compression:
         return round(estimate(messages,tools)*self.ratios.get(model_id,1))
 
     def plan(self, messages, inv, window, force):
-        from .context_rows import is_persistent
         active = next((i for i, row in enumerate(messages) if row.get('_context') or row.get('_active_task')), len(messages))
         task = next((row for row in reversed(messages[active:])
                      if row.get('_context', {}).get('kind') == 'wake' or row.get('_active_task')), None)
@@ -99,6 +99,41 @@ class Compression:
         if any(id(row) not in indexes for row in messages[start:end]):return None
         if not force and estimate(selected)<2000:return None
         return start,end,selected,previous
+
+    def truncation_groups(self, messages, inv):
+        history = []
+        for row in messages:
+            if row.get('_context') or row.get('_active_task'):
+                break
+            if row.get('role') == 'system' or not is_persistent(row):
+                continue
+            if inv.agent_id == 'main' and not (row.get('_history_position') or row.get('_summary')):
+                continue
+            history.append(row)
+
+        groups = units(history, by_turn=True)
+        active_wake = any(row.get('_active_task') or row.get('_context', {}).get('kind') == 'wake'
+                          for row in messages)
+        if groups and not active_wake and any(not row.get('_summary') for row in groups[-1]):
+            groups.pop()
+        return groups
+
+    def truncate(self, messages, inv, tools, request_tail, limit, force, groups):
+        def proposal(count):
+            selected = [row for group in groups[:count] for row in group]
+            removed = {id(row) for row in selected}
+            return [row for row in messages if id(row) not in removed], selected
+
+        # Find the shortest removable prefix that fits. Each additional group only reduces tokens.
+        first, last = 1, len(groups)
+        while not force and first < last:
+            middle = (first + last) // 2
+            retained, _ = proposal(middle)
+            if self.tokens([*retained, *request_tail], tools, inv.model_id) < limit:
+                last = middle
+            else:
+                first = middle + 1
+        return proposal(last)
 
     def segments(self, selected, window):
         budget=max(1000,min(10000,window//4))
@@ -192,7 +227,7 @@ class Compression:
             if not plan:return
             signature=self.archive.key(inv.agent_id,plan[2])
             if self.prepared.get(inv.agent_id)==signature:return
-            record={'id':uuid.uuid4().hex,'at':time.time(),'model_id':inv.model_id,'status':'preparing','phase':'archive','chunks':[]}
+            record={'id':uuid.uuid4().hex,'at':time.time(),'model_id':inv.model_id,'mode':'llm_summary','status':'preparing','phase':'archive','chunks':[]}
             inv.metadata.setdefault('compressions',[]).append(record)
             async with self.locks.setdefault(inv.agent_id,asyncio.Lock()):
                 await self.prepare(plan[2],inv,settings,window,record)
@@ -210,6 +245,8 @@ class Compression:
         trigger = trigger or ('manual' if force else 'threshold')
         settings=inv.metadata.get('_model_settings',self.runtime.config.settings)
         if not force and not settings.compression_enabled:return
+        mode = settings.compression_mode
+        truncate = mode == 'truncate'
         _,model=settings.selected_model(model_id=inv.model_id)
         if not model:return
         window=model.effective_window() or settings.context_chars
@@ -220,7 +257,7 @@ class Compression:
         used=self.tokens([*messages, *request_tail],tools,inv.model_id)
         if not force and used<limit:
             if trigger == 'idle':return {'status':'skipped','reason':'below_threshold'}
-            if used>=limit*.75 and time.time()>=self.cooldown.get(inv.agent_id,0) and not self.preparing.get(inv.agent_id):
+            if not truncate and used>=limit*.75 and time.time()>=self.cooldown.get(inv.agent_id,0) and not self.preparing.get(inv.agent_id):
                 task=asyncio.create_task(self.prewarm(copy.deepcopy(messages),inv,settings,window))
                 self.preparing[inv.agent_id]=task
                 self.runtime.jobs.append(task)
@@ -229,53 +266,62 @@ class Compression:
                     if job in self.runtime.jobs:self.runtime.jobs.remove(job)
                 task.add_done_callback(done)
             return
-        if not force and time.time()<self.cooldown.get(inv.agent_id,0):
+        if not truncate and not force and time.time()<self.cooldown.get(inv.agent_id,0):
             if used+reserve>=window:raise RuntimeError('压缩处于失败冷却期且原上下文超窗，已保留原文；请检查压缩记录后重试')
             return {'status':'skipped','reason':'cooldown'}
-        plan=self.plan(messages,inv,window,force)
-        if not plan:
-            if force:raise RuntimeError('没有可归档的完整旧轮次；近期原文和当前任务保持不变')
-            return {'status':'skipped','reason':'no_complete_history'}
-        start,end,selected,previous=plan
-        record={'id':uuid.uuid4().hex,'at':time.time(),'model_id':inv.model_id,'trigger':trigger,'input_bytes':len(encode(selected).encode()),
+        if truncate:
+            groups = self.truncation_groups(messages, inv)
+            if not groups:
+                if force: raise RuntimeError('没有可截断的旧上下文')
+                return {'status': 'skipped', 'reason': 'no_complete_history'}
+            proposed, selected = self.truncate(messages, inv, tools, request_tail, limit, force, groups)
+        else:
+            plan=self.plan(messages,inv,window,force)
+            if not plan:
+                if force:raise RuntimeError('没有可归档的完整旧轮次；近期原文和当前任务保持不变')
+                return {'status':'skipped','reason':'no_complete_history'}
+            start,end,selected,previous=plan
+        record={'id':uuid.uuid4().hex,'at':time.time(),'model_id':inv.model_id,'mode':mode,'trigger':trigger,'input_bytes':len(encode(selected).encode()),
                 'input_tokens_estimated':used,'status':'running','phase':'compact','chunks':[]}
         inv.metadata.setdefault('compressions',[]).append(record)
         def event(kind,**data):
             publish = self.runtime.live.publish if trigger in ('manual', 'idle') else self.runtime.conversation.process
             publish('compression.'+kind,run_id=inv.run_id,agent_id=inv.agent_id,compression_id=record['id'],**data)
-        self.runtime.store.log('info','agents','compression.started',run_id=inv.run_id,data={'id':record['id'],'input_tokens_estimated':used})
+        self.runtime.store.log('info','agents','compression.started',run_id=inv.run_id,data={'id':record['id'],'mode':mode,'input_tokens_estimated':used})
         self.persist(inv);event('started')
-        # Only foreground threshold compression interrupts the conversation with a notice.
-        if trigger == 'threshold' and inv.agent_id == 'main' and settings.compression_notice.strip():
-            try:
-                await self.runtime.conversation.notify(settings.compression_notice.strip(), source='agents',
-                    response_id='compression:'+record['id'], invocation=inv,
-                    meta={'compression_id': record['id'], 'compression_trigger': trigger})
-            except Exception as exc:
-                record['notice_error']=type(exc).__name__
         try:
-            async with self.locks.setdefault(inv.agent_id,asyncio.Lock()):
-                archived=await self.prepare(selected,inv,settings,window,record)
-                text='旧工作摘要（可纠正）：\n'+previous+'\n新增独立归档摘要：\n'+encode(archived)
-                summary=await self.summarize(selected,inv,settings,record,WORKING_PROMPT,text,3200)
+            # Only foreground threshold compression interrupts the conversation with a notice.
+            if trigger == 'threshold' and inv.agent_id == 'main' and settings.compression_notice.strip():
+                try:
+                    await self.runtime.conversation.notify(settings.compression_notice.strip(), source='agents',
+                        response_id='compression:'+record['id'], invocation=inv,
+                        meta={'compression_id': record['id'], 'compression_trigger': trigger})
+                except Exception as exc:
+                    record['notice_error']=type(exc).__name__
+            position = max((row.get('_history_position', 0) for row in selected), default=0)
+            summary, archived = '', []
+            if not truncate:
+                async with self.locks.setdefault(inv.agent_id,asyncio.Lock()):
+                    archived=await self.prepare(selected,inv,settings,window,record)
+                    text='旧工作摘要（可纠正）：\n'+previous+'\n新增独立归档摘要：\n'+encode(archived)
+                    summary=await self.summarize(selected,inv,settings,record,WORKING_PROMPT,text,3200)
+                replacement = working_summary(summary)
+                if not position and all(row.get('_context') for row in selected):
+                    from .context_rows import context_row
+                    replacement = context_row(replacement, 'summary')
+                old_summary = [i for i, row in enumerate(messages[:start]) if row.get('_summary')
+                               and (inv.agent_id != 'main' or position and not row.get('_history_position'))]
+                proposed=messages[:start]+[replacement]+messages[end:]
+                for i in reversed(old_summary):proposed.pop(i)
             if commit_check and not commit_check():
                 raise asyncio.CancelledError('主会话状态已变化，取消闲时压缩提交')
-            position = max((row.get('_history_position', 0) for row in selected), default=0)
-            replacement = working_summary(summary)
-            if not position and all(row.get('_context') for row in selected):
-                from .context_rows import context_row
-                replacement = context_row(replacement, 'summary')
-            old_summary = [i for i, row in enumerate(messages[:start]) if row.get('_summary')
-                           and (inv.agent_id != 'main' or position and not row.get('_history_position'))]
-            proposed=messages[:start]+[replacement]+messages[end:]
-            for i in reversed(old_summary):proposed.pop(i)
             if estimate(proposed,tools)>=estimate(messages,tools):
                 raise RuntimeError('压缩未减少上下文；已保留原文及归档，暂不替换')
             cutoff=max((row.get('_event_id',0) for row in selected),default=0)
-            if inv.agent_id == 'main' and position:
+            if inv.agent_id == 'main' and (position or truncate and any(row.get('_summary') for row in selected)):
                 store = self.runtime.store
                 previous = store.kv_get('agent:main-summary', {'cutoff': 0})
-                store.kv_set('agent:main-summary', {**previous, 'position': position,
+                store.kv_set('agent:main-summary', {**previous, 'position': max(position, previous.get('position', 0)),
                     'text': summary, 'archives': [row['id'] for row in archived]})
             messages[:]=proposed
             record.update(status='done',finished=time.time(),summary=summary,summary_bytes=len(summary.encode()),
@@ -284,7 +330,7 @@ class Compression:
             current = self.runtime.current_run
             if current and current['id'] == inv.run_id and current.get('kind') == 'compression':
                 current['_compression_committed'] = True
-            self.runtime.store.log('info','agents','context.compressed',run_id=inv.run_id,data={'id':record['id'],'cutoff':cutoff,'summary_bytes':record['summary_bytes']})
+            self.runtime.store.log('info','agents','context.compressed',run_id=inv.run_id,data={'id':record['id'],'mode':mode,'cutoff':cutoff,'summary_bytes':record['summary_bytes']})
             event('completed')
             if inv.instance:await inv.instance.dispatch('compressed',{'run_id':inv.run_id,**record,'invocation':inv})
             return {'status':'done','id':record['id']}
@@ -292,7 +338,7 @@ class Compression:
             error=str(exc)[:500] or type(exc).__name__
             interrupted=isinstance(exc,asyncio.CancelledError)
             record.update(status='interrupted' if interrupted else 'failed',finished=time.time(),error=error)
-            if not interrupted:self.cooldown[inv.agent_id]=time.time()+120
+            if not truncate and not interrupted:self.cooldown[inv.agent_id]=time.time()+120
             event('failed',error=error)
             self.runtime.store.log('info' if interrupted else 'error','agents','compression.failed',run_id=inv.run_id,data={'id':record['id'],'error':error})
             if force or trigger == 'idle' or interrupted or used+reserve>=window:raise

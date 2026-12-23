@@ -777,10 +777,6 @@ h3 {
   background: var(--warning-soft);
   color: var(--warning);
 }
-.plugin-icon.team {
-  background: var(--positive-soft);
-  color: var(--positive);
-}
 .plugin-card h2 {
   font-size: 15px;
 }

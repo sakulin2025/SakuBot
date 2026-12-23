@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useSystemPanel } from '../panel-api'
+import WorkspaceSources from './WorkspaceSources.vue'
 import {
   ref,
   reactive,
@@ -298,7 +299,8 @@ async function confirmUpload() {
 onMounted(load);
 </script>
 <template>
-  <SPageHeader title="工作空间" :count="total" floating
+  <WorkspaceSources />
+  <SPageHeader title="本地文件" :count="total" floating
     ><SButton icon="folder" @click="createFolder">新建目录</SButton
     ><SButton icon="file" @click="createFile">新建文件</SButton
     ><SButton icon="upload" :loading="busy" @click="uploadInput?.click()"

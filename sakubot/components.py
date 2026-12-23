@@ -5,6 +5,7 @@ from pathlib import Path
 SYSTEM_ROOT = Path(__file__).parent / 'system'
 BUILTIN_ROOT = Path(__file__).parent / 'plugins'
 ALIASES = {'pdf': 'office', 'documents': 'office', 'spreadsheets': 'office'}
+RETIRED = frozenset({'affect', 'team', 'subagents', 'virtual_life'})
 
 
 def system_ids():
@@ -24,7 +25,8 @@ def builtin(identifier):
 
 
 def optional_ids(identifiers):
-    return list(dict.fromkeys(canonical(name) for name in identifiers if not required(canonical(name))))
+    names = map(canonical, identifiers)
+    return list(dict.fromkeys(name for name in names if name not in RETIRED and not required(name)))
 
 
 def visible_ids(identifiers):
@@ -42,15 +44,3 @@ def migrate_saved(store):
             changed = True
     if changed:
         store.kv_set('personas', personas)
-    members = store.kv_get('team:members', [])
-    changed = False
-    for member in members:
-        persona = member.get('persona')
-        if isinstance(persona, dict):
-            previous = persona.get('visible_plugins')
-            current = visible_ids(previous)
-            if previous != current:
-                persona['visible_plugins'] = current
-                changed = True
-    if changed:
-        store.kv_set('team:members', members)

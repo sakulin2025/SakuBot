@@ -8,11 +8,11 @@
 
 新插件推荐 `self.skill_function(handler, skill='技能目录', name='函数名', tool_exposure=None)`，在 SKILL.md 的 functions 中声明 backend。显式 Schema 使用 `self.skill_handler(...)`。显式 tool_exposure='internal' 可保留旧自动化程序兼容方法；需要同时提供模型工具时设 deferred，按插件整组加载。少量基础入口可用 core。
 
-展示方式 exposure 与调用范围 audience 相互独立。audience 默认 all（通用），main 为主智能体专属；模型工具和原生技能使用同一授权策略，均受插件可见性约束。专属功能仅接受主智能体或获允许主副本的直接模型调用，第三方插件、自动化脚本与技能文件脚本不能通过转调继承主权限。`Plugin.call_tool` 以 origin=plugin 调用通用工具，不冒充控制台。自动化创建、修改、绑定及团队成员创建、修改继续为通用能力。
+展示方式 exposure 与调用范围 audience 相互独立。audience 默认 all（通用），main 为主智能体专属；模型工具和原生技能使用同一授权策略，均受插件可见性约束。专属功能仅接受主智能体或获允许主副本的直接模型调用，第三方插件、自动化脚本与技能文件脚本不能通过转调继承主权限。`Plugin.call_tool` 以 origin=plugin 调用通用工具，不冒充控制台。自动化创建、修改、绑定继续为通用能力。
 
 完整原生注册示例、技能自带 Python 函数、参数和权限契约见 [工具组与技能函数](skill-execution.md)。下面的最小工具示例仍用于确需逐步交互的模型工具；不要用逐工具转发脚本代替技能函数。
 
-memory_search、memory_write、tool_search、tool_load 和 mcp_tools 兼容入口属于主智能体专属。普通子代理不能搜索、写入长期记忆，也不自动召回；其可见通用工具自动提供。skill_search/read/read_file/tool 保持通用。
+memory_search、memory_write、tool_search、tool_load 和 mcp_tools 兼容入口属于主智能体专属。插件智能体不能搜索、写入长期记忆，也不自动召回；其可见通用工具自动提供。skill_search/read/read_file/tool 保持通用。
 
 ## 1. 安装位置与当前实现
 
@@ -219,7 +219,7 @@ self.remove_agent("writer")
 | `agent.id` | 完整声明 ID |
 | `agent.instance_id` | 当前实例标识；重置不会改变，卸载后重新加载会改变 |
 | `agent.tool(name, description, parameters, handler)` | 为这个实例添加临时工具；同一插件再次注册同名工具会更新 |
-| `agent.with_tool_loading(mode='deferred')` | 对具有主专属资格的实例，deferred 按组手动加载、eager 自动提供工具；其余子代理及关闭专属权限的主副本一律自动提供可见通用工具，不创建加载租约 |
+| `agent.with_tool_loading(mode='deferred')` | 对具有主专属资格的实例，deferred 按组手动加载、eager 自动提供工具；插件智能体及关闭专属权限的主副本一律自动提供可见通用工具，不创建加载租约 |
 | `agent.inject(content, role="user", temporary=False)` | 暂存下一次调用的上下文；temporary=True 仅该次 wake 有效，不保存为历史或摘要；role 只支持 user / assistant |
 | `agent.on(event, callback)` | 注册同步或异步回调，返回解绑函数 |
 | `agent.wake(goal, ...)` | 立即返回可等待的 asyncio Task |
@@ -319,7 +319,6 @@ state = self.cancel_wake(queued["id"])
 
 `cancel_wake` 只取消状态为 pending 的 wake；运行中、已完成或重复取消时返回 `cancelled=False` 及当前状态，不中断 Agent。不存在时 status=missing。取消后的事件不参与后续上下文。管理接口 `POST /api/events/{id}/cancel` 使用同一实现；`POST /api/events` 的唤醒事件支持 `message_tail`、`wake_details` 与 `temporary_context`。
 
-专业团队成员每轮工具后收到一次临时进度提示，由成员用 `team_update_progress` 决定性更新；`team_tasks` 与任务页面返回 progress、progress_at、tool_rounds。仅主 Agent 经工具查询到终态结果时取消相应 pending 完成通知，并标记已知；若通知尚未入队，后续也不会再排入。网页轮询和其他成员查询不改变主 Agent 的通知状态。
 - 暂停或恢复：`invocation`、`run_id`。
 - 重置：`instance_id`。
 
@@ -327,13 +326,7 @@ state = self.cancel_wake(queued["id"])
 
 ## 7. 待确认与暂停恢复
 
-专业团队已经使用此机制，参考 `sakubot/system/team/confirmations.py`：
-
-1. 给成员实例注册 `team_wait_confirmation` 临时工具。
-2. 工具创建 Future，持久化请求，`emit("wake", ...)` 唤醒主 Agent。
-3. 工具通过 `await agent.wait_for(future, invocation=inv)` 等待。
-4. 主 Agent 自行判断或询问主人，再调用 `team_resolve`；页面也能答复。
-5. 解析函数写入结果并 `future.set_result(...)`，原工具调用返回，成员继续原任务。
+插件需要暂停自己的 Agent 时，可以用 `await agent.wait_for(future, invocation=inv)`。答复处理函数提交结果后调用 `future.set_result(...)`，原工具调用继续执行。
 
 等待期间暂停执行超时，释放全局并发名额；同一单例的串行锁仍被占用，后续任务继续排队。计时在重新获取执行名额后恢复。插件自身持有的资源锁不会被框架自动释放。
 
@@ -534,10 +527,53 @@ Skills 插件的工具让模型按需读取正文与参考文件。工作空间�
 SDK 新增 `host.upload(path, file)`（PUT 原始文件）与 `host.download(path, filename)`，自动带宿主管理凭据。详见 [工作空间和 Skill](workspace-skills.md)。
 
 
-### Shell（0.10.1）
+### 动态工作空间
 
-`await self.workspace.shell(command, cwd='', timeout=60)` 保留程序使用的有界前台执行器，命令运行在 SakuBot 容器中。默认工作目录 /data/workspace，初始 cwd 为其相对目录；命令本身没有目录沙箱。返回合并输出、退出码、超时与截断标志。调用是独立进程，结束时清理进程组，不维持后台服务。Shell 写入不使用文件版本保护。 模型侧 workspace_shell 已统一为常驻工具，必填 command、description，wait_seconds 默认10、最大30、0立即后台；timeout 是独立的总运行上限。新式程序入口为 await self.workspace.shell_runner.submit(command, description, cwd="", timeout=3600, wait_seconds=10)。主 Agent 的 workspace_shell_wait(id,message,wait_seconds=10) 先按 message_send 的路由提交进度，再等待，不直接调用平台 API。skill_read 结果新增 directory，表示技能实际目录，供明确使用 Shell 的脚本操作定位。
+本地文件区通过 `self.workspace` 访问。`await self.workspace.shell(command, cwd='', timeout=60)` 提供容器内有界前台执行，`shell_runner.submit` 提供等待和转后台。Agent 的 `workspace_shell` 在所选目标执行，底层文件服务仍使用本地共享目录。
 
+插件在 `setup()` 和来源配置变更后调用 `self.manage_workspaces(entries)`，按插件替换整份声明。当前支持 `kind="ssh"`：
+
+```python
+self.manage_workspaces([
+    {
+        "id": device_id,
+        "name": name,
+        "description": description,
+        "kind": "ssh",
+        "directory": "~",
+        "shell": "auto",
+        "revision": device_revision,
+        "open_connection": lambda: self.client.lease_device(device_id, device_revision),
+    }
+])
+```
+
+`id` 为插件内稳定标识，框架对外使用 `<插件 ID>:<id>`。`directory` 为起始目录，默认 `~`。`shell` 支持 `auto`、`posix` 和 `powershell`。`open_connection` 是无参数工厂，返回异步上下文管理器，进入时交付已认证的 AsyncSSH 连接，退出时释放连接。凭据及连接对象由插件保管。目录查询只返回公开元数据。
+
+当连接目标或身份设置变更时更新 `revision`，框架会使旧选择失效并停止该来源的旧任务。只改名称和描述时可沿用原版本。`manage_workspaces([])` 撤销插件声明，插件停用或卸载时也会自动撤销。切换、命令、后台任务和停止由框架处理，插件可继续提供文件传输工具，并使用同一个公开 ID 定位设备。
+
+### 工具在聊天中的显示
+
+`tool()`、`function()`、`skill_handler()`、`skill_function()` 和 `agent.tool()` 都可选传入 `display=ToolDisplay(...)`。显示字段用于控制台，模型参数、实际工具 ID 和调用结果按原协议传递。
+
+```python
+from sakubot.plugin import ToolDisplay
+
+self.function(self.scan_directory, display=ToolDisplay("获取工作目录列表"))
+self.function(
+    self.select_directory,
+    display=ToolDisplay(
+        label="切换目录",
+        matched=lambda args, target: f"将目录切换到「{target['name']}」" if target else None,
+    ),
+)
+```
+
+`label` 是开始调用时的文案。`matched` 可为固定文字或同步函数 `(args, target) -> str | None`。框架在匹配到已授权工具并校验参数后传入参数与空的 `target`。负责查找下一级资源的工具，可在成功查找并确认权限后调用 `self.tool_matched(invocation, "select_directory", {"name": directory.name})`，让同一声明格式化已命中的目标。格式化应只读取输入，可返回空值沿用当前文案。仅传入适合在聊天中显示的字段。
+
+命中文案在执行前保存，完成和失败状态在聊天中独立显示。可用 `icon` 指定控制台图标。省略显示声明时，聊天使用工具 ID，详情也可查看该 ID。
+
+技能清单也可令具名入口声明可选 `label`，例如在 `SKILL.md` 的 `functions.summarize` 中配置 `label: 汇总数值`。字段适用于原生后端或技能自带脚本，最多 160 字符。
 
 ## 插件可用性（0.11）
 
@@ -548,7 +584,7 @@ def availability(self):
     return {"available": self.client_connected, "reason": "" if self.client_connected else "设备未连接"}
 ```
 
-QQ 已采用此接口，断线时从全部 Agent 的工具列表撤下。QQ 不再是必需插件，插件无需绑定 QQ 就可启动。框架 `self.runtime.main_target()` 返回 main；默认事件目标、协作任务、团队回报与待确认都使用该主上下文。
+QQ 已采用此接口，断线时从全部 Agent 的工具列表撤下。QQ 不再是必需插件，插件无需绑定 QQ 就可启动。框架 `self.runtime.main_target()` 返回 main；默认事件目标使用该主上下文。
 
 网页主对话 `/chat` 使用框架 Store.events，不创建独立 Agent。`self.emit` 的事件和工具过程可实时出现在网页，插件无需直接操作 WebSocket。QQ 投递与主对话保存解耦；网页在 QQ 离线或停用时仍可使用。
 
@@ -592,7 +628,7 @@ class Extension(Plugin):
 
 运行设置 → 主对话：
 
-- 智能：源收到新输入时立即持久化切换当前响应源。不等任务结束；排队任务、正在执行的后续输出、定时任务、网页发言和团队回调都使用当前源。重复输入不会再次切换。首次尚未选择来源时，仅网页接收。
+- 智能：源收到新输入时立即持久化切换当前响应源。不等任务结束；排队任务、正在执行的后续输出、定时任务、网页发言都使用当前源。重复输入不会再次切换。首次尚未选择来源时，仅网页接收。
 - 广播：所有源均可输入，只有勾选源接收主响应。来源输入不会改动勾选列表。
 - 网页：两种模式下均同步，不参与响应源切换，也不受勾选影响。
 - 工具调用过程：控制源的 `tool` 接口，网页过程面板始终保留。
@@ -649,13 +685,11 @@ agent.with_plugins(['workspace', 'skills'])
 
 `persona_mode` 的 default 和 library 仍用于框架管理人格：默认使用框架默认人格，引用人格库时指定 persona_id。未填写 mode 时，有 persona_id 使用人格库，否则默认人格。managed 不接收内嵌 persona 内容，插件先声明再通过实例方法提供运行参数。
 
-`set_agents()` 同样只传声明元数据。插件加载时从自己的持久化存储中恢复配置，再逐一设置实例；卸载后实例配置被撤销，下次加载需重新设置。清空上下文、重置实例不会清除这些插件提供的运行配置。专业团队把正文和可见插件存放在 `team:members` 中，其页面与 AI 工具编辑这些内容，核心 Agent 管理的人格列仅显示“自管理”，没有人格查看、编辑或覆盖入口。框架模型设置仍可覆盖插件默认模型。
+`set_agents()` 同样只传声明元数据。插件加载时从自己的持久化存储中恢复配置，再逐一设置实例；卸载后实例配置被撤销，下次加载需重新设置。清空上下文、重置实例不会清除这些插件提供的运行配置。控制台在人格列显示“自管理”。框架模型设置仍可覆盖插件默认模型。
 
 每次任务实际启动时，框架从实例取得插件提供的人格提示词和可见插件快照。人格正文不作为 Agent 声明或管理数据返回。实际请求追踪仍反映发送给模型的提示词。角色和模型修改在下一次任务启动时生效，包括排队任务。工具列表首次发送时按函数名固定，短暂离线不移除定义。工具调用按当前插件状态和可见范围检查，停用插件、撤销可见性或替换函数声明时立即阻止相应调用。新增工具从下一次唤醒可见。
 
-对同一 ID 再次 `agent()` 是更新声明，保留实例、临时工具、回调、上下文、运行中和排队任务；新增 ID 不重载插件。`set_agents()` 是全量替换，遗漏的旧 ID 会被移除并中断。专业团队的成员创建、编辑使用增量声明和实例设置接口，删除只撤销对应成员。
-
-专业团队提供 `team_create_member`、`team_get_member`、`team_update_member` 和 `team.create-agent` Skill；人格正文的查看与编辑属于专业团队自身的 API，不是框架的人格管理 API。
+对同一 ID 再次 `agent()` 是更新声明，保留实例、临时工具、回调、上下文、运行中和排队任务；新增 ID 不重载插件。`set_agents()` 是全量替换，遗漏的旧 ID 会被移除并中断。
 
 ## 定时目标与目录列表版本
 
@@ -932,7 +966,7 @@ MCP 是框架内置客户端，通过插件页的 MCP 标签页管理，不依�
 
 ## 插件自管理 MCP 来源
 
-自管理 Agent 可用 `agent.with_mcp(server_ids=None)` 独立设置 MCP 来源，None 表示全部允许的来源、空列表禁用远端 MCP 工具；不混用 with_plugins 的插件 ID。专业团队的创建/更新工具对应 visible_mcp，team_get_member 返回 available_mcp。服务器白名单、全局工具开关和插件提供者就绪状态继续生效；副本继承选择，运行期间撤销即时检查。MCP 函数采用可读的 `mcp__来源名称__工具名`，以当前 mcp_tools 返回的 function 为准。
+自管理 Agent 可用 `agent.with_mcp(server_ids=None)` 独立设置 MCP 来源，None 表示全部允许的来源、空列表禁用远端 MCP 工具；不混用 with_plugins 的插件 ID。服务器白名单、全局工具开关和插件提供者就绪状态继续生效；副本继承选择，运行期间撤销即时检查。MCP 函数采用可读的 `mcp__来源名称__工具名`，以当前 mcp_tools 返回的 function 为准。
 
 `self.manage_mcp_sources(entries)` 动态替换本插件的完整 MCP 声明列表，框架只读展示其配置、拒绝编辑和删除；配置和凭据仍由插件保存。`open_transport()` 工厂返回异步上下文，进入时建立传输、退出时回收资源。插件准备完成后才连接，卸载时先撤销工具和关闭传输，再执行插件 stop。
 

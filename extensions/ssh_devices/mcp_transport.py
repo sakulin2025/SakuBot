@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import anyio
 import asyncssh
 from sakubot.mcp_client import stdio_transport
+from sakubot.workspace_ssh import detect_shell
 
 from .client import PluginError
 from .mcp_http import http_transport
@@ -163,7 +164,10 @@ async def transport(pool, record, *, diagnostics=None):
             platform = record['platform']
             if platform == 'auto':
                 phase('platform_detect')
-                platform = await pool.client.detect_platform(lease)
+                if not lease.platform:
+                    shell = await detect_shell(lease.ssh)
+                    lease.platform = 'windows' if shell == 'powershell' else 'posix'
+                platform = lease.platform
             command = launch_command(record, platform)
         phase('process_start')
         process = await lease.ssh.create_process(command, encoding=None, request_pty=False)

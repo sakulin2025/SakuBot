@@ -98,12 +98,12 @@ class FailedRequests:
         from .wake_routing import is_source_notice
         from .wake_content import LEGACY_AUTOMATION_PREFIXES, normalize_legacy_message
 
-        regenerated = {'framework.wake_prompt', 'framework.reply_location', 'framework.affect'}
+        obsolete_sources = {'framework.wake_prompt', 'framework.reply_location', 'framework.affect'}
 
         def obsolete(item):
             content = item.get('content')
             source = item.get('_injection', {}).get('source') or item.get('_context', {}).get('source')
-            return (source in regenerated or retired_wake_note(item)
+            return (source in obsolete_sources or retired_wake_note(item)
                     or (not self.runtime.config.settings.conversation.source_change_enabled and is_source_notice(item))
                     or (not is_persistent(item) and isinstance(content, str)
                         and (content.startswith(('【QQ 账号资料】', '插件状态资料，供本轮参考。'))

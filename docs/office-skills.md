@@ -12,7 +12,7 @@
 | 文档 | document_read、document_create、document_replace、document_convert、document_render |
 | 表格 | spreadsheet_read、spreadsheet_create、spreadsheet_update、spreadsheet_recalculate、spreadsheet_errors、spreadsheet_render |
 
-每个插件自带 SKILL.md 和编程参考，含工作空间输出约定、读写示例、内容/版式检查、格式限制与附件交付流程。没有配置项和额外管理页面；可在现有插件页启停，在能力页查看 Skill 和函数。人格的显式插件可见性保持原设置。
+每个插件自带 SKILL.md 和编程参考，含工作空间输出约定、读写示例、内容/版式检查、格式限制与附件交付流程。没有配置项和额外管理页面；可在现有插件页启停，在“插件与工具 → 技能”查看使用文档。人格的显式插件可见性保持原设置。
 
 ## 依赖与文件
 

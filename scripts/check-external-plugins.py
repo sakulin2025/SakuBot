@@ -21,6 +21,7 @@ import httpx
 import jsonschema
 
 NAMES=['ssh_devices','ha_control','minecraft_status','scanelf','qweather','alist_manage','deepseek_balance','image_gallery','context_reminders']
+WITHOUT_PANELS = {'qweather', 'deepseek_balance', 'image_gallery'}
 REPORT={'started':time.time(),'checks':[]}
 LIVE=Path('/data')
 SECRET=[]
@@ -78,6 +79,7 @@ async def main():
         invocation=Invocation('audit:'+uuid.uuid4().hex,'main',origin='dashboard',call_id=uuid.uuid4().hex,model_id=selected.id if selected else '')
         return await runtime.registry.call(name,args,invocation)
     try:
+        await runtime.registry.enable('workspace')
         for name in NAMES:
             await check(name,'load',lambda name=name:runtime.registry.enable(name))
         plugins={p.id:p for p in runtime.registry.plugins}
@@ -88,6 +90,19 @@ async def main():
             for name in NAMES:
                 async def api_page(name=name):
                     require(any(p['name']==name and p['loaded'] and not p['builtin'] for p in registry['plugins']),'plugin is not loaded as external')
+                    own=[item for item in functions if item['plugin_id']==name]
+                    require(own,'no visible functions')
+                    for item in own:jsonschema.Draft202012Validator.check_schema(item['parameters'])
+                    if name in WITHOUT_PANELS:
+                        require(not any(p['plugin_id'] == name for p in registry['pages']), 'unexpected registered panel')
+                        require((await http.get('/api/extensions/'+name+'/manage')).status_code == 404, 'legacy management API still responds')
+                        require((await http.get('/extensions/'+name+'/manage/')).status_code == 404, 'legacy panel still responds')
+                        settings = (await http.get('/api/plugins/'+name+'/settings')).raise_for_status().json()
+                        require(settings['fields'], 'missing settings fields')
+                        for field in settings['fields']:
+                            if field['type'] == 'secret':
+                                require(settings['values'][field['key']] == '', 'secret returned in settings')
+                        return {'settings': len(settings['fields']), 'tools': len(own)}
                     response=await http.get('/api/extensions/'+name+'/manage');response.raise_for_status()
                     body=response.json();require(body['sections'] and isinstance(body['data'],dict),'invalid management state')
                     for section in body['sections']:
@@ -100,11 +115,8 @@ async def main():
                     require(assets,'no compiled page assets')
                     for asset in assets:
                         result=await http.get('/extensions/'+name+'/manage/'+asset[2:]);result.raise_for_status();require(len(result.content)>20,'empty asset')
-                    own=[item for item in functions if item['plugin_id']==name]
-                    require(own,'no visible functions')
-                    for item in own:jsonschema.Draft202012Validator.check_schema(item['parameters'])
                     return {'sections':len(body['sections']),'tools':len(own),'assets':len(assets)}
-                await check(name,'live management, assets, schema and secret redaction',api_page)
+                await check(name,'live console surface, schema and secret redaction',api_page)
         # Isolated UI actions cover actual management callbacks, not a second implementation.
         for name,p in plugins.items():
             if not hasattr(p,'config'):continue
@@ -131,49 +143,25 @@ async def main():
         await check('ssh_devices','device CRUD and public key',ssh_crud)
         async def windows_protocol():
             import base64
-            from types import SimpleNamespace
-            from unittest.mock import AsyncMock
-            connection_type=type(ssh.client.connection(next(iter(ssh.client.sessions.values())))) if ssh.client.sessions else importlib.import_module('sakubot_extension_ssh_devices.client').Connection
-            connection=connection_type()
-            connection.platform='windows';connection.home='C:/Users/audit';connection.cwd=connection.home
-            output=asyncio.StreamReader()
-            class Input:
-                def write(self,value):
-                    decoded=base64.b64decode(value.strip()).decode('utf-8')
-                    marker=re.search(r'SSH_[0-9a-f]{32}',decoded)
-                    if marker:output.feed_data(('audit-output\r\n'+marker[0]+':0\r\nC:/Users/audit\r\n'+marker[0]+'_END\r\n').encode())
-                async def drain(self):pass
-            class TextOutput:
-                async def read(self,size):return (await output.read(size)).decode('utf-8')
-                def at_eof(self):return output.at_eof()
-            shell=SimpleNamespace(stdin=Input(),stdout=TextOutput(),close=lambda:None)
-            created=[]
-            async def create_process(command,**kwargs):
-                created.append(command);return shell
-            connection.ssh=SimpleNamespace(create_process=create_process)
-            device=next(iter(ssh.client.devices))
-            identifier='audit-windows'
-            ssh.client.sessions[identifier]={'id':identifier,'device_id':device,'timeout':5,'cwd':''}
-            ssh.client.connections[identifier]=connection
-            try:
-                with patch.object(ssh.client,'connect',new=AsyncMock()),patch.object(ssh.client,'detect_platform',new=AsyncMock(return_value='windows')),patch.object(ssh.client,'touch'):
-                    result=await ssh.client.execute(identifier,'Write-Output "test"',timeout=5)
-                require(result['exit_code']==0 and result['shell']=='powershell','Windows shell result was not parsed')
-                require(created and created[0].startswith('powershell.exe ') and not created[0].startswith('exec'),'Windows launch still depends on POSIX exec')
-                require(ssh.client.remote_path(connection,'C:\\Temp\\file.txt')=='C:/Temp/file.txt','Windows path normalization failed')
-                return True
-            finally:
-                ssh.client.sessions.pop(identifier,None);ssh.client.connections.pop(identifier,None)
+            from sakubot.workspace_ssh import _launch
+            launch, payload = _launch('powershell', 'C:/Users/audit', 'Documents', 'Write-Output "test"')
+            require(launch.startswith('powershell.exe '), 'incorrect framework Windows runner')
+            require('Write-Output "test"' in base64.b64decode(payload).decode(), 'command missing from payload')
+            require(ssh.client.remote_path('C:/Users/audit', r'C:\Temp\file.txt') == 'C:/Temp/file.txt',
+                    'Windows path normalization failed')
+            return True
         await check('ssh_devices','isolated Windows PowerShell transport and path handling',windows_protocol)
-        async def remote_device(index,device):
-            record=await ssh.client.session_action('open',device=device['id'],details={'description':'read-only audit','timeout':15})
-            try:
-                result=await ssh.client.execute(record['id'],'pwd',timeout=15)
-                require(result['exit_code']==0 and result['shell'] in ('posix','powershell'),'read-only command failed')
-                await check('ssh_devices',f'remote device {index} SFTP stat',lambda:ssh.client.files(record['id'],'stat','.'),external=True)
-                return {'shell':result['shell'],'exit_code':result['exit_code']}
-            finally:await ssh.client.session_action('remove',session_id=record['id'])
-        await asyncio.gather(*(check('ssh_devices',f'remote device {i} authentication and terminal',lambda i=i,d=d:remote_device(i,d),external=True) for i,d in enumerate(list(ssh.client.devices.values()),1)))
+        async def remote_device(device):
+            workspace_id = 'ssh_devices:' + device['id']
+            result = await call('workspace_shell', workspace_id=workspace_id, command='pwd',
+                                description='Check device directory', timeout=15, wait_seconds=15, notify=False)
+            require(result['exit_code']==0 and result['shell'] in ('posix','powershell'),'read-only command failed')
+            await check('ssh_devices', 'remote device SFTP stat',
+                        lambda: call('ssh_file', workspace_id=workspace_id, action='stat', path='.'), external=True)
+            return {'shell':result['shell'],'exit_code':result['exit_code']}
+        await asyncio.gather(*(check('ssh_devices',f'remote device {i} authentication and Shell',
+                                     lambda d=d: remote_device(d),external=True)
+                               for i,d in enumerate(list(ssh.client.devices.values()),1)))
         ha=plugins['ha_control']
         async def ha_read():
             result=await call('ha_query',summary=True);require(isinstance(result,dict),'HA live query failed: '+safe(result));return {'entities':len(result.get('entities',[]))}
@@ -339,10 +327,14 @@ async def main():
                 for name in NAMES:await cold_runtime.registry.enable(name)
                 cold_plugins={p.id:p for p in cold_runtime.registry.plugins}
                 for name,p in cold_plugins.items():
+                    if name in WITHOUT_PANELS:
+                        from sakubot.plugin_settings import public
+                        require(public(cold_runtime, name)['fields'], 'empty settings form missing: ' + name)
+                        continue
                     view=p.view()
                     if hasattr(view,'__await__'):view=await view
                     require(isinstance(view.get('data'),dict),'empty management state failed: '+name)
-                require(not cold_plugins['ssh_devices'].client.devices and not cold_plugins['ssh_devices'].client.sessions,'SSH empty setup restored old records')
+                require(not cold_plugins['ssh_devices'].client.devices,'SSH empty setup restored old records')
                 require(cold_plugins['ssh_devices'].client.key.get_fingerprint()!=ssh.client.key.get_fingerprint(),'empty SSH setup reused old key')
                 require(not cold_plugins['ha_control'].config['initialized'] and not cold_plugins['ha_control'].config['entities'],'HA empty setup restored entities')
                 require(not cold_plugins['minecraft_status'].state.get('servers',{}),'MC empty setup restored servers')

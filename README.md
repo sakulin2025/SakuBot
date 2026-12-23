@@ -34,6 +34,7 @@ Compose 使用 Docker 卷 `sakubot_data` 持久化容器内的 `/data`。首次�
 | 模型 · 模型 | 模型 ID、能力、请求参数、上下文窗口 |
 | 运行设置 | 执行参数、全局压缩、管理令牌 |
 | 活动中心 | 事件、日志、工具调用、运行记录、消息投递 |
+| 游乐场 | 工作空间、对外端点、状态表、程序、触发绑定、执行记录 |
 | QQ 插件 · NapCat | WebSocket、Token、QQ 主私聊、消息处理 |
 | 主对话 | 同一主上下文、正文流、实时工具过程 |
 | Agent 管理 | 默认人格、默认模型、Agent 人格与模型、主 Agent 开关 |
@@ -103,15 +104,6 @@ class Extension(Plugin):
 | memory | 长期记忆 | memory_search / memory_write / event_search |
 | timers | [定时事件源](docs/timers.md) | schedule_manage（可同时配置执行器） |
 | arrangements | [定时任务 → 安排](docs/arrangements.md) | arrangement_manage / arrangement_config |
-| team | 专业团队 | team_members / team_delegate / team_tasks / team_requests / team_resolve |
-
-| 专业团队 | 功能 |
-| --- | --- |
-| 成员 | 名称、描述、稳定 ID |
-| 声明 | 增删改立即同步 |
-| 委派 | 指定成员、目标、资料、资源、超时 |
-| 执行 | 各自人格、模型及可见插件；并行队列 |
-| 完成 | wake 主 Agent |
 
 ## 管理 API
 
@@ -197,7 +189,7 @@ await agent.reset()
 
 ## 消息 API（0.7）
 
-消息正文后的资料使用 `info`、`source` 等 XML 尾随分类，按相邻业务消息逐字段省略重复值。`emit`、`receive_main`、`Agent.wake` 和脚本 `script_wake` 支持 `message_tail`；活动中心简易详情展示完整分类和本轮省略原因。接口及恢复规则见[消息尾随分类](docs/message-tail.md)。
+消息正文后的资料使用 `info`、`source` 等 XML 尾随分类，按相邻业务消息逐字段省略重复值。`emit`、`receive_main`、`Agent.wake` 和脚本 `script_wake` 支持 `message_tail`；活动中心的事件详情展示完整分类和本轮省略原因。接口及恢复规则见[消息尾随分类](docs/message-tail.md)。
 
 ```python
 self.subscribe_messages(["Group:12345", "Private:12345"], self.on_message)
@@ -247,16 +239,9 @@ messages = self.get_messages("Group:67890", limit=20)
 | 主人主私聊 | 由主框架接入，不重复生成唤醒 |
 
 
-## 专业团队待确认（0.8）
-
-成员临时函数 `team_wait_confirmation` 接受 `kind=question/confirmation`、`question`、可选 `context` 和 `options`。调用后暂停当前执行，唤醒主 Agent。主 Agent 可以直接判断，也可以询问主人；再用 `team_resolve(request_id, answer, approved)` 答复。答复作为原工具调用的返回值，成员继续原任务。同一成员后续任务保持排队，其他成员可以并行。
-
-`team_requests` 获取待答复记录。专业团队页面的“待确认”页也可答复。重置、取消或卸载会结束等待；进程重启后等待标记为中断，不自动重放原任务或过期询问。
-
-
 ## 管理界面（0.9）
 
-模型和供应商位于 `/model`，通过页面内标签切换。事件、追踪日志、工具调用、运行记录和消息投递位于 `/activity`。旧地址自动跳转并保留运行 ID。
+模型和供应商位于 `/model`，通过页面内标签切换。事件、追踪日志、工具调用、运行记录和消息投递位于 `/activity`。脚本程序、触发绑定和执行记录位于游乐场。旧地址自动跳转并保留查询参数。
 
 `/settings` 集中执行参数、全局上下文压缩、消息处理和管理令牌。`PATCH /api/admin-token` 接收 `{"token":"新令牌"}`，写入 `/data/admin_token` 并立即生效。令牌支持 1～256 个可见 ASCII 字符。页面修改后更新当前会话登录凭据；其他客户端需要重新登录。
 
@@ -269,7 +254,7 @@ messages = self.get_messages("Group:67890", limit=20)
 
 文件局部修改使用 edit/patch 按原文匹配，支持行号漂移；整文件覆盖可提供 base_content 或 version，移动删除仍使用 version；新文件无需 version。服务使用原子写入和进程内共享锁，过期版本拒绝覆盖。文本编辑上限 1 MiB，工具读取分页，上传上限 20 MiB；下载无需把二进制放入模型上下文。
 
-能力页 `/functions` 包含“函数”和只读“技能”标签。独立技能位于 `data/skills/名字/SKILL.md`；包插件的 `skills/*/SKILL.md` 自动注册，随所属插件启停。插件也可通过 `self.skill(id, directory)` 动态注册和 `self.remove_skill(id)` 撤销。Skills 插件提供 skill_list、skill_read、skill_read_file。工作空间与技能索引在每次模型请求前按人格可见插件刷新，压缩后仍可重新读取。
+“插件与工具 → 技能”可查看技能正文和附属文件。独立技能位于 `data/skills/名字/SKILL.md`；包插件的 `skills/*/SKILL.md` 自动注册，随所属插件启停。插件也可通过 `self.skill(id, directory)` 动态注册和 `self.remove_skill(id)` 撤销。Skills 插件提供 skill_list、skill_read、skill_read_file。工作空间与技能索引在每次模型请求前按人格可见插件刷新，压缩后仍可重新读取。
 
 参见 [插件开发文档](docs/plugin-development.md)与[工作空间和技能](docs/workspace-skills.md)。
 
@@ -293,7 +278,7 @@ API：GET /api/chat（before/limit）、POST /api/chat（text/client_id）、Web
 
 QQ 自行管理 NapCat 连接、原生消息解析、配置、人物、身份提示词和页面；停用后页面、主导览建议、工具、对话源与投递适配器均撤销。保存 QQ 连接配置仅重连该连接，不重载 Agent。核心没有 QQ 连接对象或平台配置字段。
 
-框架提供通用的规范化消息、订阅、对话源、显式目标投递、主导览建议和提示词扩展接口。工作空间、技能、长期记忆、定时任务、专业团队与外部消息回应均通过这些公共接口接入，业务数据表和恢复逻辑由所属插件初始化。
+框架提供通用的规范化消息、订阅、对话源、显式目标投递、主导览建议和提示词扩展接口。工作空间、技能、长期记忆、定时任务与外部消息回应均通过这些公共接口接入，业务数据表和恢复逻辑由所属插件初始化。
 
 QQ 插件管理页统一提供 NapCat、人物、外部消息回应三个标签。回应判断与消息总结 Agent 均由 QQ 声明，模板和会话绑定归 QQ 持有；独立 external_reply 插件已合并移除。
 

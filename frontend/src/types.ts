@@ -12,6 +12,7 @@ export interface Configuration {
   request_retry: { max_retries: number; retry_notice: string; exhausted_notice: string; fatal_notice: string }
   compression_notice: string
   compression_enabled: boolean
+  compression_mode: 'llm_summary' | 'truncate'
   compression_threshold: number
   compression_idle_threshold: number
   compression_idle_min_minutes: number
@@ -280,13 +281,6 @@ export interface Persona {
   visible_plugins: string[] | null
   created: number
   updated: number
-}
-export interface FunctionInfo extends ToolInfo {
-  source_label?: string
-  exposure: 'core' | 'deferred' | 'internal'
-  audience: 'main' | 'all'
-  parameters: Record<string, unknown>
-  available: boolean
 }
 export interface LogRecord {
   id: number

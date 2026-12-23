@@ -1,8 +1,5 @@
-import asyncio
-import json
-from pathlib import Path
 from sakubot.plugin import Plugin
-from sakubot.plugin_support import field, collection, settings_section, fields_schema
+from sakubot.plugin_support import field
 from .client import QWeather, PluginError
 
 
@@ -14,11 +11,11 @@ class Extension(Plugin):
     def setup(self):
         self.config = self.configure({'host':'','key':'','default_city':''}, secrets=('key',))
         self.client = QWeather(self.config)
-        self.brief = {}
         self.fields = [field('host','和风天气 API 加密地址',required=True),field('key','应用认证密钥','secret'),field('default_city','默认城市',required=True)]
         self.skill_function(self.geo_tool,name='qweather_geo', skill='usage', tool_exposure='internal')
         self.skill_function(self.weather_tool,name='qweather_weather', skill='usage', tool_exposure='internal')
-        self.management('和风天气',[settings_section(self.fields),{'id':'weather','label':'天气','kind':'text','commands':[{'id':'refresh','label':'更新'}]}],self.view,self.manage,group_id='productivity')
+        self.settings_form(self.fields, on_saved=self.settings_saved)
+
     def availability(self):
         ok = all(self.config.get(k) for k in ('host','key','default_city'))
         return {'available':bool(ok),'reason':'' if ok else '尚未配置天气连接'}
@@ -27,14 +24,6 @@ class Extension(Plugin):
     async def stop(self):
         await super().stop()
         await self.client.close()
-    def view(self): return {'data':{'config':self.config.public([f['key'] for f in self.fields]),'weather':json.dumps(self.brief,ensure_ascii=False,indent=2)}}
-    async def manage(self, data):
-        if data['action']=='save':
-            self.config.patch(data['value'],fields_schema(self.fields)); self.client.cache.clear(); self.brief={}
-            return {'saved':True}
-        self.brief = await self.client.query(refresh=True)
-        return self.brief
-
     async def geo_tool(self, location: str='', adm: str='', country: str='', limit: int=10, refresh: bool=False) :
         """用户通过和风 GeoAPI 检索城市、行政区、Location ID、经纬度和时区。支持城市名、ID及 经度,纬度 反查，留空使用默认城市。先检索再选准确ID，重名时结合上级行政区，不猜所在地。返回候选原始信息和缓存时间。自然聊天不主动附来源，用户询问时再如实说明。
 
@@ -69,4 +58,3 @@ class Extension(Plugin):
 
     def settings_saved(self):
         self.client.cache.clear()
-        self.brief = {}

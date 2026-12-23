@@ -18,4 +18,4 @@ functions: {"event_search": {"backend": "event_search", "timeout": 120}, "memory
 
 检索需要的事实再回答。只保存明确事实、稳定偏好或用户要求；相同 key 更新，不能把推测保存为事实。
 
-memory_search、memory_write 为主智能体专属，主副本按系统设置开关执行；插件、脚本和普通子代理不能转调，普通子代理也不会自动召回长期记忆。event_search 保持原有通用范围。网页记忆管理使用经过认证的管理接口。
+memory_search、memory_write 为主智能体专属，主副本按系统设置开关执行；插件、脚本和插件智能体不能转调，插件智能体也不会自动召回长期记忆。event_search 保持原有通用范围。网页记忆管理使用经过认证的管理接口。

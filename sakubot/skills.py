@@ -156,9 +156,9 @@ class Skills:
         self._issues = {key: value for key, value in self._issues.items() if value['owner'] != owner}
         self.functions = {key: value for key, value in self.functions.items() if value.owner != owner}
 
-    def register_function(self, owner, skill, name, description, parameters, handler, *, audience='all'):
+    def register_function(self, owner, skill, name, description, parameters, handler, *, audience='all', display=None):
         from .skill_functions import register
-        register(self, owner, skill, name, description, parameters, handler, audience=audience)
+        register(self, owner, skill, name, description, parameters, handler, audience=audience, display=display)
 
     def function_allowed(self, function, invocation=None, *, execute=False):
         from .skill_functions import allowed

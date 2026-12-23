@@ -10,7 +10,7 @@ from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 
-from sakubot.plugin import Tool, ToolResultError
+from sakubot.plugin import Tool, ToolDisplay, ToolResultError
 from .configuration import names
 from .results import convert
 from .diagnostics import Diagnostics
@@ -52,6 +52,7 @@ class Connection:
     def sync_tools(self):
         self.function_names = tool_names(self.service.sources().values(), self.source, self.catalog)
         entries = []
+        connection_name = self.row['name']
         for item in self.catalog:
             if not self.selected(item.name):
                 continue
@@ -59,9 +60,11 @@ class Connection:
                 async def handler(invocation, arguments, name=item.name):
                     return await self.call(name, arguments, invocation)
                 self.handlers[item.name] = handler
+            label = f'MCP: 调用 {connection_name} 连接的 {item.name} 方法'
             entries.append(Tool(self.function_name(item.name),
-                '[' + self.row['name'] + '] ' + (item.description or item.name), item.input_schema,
-                self.handlers[item.name], plugin_id=self.service.id, group=self.source.group, visible=self.allowed))
+                '[' + connection_name + '] ' + (item.description or item.name), item.input_schema,
+                self.handlers[item.name], plugin_id=self.service.id, group=self.source.group, visible=self.allowed,
+                display=ToolDisplay(label=label, icon='connection')))
         self.service.publish(self, entries)
 
     def function_name(self, name):

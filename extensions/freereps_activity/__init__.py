@@ -3,7 +3,7 @@ import asyncio
 import uuid
 from datetime import datetime
 from sakubot.plugin import Plugin
-from sakubot.plugin_support import field, collection, settings_section
+from sakubot.plugin_support import field
 from .client import Client, date_range, workout_id, validate_url, LOCAL_ZONE
 from .polling import Polling
 from .report import make_report
@@ -18,7 +18,6 @@ class Extension(Polling, Plugin):
         self.config = self.configure({'base_url': 'http://freereps:8080', 'poll_enabled': False,
             'poll_interval_minutes': 5, 'lookback_days': 7})
         self.client = Client(self.config)
-        self.report_workouts = []
         self.setup_polling()
         from sakubot.plugin import object_schema
         self.trigger_source('workout_added.*','新增训练记录',PARAMETERS, EVENT, id_description=ID_DESCRIPTION,
@@ -33,14 +32,7 @@ class Extension(Polling, Plugin):
             field('poll_enabled', '轮询', 'boolean', default=False),
             field('poll_interval_minutes', '轮询间隔 · 分钟', 'number', min=1, max=1440, required=True, default=5),
             field('lookback_days', '回看范围 · 天', 'number', min=1, max=90, required=True, default=7)]
-        self.management('FreeReps 活动数据同步', [
-            collection('workouts', '训练报告', [field('name', '训练类型'), field('start_time', '开始时间'),
-                field('duration_sec', '时长 · 秒'), field('distance', '距离'), field('distance_units', '距离单位')],
-                create=False, edit=False, remove=False, commands=[{'id': 'refresh', 'label': '获取训练'}],
-                row_commands=[{'id': 'report', 'label': '生成报告'}]),
-            collection('monitor', '轮询状态', [field('enabled', '轮询', 'boolean'), field('baseline', '基线', 'boolean'),
-                field('last_poll', '最近轮询'), field('pending', '待发布事件'), field('error', '错误')], create=False, edit=False, remove=False),
-            settings_section(self.fields)], self.view, self.manage, group_id='productivity')
+        self.settings_form(self.fields, on_saved=self.settings_saved)
 
     def availability(self):
         try:
@@ -57,27 +49,6 @@ class Extension(Polling, Plugin):
     async def stop(self):
         await super().stop()
         await self.client.close()
-
-    def view(self):
-        data = self.state.get('monitor', {})
-        last = data.get('last_poll_at')
-        status = {'id': 'monitor', 'enabled': self.config.get('poll_enabled', False), 'baseline': data.get('baseline', False),
-            'last_poll': datetime.fromtimestamp(last, LOCAL_ZONE).isoformat() if last else '',
-            'pending': len(data.get('trigger_pending', {})), 'error': self.poll_error}
-        return {'data': {'workouts': self.report_workouts, 'monitor': [status],
-            'config': self.config.public([f['key'] for f in self.fields])}}
-
-    async def manage(self, data):
-        if data['section'] == 'workouts' and data['action'] == 'command':
-            if data.get('command') == 'refresh':
-                self.report_workouts = await self.client.workouts(days=90)
-                return None
-            if data.get('command') == 'report':
-                result = await self.workout_report(data.get('key', ''))
-                return {'image': self.artifact(self.workspace.path(result['path'], allow_root=False)),
-                    'path': result['path']}
-            raise ValueError('操作无效')
-        raise ValueError('操作无效')
 
     async def workouts(self, start: str='', end: str='', workout_type: str='', limit: int=30, offset: int=0) :
         """按时间和训练类型查询 FreeReps 训练记录。新记录的到达时间不等于训练结束时间。返回分页与训练 ID；类型筛选需使用 FreeReps 实际类型名称。

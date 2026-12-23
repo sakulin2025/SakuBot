@@ -11,9 +11,8 @@ import re
 from pathlib import Path
 
 EXCLUDED = {'skill_list', 'skill_read', 'skill_read_file', 'skill_search', 'skill_run', 'skill_tool', 'tool_search', 'tool_load',
-            'model_retry_last', 'team_report_result', 'team_update_progress', 'team_wait_confirmation'}
+            'model_retry_last'}
 DEFAULTS = {
-    'affect': ('basics', '内在状态', '读取内在状态与报告异常感受。'),
     'apis': ('service-api', '服务接口', '管理外部 API 入口、查询请求并回应外部调用。'),
     'memory': ('recall', '长期记忆', '检索历史事实、文档与事件，保存或更新明确记忆。'),
     'messaging': ('delivery', '消息投递', '查询主对话来源、切换响应源与发送消息。'),
@@ -25,7 +24,6 @@ DEFAULTS = {
     'mattermost': ('mattermost', 'Mattermost', '查询频道与消息、发送消息、管理文件和交互。'),
     'qq': ('messaging', 'QQ 账号与消息', '查询人员、好友群聊与归档，发送 QQ 消息语音和处理账号操作。'),
     'system_control': ('system-control', '框架与插件管理', '查询框架、开发发布插件、修改配置或安排重启。'),
-    'team': ('collaboration', '专业团队协作', '委派任务、查询进度、处理求助和管理专业成员。'),
     'timers': ('schedules', '定时提醒', '创建和管理定时提醒、通知及唤醒安排。'),
     'web': ('browsing', '网络搜索与网页阅读', '联网检索资料、定位来源并分页读取静态网页。'),
     'audio_terminal': ('control', '音频终端', '查询设备、播放音频、停止播放并查看设备事件。'),
@@ -33,8 +31,7 @@ DEFAULTS = {
     'context_reminders': ('usage', '上下文提醒', '保存、查询和删除供未来任务参考的上下文提醒。'),
     'freereps_activity': ('freereps-activity', '运动与睡眠', '查询运动、身体指标、睡眠和训练详情，整理健康记录。'),
     'mimo_audio': ('audio', '语音与音色', '管理语音服务配置和音色。'),
-    'ssh_devices': ('ssh-device-manager', 'SSH 设备与 MCP', '管理设备与 MCP 管道、远端终端和文件传输。'),
-    'virtual_life': ('basics', '自主生活', '查看自主活动、计划与日记，按需启动或整理反思。'),
+    'ssh_devices': ('ssh-device-manager', 'SSH 设备与 MCP', '管理设备与 MCP 管道、工作空间源和文件传输。'),
     'image_gallery': ('usage', '图库与图片发送', '查询图库、获取图片和发布图片附件。'),
     'scanelf': ('usage', '设备位置与活动', '查询设备状态、位置记忆与活动时间线。'),
     'bark_notify': ('notifications', 'Bark 手机通知', '向已配置手机发送推送，查询设备与通知服务。'),
@@ -52,7 +49,7 @@ GUIDES = {
     'halo_admin': '优先使用满足任务的现有 Halo MCP；主题、插件或系统配置未被 MCP 覆盖时使用本技能。查询实际主题或插件 metadata.name 再修改。主题安装异步完成，查询确认后才能启用。ConfigMap 更新提交完整 JSON，先读取并保留其他配置。',
 }
 LEGACY_SCRIPT = '"""Forward a declared entry using its current schema and caller authorization."""\nasync def main(ctx, event, tools):\n    return await tools[ctx["entry"]](**ctx["params"])\n'
-INTERACTIVE = {'workspace', 'ssh_devices', 'qq', 'mattermost', 'web', 'team', 'audio_terminal'}
+INTERACTIVE = {'workspace', 'ssh_devices', 'qq', 'mattermost', 'web', 'audio_terminal'}
 PROSE = '''<!-- skill-execution:start -->
 ## 调用方式
 
@@ -98,8 +95,6 @@ def migrate_program(directory):
             skill = default
             if owner == 'office':
                 skill = 'pdf' if path.stem == 'pdf' else 'spreadsheets' if path.stem == 'spreadsheets' else 'documents'
-            elif owner == 'team' and name in ('team_create_member', 'team_get_member', 'team_update_member'):
-                skill = 'create-agent'
             first = position(call.func.lineno, call.func.col_offset)
             last = position(call.func.end_lineno, call.func.end_col_offset)
             method = 'skill_handler' if call.func.attr == 'tool' else 'skill_function'
@@ -169,8 +164,6 @@ def migrate(directory):
     for name in names:
         if owner == 'office':
             key = 'pdf' if name.startswith('pdf_') else 'spreadsheets' if name.startswith('spreadsheet_') else 'documents'
-        elif owner == 'team' and name in ('team_create_member', 'team_get_member', 'team_update_member'):
-            key = 'create-agent'
         else:
             key = default
         assignments.setdefault(key, []).append(name)
@@ -191,7 +184,7 @@ def migrate(directory):
             front = '\nname: ' + json.dumps(title, ensure_ascii=False) + '\ndescription: ' + json.dumps(description, ensure_ascii=False) + '\n'
             body = '\n' + GUIDES.get(owner, '') + '\n'
         body = re.sub(r'<!-- skill-execution:start -->.*?<!-- skill-execution:end -->\s*', '', body, flags=re.S)
-        functions = {name: {'backend': name, 'timeout': 600 if name in ('workspace_shell', 'team_delegate') else 120} for name in selected}
+        functions = {name: {'backend': name, 'timeout': 600 if name == 'workspace_shell' else 120} for name in selected}
         front = front.rstrip() + '\n# generated skill entries\nfunctions: ' + json.dumps(functions, ensure_ascii=False) + '\n# end generated skill entries\n'
         file.write_text('---' + front + '---\n\n' + PROSE.format(id=owner + '.' + key) + '\n' + body.lstrip())
         legacy = root / 'scripts' / 'run.py'

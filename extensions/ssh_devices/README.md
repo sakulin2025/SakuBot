@@ -1,6 +1,6 @@
 # SSH 设备与 MCP 管道
 
-访问设备时，Agent 必须先查询 `ssh_mcp` 或框架 `mcp_servers`，优先复用已配置、可用且能完成任务的 MCP 管道。使用 `mcp_tools` 显式加载后调用；没有适用 MCP、连接不可用或能力不足时，再创建 `ssh_session`。执行结果不明时先核实状态，不能改用 SSH 重复写操作。
+访问设备时，Agent 必须先查询 `ssh_mcp` 或框架 `mcp_servers`，优先复用已配置、可用且能完成任务的 MCP 管道。使用 `mcp_tools` 显式加载后调用；没有适用的 MCP 管道时，可使用框架 Shell 和插件 SFTP。执行结果不明时先核实状态，不能改用 SSH 重复写操作。
 
 ## 配置与使用
 
@@ -46,13 +46,13 @@ allowed_agents/tools 支持逐行 ID/原始工具名字符串或字符串数组�
 
 连接和工具调用期间持续保留最近 200 行 `stderr_tail`，处理 UTF-8、UTF-16/BOM、CRLF 及 PowerShell CLIXML，stdout 始终只用于 MCP 协议。失败的 `error` 包含阶段、原始原因、进程退出码（如已知）及 stderr；`hint` 提供已识别问题的处理路径。stderr 是整个 source 进程的输出，并发调用时不能据此断言某一行属于哪个调用。诊断只在授权查询及工具结果中提供，配置中的环境变量与请求头值会脱敏，不将原始 stderr 写入系统日志。失败调用不会自动重放。
 
-## 文件传输
+## 工作空间和文件传输
 
-`ssh_file` 通过现有 SSH 会话传输完整文件。上传提供共享工作空间的相对路径 `local_path` 和远端 `path`。下载提供远端 `path`，完成后返回 `workspace_path` 和 `artifact`。
+每个已登记设备都动态声明为 `ssh_devices:<设备 ID>`。用 `workspace_list_sources` 查看，用 `workspace_switch` 设置本轮 Shell 目标，或给 `workspace_shell` 显式传 `workspace_id`。默认目录为 SSH 用户主目录，Windows 使用 PowerShell，Linux/macOS 使用 POSIX sh。每条命令独立运行，使用 `cwd` 指定初始目录。迁移旧持久终端调用时，将相关命令放进一次调用，或在各次调用显式提供 `cwd` 和环境变量。
 
-工具默认等 5 秒，仍在传输时会返回任务 ID 并在后台继续。使用同一组 `session_id` 和 `transfer_id` 调用 `transfer_status` 查看已传字节、总字节和百分比，或在「SSH 设备 → 文件传输」查看进度。`wait_seconds` 支持 0–30 秒。
+`ssh_file` 用相同的 `workspace_id` 连接 SFTP。上传提供本地共享工作空间相对路径 `local_path` 和远端 `path`。下载提供远端 `path`，成功后返回本地 `workspace_path` 和 `artifact`。相对远端路径基于 SFTP 默认目录。
 
-会话的 `timeout` 用于等待每次 SFTP 响应，默认 60 秒。传输持续推进时没有总时限。同一会话的终端和文件操作仍然串行。可用 `transfer_cancel` 停止任务。上传中断后应检查远端目标文件。任务记录保留在当前插件实例中。
+工具默认等待 5 秒，`wait_seconds` 支持 0–30 秒。使用 `workspace_id` 和 `transfer_id` 调用 `transfer_status` 或 `transfer_cancel`，也可在「SSH 设备 → 文件传输」查看进度。设备的 `file_timeout` 默认 60 秒，限制等待每次 SFTP 响应的时间，持续推进的传输可跨越该时限。上传中断后先核实远端文件。任务记录保留在当前插件实例中。
 
 ## GUI 程序的两个常见问题
 
@@ -72,7 +72,7 @@ Cua Driver 的具体路径是在 RDP/本地桌面执行 `cua-driver autostart en
 
 设备、公钥和主机指纹沿用现有 SSH 插件。首次信任按原流程完成，身份变更继续拒绝连接。MCP 使用专用连接池与独立通道，不创建终端会话记录，也不受终端 cwd、输出标记和空闲回收影响；同设备多个 MCP 可共用一条认证连接。
 
-MCP 声明保存在插件数据目录的 mcp.json，设备和会话仍在 state.json，密钥与 host_keys.json 保持原位置。更新或删除设备会撤销受影响声明、关闭旧通道，更新后重新声明，删除时移除关联 MCP 配置。插件卸载先关闭 MCP，再释放 SSH 资源。
+MCP 声明保存在插件数据目录的 mcp.json，设备登记保存在 state.json，密钥与 host_keys.json 保持原位置。更新或删除设备会撤销受影响声明、关闭旧通道，更新后重新声明，删除时移除关联 MCP 配置。插件卸载先关闭 MCP，再释放 SSH 资源。
 
 框架 MCP 页将这些连接标记为插件自管理，不能编辑或删除。框架可暂停、恢复、重连及收紧工具范围；框架暂停不会被插件重声明清除。恢复框架暂停使用 mcp_manage connect，修改声明使用 ssh_mcp。
 

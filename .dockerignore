@@ -23,8 +23,6 @@ extensions/*
 !extensions/ha_control/**
 !extensions/minecraft_status/
 !extensions/minecraft_status/**
-!extensions/virtual_life/
-!extensions/virtual_life/**
 extensions/*/web/dist
 
 sakubot/system/*/web/dist

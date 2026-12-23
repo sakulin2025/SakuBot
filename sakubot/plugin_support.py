@@ -108,8 +108,8 @@ def describe_function(handler, name=None, description=None):
         {'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())}, invoke)
 
 
-def register_function(plugin, handler, name=None, description=None, *, exposure='deferred'):
-    plugin.tool(*describe_function(handler, name, description), exposure=exposure)
+def register_function(plugin, handler, name=None, description=None, *, exposure='deferred', display=None):
+    plugin.tool(*describe_function(handler, name, description), exposure=exposure, display=display)
     return handler
 
 

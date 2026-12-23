@@ -53,7 +53,7 @@ interface ProcessEntry {
   step?: number
   name?: string
   plugin_id?: string
-  resolution?: { skill?: string; name?: string; func?: string; type?: 'plugin' | 'mcp'; id?: string }
+  display?: { label?: string; icon?: string }
   arguments?: unknown
   output?: unknown
   error?: string
@@ -110,19 +110,7 @@ const composerHeight = ref(52)
 const processes = ref<ProcessRun[]>([])
 const clock = ref(Date.now() / 1000)
 function toolLabel(entry: ProcessEntry) {
-  if (entry.name === 'tool_load' && entry.resolution?.id && entry.resolution.type) {
-    return `加载 ${entry.resolution.name || entry.resolution.id} ${entry.resolution.type === 'plugin' ? '插件' : 'MCP'}`
-  }
-  if (entry.resolution?.skill) {
-    if (entry.name === 'skill_tool' && entry.resolution.func) return entry.resolution.func
-    if (entry.name === 'skill_read') return `读取 ${entry.resolution.name || entry.resolution.skill} 技能`
-  }
-  return entry.name || '工具调用'
-}
-function toolIcon(entry: ProcessEntry) {
-  if (entry.name === 'tool_load') return 'package'
-  if (entry.resolution?.skill && (entry.name === 'skill_read' || (entry.name === 'skill_tool' && entry.resolution.func))) return 'star'
-  return entry.plugin_id === 'mcp' ? 'connection' : 'plugins'
+  return entry.display?.label || entry.name || '工具调用'
 }
 function toolDuration(entry: ProcessEntry) {
   const end = entry.finished ?? (entry.status === 'running' || entry.status === 'waiting' ? clock.value : null)
@@ -387,7 +375,7 @@ function receive(packet: Record<string, any>) {
     const entry = processes.value.find(item => item.id === packet.run_id)?.entries.find(item => item.key === 'compression:' + packet.compression_id)
     if (entry) { entry.status = packet.type === 'compression.completed' ? 'done' : 'failed'; entry.finished = packet.at; entry.error = packet.error }
   } else if (packet.type === 'tool.started') {
-    processEntry(packet.run_id, { key: 'tool:' + packet.call_id, kind: 'tool', at: packet.at, name: packet.name, plugin_id: packet.plugin_id, status: 'running', arguments: packet.arguments })
+    processEntry(packet.run_id, { key: 'tool:' + packet.call_id, kind: 'tool', at: packet.at, name: packet.name, plugin_id: packet.plugin_id, status: 'running', arguments: packet.arguments, display: packet.display })
     tools.value.push({
       key: packet.run_id + ':' + packet.call_id,
       name: packet.name,
@@ -398,7 +386,7 @@ function receive(packet: Record<string, any>) {
   }
   else if (packet.type === 'tool.resolved') {
     const entry = processes.value.find(item => item.id === packet.run_id)?.entries.find(item => item.key === 'tool:' + packet.call_id)
-    if (entry) entry.resolution = packet.resolution
+    if (entry && packet.display) entry.display = packet.display
   }
   else if (packet.type === 'tool.completed' || packet.type === 'tool.failed') {
     const tool = tools.value.find((tool) => tool.key === packet.run_id + ':' + packet.call_id)
@@ -564,7 +552,7 @@ onUnmounted(() => {
             </div>
             <button v-for="entry in visibleTools(item.key, item.entries)" :key="entry.key" type="button" class="chat-run-entry chat-run-button" @click="selectedTool = { runId: item.runId, key: entry.key }">
               <span class="chat-run-head">
-                <UiIcon :name="toolIcon(entry)" :size="14" />
+                <UiIcon :name="entry.display?.icon || 'plugins'" :size="14" />
                 <strong :class="{ 'tool-running': entry.status === 'running' || entry.status === 'waiting' }">{{ toolLabel(entry) }}</strong>
                 <STag v-if="entry.status === 'failed' || entry.status === 'interrupted'" :status="entry.status" />
                 <span v-if="toolDuration(entry)" class="tool-duration">{{ toolDuration(entry) }}</span>
@@ -641,6 +629,7 @@ onUnmounted(() => {
     <UiModal :open="!!selectedTool" :title="selectedEntry ? toolLabel(selectedEntry) : '工具调用'" wide @close="selectedTool = null">
       <div v-if="selectedEntry" class="tool-detail">
         <STag v-if="selectedEntry.status === 'failed' || selectedEntry.status === 'interrupted'" :status="selectedEntry.status" />
+        <div v-if="selectedEntry.name && selectedEntry.name !== toolLabel(selectedEntry)"><strong>工具 ID</strong><code>{{ selectedEntry.name }}</code></div>
         <div v-if="selectedEntry.arguments !== undefined"><strong>参数</strong><pre>{{ pretty(selectedEntry.arguments) }}</pre></div>
         <div v-if="selectedEntry.output"><strong>结果</strong><pre>{{ pretty(selectedEntry.output) }}</pre></div>
         <span v-if="selectedEntry.error" class="form-error">{{ selectedEntry.error }}</span>

@@ -44,12 +44,17 @@ def declarations(data, directory):
         description = spec.get('description', '')
         if not isinstance(description, str) or len(description) > 2000:
             raise ValueError('技能函数描述无效')
+        label = spec.get('label', '')
+        if not isinstance(label, str) or len(label) > 160:
+            raise ValueError('技能函数 label 须为最多 160 字符的文本')
         requires = spec.get('requires', [])
         if not isinstance(requires, list) or any(not isinstance(item, str) or not re.fullmatch(r'[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+:[A-Za-z0-9_-]{1,64}', item) for item in requires):
             raise ValueError('requires 须为明确的 技能ID:后端函数名 列表')
         result[name] = {'backend': backend, 'path': path, 'callable': callable_name,
                         'parameters': parameters, 'description': description, 'timeout': timeout,
                         'requires': sorted(set(requires))}
+        if label:
+            result[name]['label'] = label
     return result
 
 

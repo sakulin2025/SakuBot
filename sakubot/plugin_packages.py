@@ -11,7 +11,7 @@ import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from .components import ALIASES, builtin
+from .components import ALIASES, RETIRED, builtin
 
 MAX_ARCHIVE = 50 * 1024 * 1024
 MAX_EXPANDED = 150 * 1024 * 1024
@@ -120,6 +120,8 @@ def import_package(config, store, content, include_data=False):
             name = identifier(manifest_data.get('name'))
             prefix = manifest[:-len('plugin.json')]
             package_state = False
+        if name in RETIRED:
+            raise ValueError('插件功能已移除')
         destination = config.root / 'plugins' / name
         if destination.exists() or destination.is_symlink() or destination.with_suffix('.py').exists() or destination.with_suffix('.py').is_symlink():
             raise ValueError('同名插件已存在')

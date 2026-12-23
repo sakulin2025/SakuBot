@@ -39,7 +39,9 @@ def begin(runtime, *, trigger='manual'):
         window = model.effective_window() or settings.context_chars
         if not settings.compression_enabled or runtime.compression.tokens(messages, tools, inv.model_id) < window * settings.compression_idle_threshold:
             return {'status': 'skipped', 'reason': 'below_threshold'}
-        if not runtime.compression.plan(messages, inv, window, False):
+        plan = (runtime.compression.truncation_groups(messages, inv) if settings.compression_mode == 'truncate'
+                else runtime.compression.plan(messages, inv, window, False))
+        if not plan:
             return {'status': 'skipped', 'reason': 'no_complete_history'}
     # Anchor process records to existing chat; maintenance does not invent a wake.
     anchor = runtime.store.one("SELECT id FROM events WHERE id>? AND coalesce(json_extract(meta,'$.exclude_main'),0)=0 AND coalesce(json_extract(meta,'$.exclude_context'),0)=0 ORDER BY id DESC LIMIT 1", (runtime.chat.boundary()['cutoff'],))

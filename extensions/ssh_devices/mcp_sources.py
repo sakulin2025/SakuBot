@@ -228,9 +228,11 @@ class MCPSources:
                 for key in ('address', 'port', 'username'))))
             if suspended:
                 self.suspended.add(device_id)
-                self.publish()
             try:
                 if suspended:
+                    self.plugin.publish_workspaces()
+                    self.publish()
+                    await self.plugin.runtime.workspaces.wait_owner_closed(self.plugin.id)
                     await self.plugin.runtime.mcp.wait_owner_closed(self.plugin.id)
                 result = await self.client.device_action(action, device, details)
                 remaining = [row for row in self.rows if row['device_id'] != device_id] if action == 'remove' else self.rows
@@ -241,6 +243,7 @@ class MCPSources:
             finally:
                 self.suspended.discard(device_id)
                 if self.plugin.runtime.registry.loaded(self.plugin.id):
+                    self.plugin.publish_workspaces()
                     self.publish()
 
     async def close(self):

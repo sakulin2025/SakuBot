@@ -18,8 +18,9 @@ import EventBindings from "./EventBindings.vue";
 import { matches } from "./event-catalog";
 const panel = useSystemPanel('scripts');
 const route = useRoute();
-const tab = ref(['programs', 'bindings', 'runs'].includes(String(route.query.tab)) ? String(route.query.tab) : 'programs'),
-  loading = ref(false),
+const props = defineProps<{ tab: 'programs' | 'bindings' | 'runs' }>();
+const emit = defineEmits<{ 'run-queued': [] }>();
+const loading = ref(false),
   busy = ref(false),
   query = ref(""),
   error = ref("");
@@ -94,7 +95,7 @@ const rows = computed(() =>
         programs: catalog.value.scripts,
         runs: catalog.value.runs,
       }) as Record<string, any[]>
-    )[tab.value] || []
+    )[props.tab] || []
   ).filter((x: any) =>
     JSON.stringify(x).toLowerCase().includes(query.value.toLowerCase()),
   ),
@@ -325,7 +326,7 @@ async function execute() {
   try {
     await api("run", { ...manual, ...(manualEvent.value.trim() ? {event:JSON.parse(manualEvent.value)} : {}) });
     runOpen.value = false;
-    tab.value = "runs";
+    emit("run-queued");
     await load();
     panel.toast("已排队");
   } catch (e) {
@@ -379,17 +380,14 @@ let mounted = true;
 onMounted(async () => {
   await load();
   if (!mounted) return;
-  const selectedBinding = catalog.value.bindings.find((row: any) => row.id === route.query.binding);
-  if (selectedBinding) {
-    tab.value = 'bindings';
-    await editBinding(selectedBinding);
-  } else if (typeof route.query.source === 'string' && route.query.source) {
-    tab.value = 'bindings';
-    await editBinding(undefined, route.query.source);
+  if (props.tab === 'bindings') {
+    const selectedBinding = catalog.value.bindings.find((row: any) => row.id === route.query.binding);
+    if (selectedBinding) await editBinding(selectedBinding);
+    else if (typeof route.query.source === 'string' && route.query.source) await editBinding(undefined, route.query.source);
   }
   if (!mounted) return;
   timer = setInterval(() => {
-    if (["runs", "bindings"].includes(tab.value) && !busy.value && !bindingOpen.value) {
+    if (["runs", "bindings"].includes(props.tab) && !busy.value && !bindingOpen.value) {
       void load();
       if (detailOpen.value && detail.value?.status === "running")
         void inspect(detail.value);
@@ -400,16 +398,6 @@ onUnmounted(() => { mounted = false; clearInterval(timer) });
 </script>
 <template>
   <div class="scripts-page">
-    <STabs
-      v-model="tab"
-      variant="segmented"
-      sticky
-      :items="[
-        { value: 'programs', label: '程序' },
-        { value: 'bindings', label: '触发绑定' },
-        { value: 'runs', label: '执行记录' },
-      ]"
-    />
     <SCard
       ><div class="table-toolbar">
         <SInput v-model="query" :placeholder="tab === 'bindings' ? '搜索事件、插件或动作' : '搜索脚本或执行'" /><SButton
