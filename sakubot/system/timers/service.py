@@ -44,6 +44,12 @@ class TimerSources:
         bound = self.plugin.runtime.scripts.bindings()
         return [self.get(row['id'], bound=bound) for row in self.store.rows('SELECT id FROM timer_sources ORDER BY rowid')]
 
+    def upcoming(self, now, end):
+        return self.store.rows("""SELECT id, json_extract(data, '$.name') AS name, max(next_at, ?) AS at
+            FROM timer_sources
+            WHERE completed=0 AND json_extract(data, '$.enabled')=1 AND next_at<?
+            ORDER BY at, id""", (now, end))
+
     @staticmethod
     def check_version(row, expected):
         if type(expected) is not int or expected != row['version']:

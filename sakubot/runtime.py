@@ -809,7 +809,15 @@ class Runtime:
 
     def status(self):
         availability={plugin.id:self.registry.availability(plugin.id) for plugin in self.registry.plugins}
+        schedule = self.config.settings.arrangement_schedule
+        schedule_status = None if schedule is None else {
+            "enabled": schedule.data["enabled"],
+            "interval_minutes": schedule.data["interval_minutes"],
+            "jitter_minutes": schedule.data["jitter_minutes"],
+            "version": schedule.version,
+        }
         return {"enabled": self.config.settings.enabled, "configured": self.config.settings.ready(),
+                "arrangement_schedule": schedule_status,
                 "registry_revision": self.registry.revision, "agents_revision": self.agents.revision,
                 "main_session": "main",
                 "main_context_usage": self.main_context_usage(),

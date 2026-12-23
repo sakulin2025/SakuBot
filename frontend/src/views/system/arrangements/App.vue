@@ -12,7 +12,7 @@ const catalog = ref<Catalog | null>(null), loading = ref(false), busy = ref(fals
 const draft = reactive(newDefinition()), editId = ref(''), editVersion = ref(0), editing = ref(false), limitedTime = ref(false)
 const ownBindings = ref<Binding[]>([]), wildcardBindings = ref<Binding[]>([]), changes = ref<BindingChange[]>([])
 const removing = ref<Arrangement | null>(null), historyOpen = ref(false), historyId = ref(''), historyRows = ref<Round[]>([]), historyBefore = ref<number | null>(null), historyLoading = ref(false)
-const reasons: Record<string, string> = { paused: '总开关已关闭', outside_window: '主区间外', conditions: '全局条件未满足', disabled: '已停用', daily_limit: '今日次数已满', outside_item_window: '单项区间外', item_conditions: '单项条件未满足', no_candidates: '无符合条件的安排', triggered: '已触发' }
+const reasons: Record<string, string> = { paused: '总开关已关闭', activity_cooldown: 'Agent 正在专注于手头的工作', outside_window: '主区间外', conditions: '全局条件未满足', disabled: '已停用', daily_limit: '今日次数已满', outside_item_window: '单项区间外', item_conditions: '单项条件未满足', no_candidates: '无符合条件的安排', triggered: '已触发' }
 const delivery: Record<string, string> = { none: '—', pending: '待投递', delivered: '已投递' }
 const rows = computed(() => (catalog.value?.items || []).filter(row => (row.data.name + row.id).toLowerCase().includes(query.value.toLowerCase())))
 const last = computed(() => catalog.value?.config.last_result)

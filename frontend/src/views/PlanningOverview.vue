@@ -1,0 +1,200 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { api } from '../api'
+import UiIcon from '../components/UiIcon.vue'
+import { useConsole } from '../stores/console'
+import PlanningFrequency from './PlanningFrequency.vue'
+
+interface Condition {
+  name: string
+  status: string
+  operator: 'eq' | 'ne'
+  expected: unknown
+  labels: Record<string, string>
+}
+interface Arrangement { id: string; name: string }
+type TimelineItem =
+  | { kind: 'timer'; id: string; name: string; at: number }
+  | { kind: 'random'; id: string; at: number }
+interface Overview {
+  timezone: string
+  status: 'running' | 'paused' | 'activity_cooldown' | 'outside_window' | 'conditions'
+  condition: Condition | null
+  items: TimelineItem[]
+  arrangements: Arrangement[]
+}
+
+const store = useConsole()
+const snapshot = shallowRef<Overview>()
+const failed = ref(false)
+const now = ref(Date.now())
+let clock: ReturnType<typeof setInterval>
+
+const dateFormat = computed(() => new Intl.DateTimeFormat('zh-CN', {
+  timeZone: snapshot.value?.timezone, month: 'long', day: 'numeric', weekday: 'long',
+}))
+const timeFormat = computed(() => new Intl.DateTimeFormat('zh-CN', {
+  timeZone: snapshot.value?.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+}))
+const greeting = computed(() => {
+  const hour = Number(timeFormat.value.formatToParts(now.value).find(part => part.type === 'hour')?.value)
+  if (hour < 5 || hour >= 18) return { text: '晚上好', icon: 'moon' }
+  if (hour < 11) return { text: '早上好', icon: 'sun' }
+  if (hour < 14) return { text: '中午好', icon: 'sun' }
+  return { text: '下午好', icon: 'sun' }
+})
+
+function conditionText(condition: Condition | null) {
+  if (!condition) return '自主规划条件未满足'
+  if (condition.status === 'unavailable') return `当前${condition.name}不可用`
+  if (condition.status !== 'valid') return `当前${condition.name}状态未知`
+
+  const value = condition.expected
+  const key = String(value)
+  const label = Object.hasOwn(condition.labels, key) ? condition.labels[key]
+    : typeof value === 'string' ? value || '空字符串' : JSON.stringify(value)
+  return `当前${condition.name}${condition.operator === 'eq' ? '不为' : '为'}${label}`
+}
+
+const statusText = computed(() => {
+  if (failed.value) return '暂时无法读取规划状态'
+  const current = snapshot.value
+  if (!current) return '正在读取规划状态'
+  switch (current.status) {
+    case 'paused': return '自主规划未启动'
+    case 'activity_cooldown': return 'Agent 正在专注于手头的工作'
+    case 'outside_window': return '当前不在自主规划时段'
+    case 'conditions': return conditionText(current.condition)
+    case 'running': return '自主规划运行中'
+  }
+})
+
+function countdown(at: number) {
+  const minutes = Math.ceil((at * 1000 - now.value) / 60_000)
+  return minutes > 0 ? `${minutes} 分钟后开始` : '即将开始'
+}
+
+watch(() => store.status?.arrangement_schedule?.version, (_, __, onCleanup) => {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout>
+  onCleanup(() => {
+    controller.abort()
+    clearTimeout(timer)
+  })
+  async function poll() {
+    try {
+      const result = await api<Overview>('planning/overview', { signal: controller.signal })
+      if (controller.signal.aborted) return
+      snapshot.value = result
+      failed.value = false
+    } catch {
+      if (!controller.signal.aborted) failed.value = true
+    } finally {
+      if (!controller.signal.aborted) timer = setTimeout(poll, 5000)
+    }
+  }
+  void poll()
+}, { immediate: true })
+
+onMounted(() => { clock = setInterval(() => { now.value = Date.now() }, 1000) })
+onUnmounted(() => clearInterval(clock))
+</script>
+
+<template>
+  <div class="planning-overview">
+    <section class="greeting" aria-labelledby="overview-greeting">
+      <span class="greeting-icon"><UiIcon :name="greeting.icon" :size="26" /></span>
+      <div class="greeting-copy">
+        <h1 id="overview-greeting">{{ greeting.text }}</h1>
+        <p class="planning-status" role="status">
+          <span class="status-dot" :class="{ active: !failed && snapshot?.status === 'running' }" aria-hidden="true" />
+          {{ statusText }}
+        </p>
+      </div>
+      <span class="greeting-date">{{ dateFormat.format(now) }}</span>
+    </section>
+
+    <slot name="initialization" />
+
+    <PlanningFrequency />
+
+    <SCard :loading="!snapshot && !failed" aria-labelledby="today-plans">
+      <template #header>
+        <h2 id="today-plans" class="planning-heading"><UiIcon name="tasks" />今日待办清单</h2>
+      </template>
+      <ol v-if="snapshot?.items.length" class="timeline">
+        <li v-for="item in snapshot.items" :key="item.kind + ':' + item.id" class="timeline-row">
+          <time class="timeline-time" :datetime="new Date(item.at * 1000).toISOString()">
+            {{ timeFormat.format(item.at * 1000) }}
+          </time>
+          <span class="timeline-icon" :class="{ random: item.kind === 'random' }">
+            <UiIcon :name="item.kind === 'random' ? 'star' : 'clock'" :size="17" />
+          </span>
+          <div class="timeline-label">
+            <strong>{{ item.kind === 'random' ? '随机安排' : item.name }}</strong>
+            <span v-if="item.kind === 'random'">{{ countdown(item.at) }}</span>
+          </div>
+        </li>
+      </ol>
+      <p v-else-if="snapshot" class="planning-empty">今天没有即将开始的待办</p>
+      <p v-else-if="failed" class="planning-empty">暂时无法读取今日待办</p>
+    </SCard>
+
+    <SCard :loading="!snapshot && !failed" aria-labelledby="random-plans">
+      <template #header>
+        <h2 id="random-plans" class="planning-heading"><UiIcon name="star" />随机安排清单</h2>
+      </template>
+      <template #actions>
+        <RouterLink :to="{ path: '/system/planning', query: { tab: 'arrangements' } }" class="planning-link">
+          管理安排<UiIcon name="right" :size="14" />
+        </RouterLink>
+      </template>
+      <ul v-if="snapshot?.arrangements.length" class="arrangement-list">
+        <li v-for="item in snapshot.arrangements" :key="item.id" class="arrangement-item">
+          <span class="arrangement-icon"><UiIcon name="check" :size="15" /></span>
+          <span>{{ item.name }}</span>
+        </li>
+      </ul>
+      <p v-else-if="snapshot" class="planning-empty">还没有启用的安排</p>
+      <p v-else-if="failed" class="planning-empty">暂时无法读取随机安排</p>
+    </SCard>
+  </div>
+</template>
+
+<style scoped>
+.planning-overview { display: grid; gap: 16px; margin-bottom: 20px; }
+.greeting { display: flex; align-items: center; gap: 16px; padding: 23px 25px; border: 1px solid var(--accent-border); border-radius: var(--s-radius); background: linear-gradient(110deg, var(--accent-soft), var(--surface)); }
+.greeting-icon { display: grid; flex: 0 0 52px; height: 52px; place-items: center; border-radius: 15px; color: var(--accent); background: var(--surface); }
+.greeting-copy { min-width: 0; }
+.greeting h1 { margin: 0; font-size: 25px; font-weight: 700; line-height: 1.25; }
+.greeting-date { margin-inline-start: auto; white-space: nowrap; color: var(--muted); font-size: 13px; }
+.planning-status { display: flex; align-items: baseline; gap: 7px; margin: 7px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.status-dot { flex: 0 0 7px; height: 7px; margin-bottom: 1px; border-radius: 50%; background: var(--muted); }
+.status-dot.active { background: var(--positive); }
+.planning-heading { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
+.planning-heading :deep(svg) { color: var(--accent); }
+.planning-link { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); text-decoration: none; font-size: 12px; white-space: nowrap; }
+.planning-link:hover { text-decoration: underline; }
+.timeline, .arrangement-list { list-style: none; margin: 0; padding: 5px 20px; }
+.timeline-row { display: grid; grid-template-columns: 52px 34px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 57px; padding: 8px 0; }
+.timeline-row + .timeline-row { border-top: 1px solid var(--border); }
+.timeline-time { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.timeline-icon, .arrangement-icon { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 10px; color: var(--muted); background: var(--surface-alt); }
+.timeline-icon.random, .arrangement-icon { color: var(--accent); background: var(--accent-soft); }
+.timeline-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; overflow-wrap: anywhere; }
+.timeline-label strong, .arrangement-item { font-size: 14px; font-weight: 550; }
+.timeline-label span, .planning-empty { color: var(--muted); font-size: 13px; }
+.arrangement-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 9px; padding-block: 14px; }
+.arrangement-item { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
+.arrangement-icon { width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0; }
+.planning-empty { margin: 0; padding: 22px 20px; }
+@media (max-width: 550px) {
+  .greeting { align-items: flex-start; flex-wrap: wrap; gap: 10px 13px; padding: 16px; }
+  .greeting-icon { flex-basis: 42px; height: 42px; border-radius: 12px; }
+  .greeting-copy { flex: 1 1 calc(100% - 55px); }
+  .greeting h1 { font-size: 21px; }
+  .greeting-date { margin-inline-start: 55px; }
+  .timeline-row { grid-template-columns: 43px 32px minmax(0, 1fr); gap: 8px; }
+  .timeline, .arrangement-list { padding-inline: 16px; }
+}
+</style>

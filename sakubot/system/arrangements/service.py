@@ -12,6 +12,9 @@ from .rules import validate, in_window, local_day
 from sakubot.automation import bindings
 
 
+ACTIVITY_COOLDOWN_MINUTES = 5
+
+
 class Arrangements:
     def __init__(self, plugin):
         self.plugin = plugin
@@ -122,17 +125,28 @@ class Arrangements:
     def state_match(self, data):
         return self.plugin.runtime.states.conditions(data['state_conditions'], mode=data['condition_mode'], unknown='block')
 
+    def activity_paused(self, now):
+        activity = self.runtime.main_activity
+        resume_at = activity.resume_at(ACTIVITY_COOLDOWN_MINUTES)
+        return bool(activity.snapshot()['active_run_id']) or (resume_at is not None and now < resume_at)
+
+    def global_status(self, data, now, local):
+        blocked = {'matched': False, 'items': []}
+        if not data['enabled']:
+            return 'paused', blocked
+        if self.activity_paused(now):
+            return 'activity_cooldown', blocked
+        if not in_window(data, local):
+            return 'outside_window', blocked
+        conditions = self.state_match(data)
+        return ('' if conditions['matched'] else 'conditions'), conditions
+
     def evaluate(self, now=None, *, config=None):
         now = time.time() if now is None else now
         config = self.config() if config is None else config
         data = config['data']
         local, begin, end = local_day(now, data['timezone'])
-        reason = 'paused' if not data['enabled'] else 'outside_window' if not in_window(data, local) else ''
-        conditions = {'matched': False, 'items': []}
-        if not reason:
-            conditions = self.state_match(data)
-            if not conditions['matched']:
-                reason = 'conditions'
+        reason, conditions = self.global_status(data, now, local)
         counts = {row['arrangement_id']: row['count'] for row in self.store.rows(
             "SELECT arrangement_id,count(*) AS count FROM arrangement_rounds WHERE arrangement_id!='' AND at>=? AND at<? GROUP BY arrangement_id",
             (begin, end))}
@@ -173,6 +187,8 @@ class Arrangements:
         now = time.time()
         config = self.config()
         if not config['data']['enabled'] or config['next_at'] is None or config['next_at'] > now:
+            return
+        if self.activity_paused(now):
             return
         # No awaits, committing wrappers or external actions inside this transaction.
         with self.db:

@@ -86,6 +86,11 @@ export interface ToolInfo {
   name: string
   description: string
 }
+export interface ArrangementFrequency {
+  enabled: boolean
+  interval_minutes: number
+  jitter_minutes: number
+}
 export interface Status {
   agent_states?: Record<string, { busy: boolean; resetting: boolean }>
   plugin_states?: Record<string, Pick<PluginInfo, 'available' | 'state' | 'reason'>>
@@ -93,11 +98,12 @@ export interface Status {
   registry_revision: string
   version: string
   enabled: boolean
+  arrangement_schedule: (ArrangementFrequency & { version: number }) | null
   configured: boolean
   main_session: string
   main_context_usage: null | { percent: number; estimated: boolean }
   error: string
-  running: null | { id: string; event_id: number; started: number }
+  running: null | { id: string; event_id: number; started: number; kind?: string }
   queue: { status: string; count: number }[]
   plugins: { name: string }[]
   tools: ToolInfo[]

@@ -1,12 +1,13 @@
+import type { ArrangementFrequency } from '../../../types'
+
 export interface StateRule { state_id: string; operator: 'eq' | 'ne'; value: unknown }
 export interface Conditions { state_conditions: StateRule[]; condition_mode: 'all' | 'any' }
 export interface Definition extends Conditions {
   name: string; enabled: boolean; priority: number; daily_max: number
   start_time: string | null; end_time: string | null
 }
-export interface Configuration extends Conditions {
-  enabled: boolean; start_time: string; end_time: string; timezone: string
-  interval_minutes: number; jitter_minutes: number
+export interface Configuration extends Conditions, ArrangementFrequency {
+  start_time: string; end_time: string; timezone: string
 }
 export interface Arrangement {
   id: string; version: number; data: Definition; event_source: string

@@ -5,6 +5,7 @@ from starlette.background import BackgroundTask
 from .components import canonical, required
 from .plugin import Invocation
 from .plugin_packages import MAX_ARCHIVE, export_package, import_package, program_path
+from .planning_overview import overview
 
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
@@ -33,6 +34,13 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
     @app.get('/api/system-control', dependencies=auth)
     async def system_control():
         return runtime.control.status()
+
+    @app.get('/api/planning/overview', dependencies=auth)
+    async def planning_overview():
+        services = {plugin.id: plugin.service for plugin in runtime.registry.plugins if plugin.id in ('arrangements', 'timers')}
+        if len(services) != 2:
+            raise HTTPException(503, '待办调度暂不可用')
+        return overview(services['arrangements'], services['timers'])
 
     @app.get('/api/system-operations', dependencies=auth)
     async def system_operations():

@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import type {
   Configuration,
   Setup,
@@ -11,9 +11,11 @@ import type {
   Persona,
   AgentCatalog,
   AgentInfo,
+  ArrangementFrequency,
 } from '../types'
 import { synchronizePluginRoutes } from '../plugin-routes'
 import { clearToken, rememberToken, setSessionToken } from '../credentials'
+import type { Catalog as ArrangementCatalog } from '../views/system/arrangements/types'
 
 export const useConsole = defineStore('console', () => {
   const authenticated = ref(false)
@@ -32,6 +34,7 @@ export const useConsole = defineStore('console', () => {
   const revision = ref('')
   let setupRevision: string | undefined
   const saving = ref(false)
+  const savingArrangementSchedule = ref(false)
   const notice = ref<{ text: string; error: boolean } | null>(null)
   let toastTimer: ReturnType<typeof setTimeout>
   let epoch = 0
@@ -62,8 +65,14 @@ export const useConsole = defineStore('console', () => {
   async function refreshStatus(refreshCatalogs = false) {
     const generation = epoch
     await single('status', async generation => {
+      const previousSchedule = status.value?.arrangement_schedule
       const data = await api<Status>('status')
       if (generation !== epoch) return
+      const currentSchedule = status.value?.arrangement_schedule
+      if (currentSchedule && currentSchedule !== previousSchedule
+          && currentSchedule.version > (data.arrangement_schedule?.version ?? 0)) {
+        data.arrangement_schedule = currentSchedule
+      }
       status.value = data
       if (config.value) config.value.enabled = data.enabled
       agents.value = agents.value.map(agent => ({ ...agent, ...data.agent_states?.[agent.id] }))
@@ -189,9 +198,37 @@ export const useConsole = defineStore('console', () => {
       saving.value = false
     }
   }
-  async function activate() {
-    if (!config.value) return
-    await setMainEnabled(!config.value.enabled)
+  async function saveArrangementFrequency(definition: Partial<ArrangementFrequency>) {
+    const schedule = status.value?.arrangement_schedule
+    if (!schedule || savingArrangementSchedule.value) return
+    const generation = epoch
+    const endpoint = 'system/arrangements/config'
+    const save = (version: number) => api<ArrangementCatalog['config']>(endpoint, {
+      body: { action: 'save', definition, expected_version: version },
+    })
+    savingArrangementSchedule.value = true
+    try {
+      const result = await save(schedule.version).catch(async error => {
+        if (!(error instanceof ApiError) || error.status !== 409 || generation !== epoch) throw error
+        const latest = await api<ArrangementCatalog['config']>(endpoint)
+        if (generation !== epoch) return latest
+        return save(latest.version)
+      })
+      if (generation !== epoch || !status.value) return
+      if (result.version >= (status.value.arrangement_schedule?.version ?? 0)) {
+        const { enabled, interval_minutes, jitter_minutes } = result.data
+        status.value.arrangement_schedule = { enabled, interval_minutes, jitter_minutes, version: result.version }
+      }
+    } catch (error) {
+      if (generation !== epoch) return
+      toast(error instanceof Error ? error.message : '自主规划更新失败', true)
+      void refreshStatus().catch(() => {})
+    } finally {
+      savingArrangementSchedule.value = false
+    }
+  }
+  function setArrangementScheduleEnabled(enabled: boolean) {
+    return saveArrangementFrequency({ enabled })
   }
   return {
     agents,
@@ -218,7 +255,9 @@ export const useConsole = defineStore('console', () => {
     login,
     logout,
     save,
-    activate,
     setMainEnabled,
+    savingArrangementSchedule,
+    saveArrangementFrequency,
+    setArrangementScheduleEnabled,
   }
 })

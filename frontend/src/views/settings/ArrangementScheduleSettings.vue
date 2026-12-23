@@ -62,17 +62,24 @@ const randomInterval = computed(() => validInterval.value
   : '—')
 
 register(patch, async (changes) => {
+  const previous = saved.value
+  if (!previous) return
+  const save = (version: number) => panel.api<Catalog['config']>('config', {
+    action: 'save', definition: changes, expected_version: version,
+  })
   try {
-    const next = await panel.api<Catalog['config']>('config', {
-      action: 'save', definition: changes, expected_version: writeVersion,
-    })
-    apply(next, changes)
+    apply(await save(writeVersion), changes)
   } catch (exc) {
     if (!(exc instanceof ApiError) || exc.status !== 409) throw exc
     const latest = await panel.api<Catalog['config']>('config')
     const remaining = settingsChanges({ ...latest.data, ...changes }, latest.data)
     if (!Object.keys(remaining).length) {
       apply(latest, changes)
+      return
+    }
+    const externalChanges = settingsChanges(latest.data, previous.data)
+    if (Object.keys(remaining).every(key => !(key in externalChanges))) {
+      apply(await save(latest.version), changes)
       return
     }
     writeVersion = latest.version
@@ -92,10 +99,6 @@ onMounted(load)
   <section>
     <SCard title="安排调度" :loading="loading">
       <SForm v-if="saved" id="arrangement-schedule-settings" class="form-body" @submit="saveNow">
-        <div class="settings-row">
-          <label id="arrangement-schedule-enabled">启用安排调度</label>
-          <SSwitch v-model="draft.enabled" aria-labelledby="arrangement-schedule-enabled" />
-        </div>
         <div class="form-row">
           <SFormItem label="主区间开始" for="arrangement-start">
             <SInput id="arrangement-start" v-model="draft.start_time" type="time" required />

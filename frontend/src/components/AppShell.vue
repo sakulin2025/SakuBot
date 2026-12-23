@@ -15,10 +15,7 @@ function isActive(item: NavItem): boolean {
 }
 const currentGroup = computed(() => navigation.value.find((group) => group.items.some(isActive)))
 const currentItem = computed(() => currentGroup.value?.items.find(isActive))
-async function toggleMain() {
-  try { await store.activate() }
-  catch { store.toast('更新失败', true) }
-}
+const arrangementSchedule = computed(() => store.status?.arrangement_schedule)
 </script>
 <template>
   <div class="app-layout">
@@ -79,11 +76,17 @@ async function toggleMain() {
           <UiIcon name="right" :size="13" />
           <strong>{{ currentItem?.label }}</strong>
         </div>
-        <SButton class="button" :class="store.config?.enabled ? 'danger-soft' : 'primary'"
-          :disabled="store.saving || (!store.ready && !store.config?.enabled)" @click="toggleMain">
-          <UiIcon :name="store.config?.enabled ? 'pause' : 'power'" :size="17" />
-          {{ store.config?.enabled ? '暂停 SakuBot' : '启动 SakuBot' }}
-        </SButton>
+        <div class="topbar-actions">
+          <label for="autonomous-planning">自主规划</label>
+          <SSwitch
+            id="autonomous-planning"
+            label="自主规划"
+            :model-value="arrangementSchedule?.enabled"
+            :disabled="!arrangementSchedule"
+            :loading="store.savingArrangementSchedule"
+            @update:model-value="store.setArrangementScheduleEnabled"
+          />
+        </div>
       </header>
       <main class="main-content" :class="{ 'chat-content': route.path === '/chat', 'plugin-content': String(route.name || '').startsWith('extension:') }"><slot /></main>
     </div>
@@ -92,6 +95,7 @@ async function toggleMain() {
 <style scoped>
 .main-layout { padding-top: var(--topbar-height); }
 .topbar { position: fixed; top: 0; left: var(--sidebar-width); right: 0; z-index: 20; }
+.topbar-actions { gap: 8px; font-size: 13px; white-space: nowrap; }
 .sidebar-account > :deep(.theme-switcher) { flex: 1; flex-direction: row; }
 .topbar .mobile-menu { display: none; }
 .main-content:not(.chat-content):not(.plugin-content) { padding-bottom: 96px; }

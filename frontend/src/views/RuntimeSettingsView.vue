@@ -8,6 +8,7 @@ import WakePromptEditor from '../components/WakePromptEditor.vue'
 import ThemeSwitcher from '../components/ThemeSwitcher.vue'
 import ThemePalettePicker from '../components/ThemePalettePicker.vue'
 import ArrangementScheduleSettings from './settings/ArrangementScheduleSettings.vue'
+import ContextUsage from './settings/ContextUsage.vue'
 import MemorySettings from './settings/MemorySettings.vue'
 import RestartSystemAction from './settings/RestartSystemAction.vue'
 import WebSearchSettings from './settings/WebSearchSettings.vue'
@@ -358,6 +359,7 @@ function changeGroup(group: string) {
         <section v-show="activeGroup === 'compression'" class="settings-group" data-settings-group="compression">
           <SCard title="上下文压缩">
             <div class="form-body">
+              <ContextUsage />
               <SFormItem label="上下文字符预算" for="context-budget">
                 <SInput
                   id="context-budget"
