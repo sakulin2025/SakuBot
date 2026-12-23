@@ -107,6 +107,7 @@ class ConversationSettings(BaseModel):
     mode: Literal['intelligent'] = 'intelligent'
     targets: list[str] = Field(default_factory=list, max_length=100)
     tool_events: bool = False
+    ignore_parenthesized_messages: bool = False
     wake_insertion: Literal['queue', 'next_boundary', 'same_source_boundary'] = 'queue'
     same_source_priority: bool = False
     untrusted_source_template: str = RISK_DEFAULT

@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+from sakubot.config import Settings
 from sakubot.conversation import Conversation
 from sakubot.plugin import Invocation
 from sakubot.store import Store
@@ -19,8 +20,10 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         store = Store(Path(directory.name))
         self.addCleanup(store.db.close)
+        self.settings = Settings()
         self.runtime = SimpleNamespace(store=store, registry=SimpleNamespace(),
-                                       current_run=None, live=Mock())
+                                       current_run=None, live=Mock(),
+                                       config=SimpleNamespace(settings=self.settings))
         self.conversation = Conversation(self.runtime)
         self.runtime.conversation = self.conversation
         self.runtime.tool_access = Mock()
@@ -132,3 +135,45 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         await Workspace(self.runtime).shell_wait(invocation, {'id': 'task', 'message': '等待任务', 'wait_seconds': 0})
         await self.flush()
         self.assertEqual(self.received, [('chat.alpha', '等待任务', {'root_id': 'root-a'})])
+
+    async def test_ignored_parenthesized_messages_skip_whole_delivery(self):
+        self.settings.conversation.ignore_parenthesized_messages = True
+        self.runtime.deliveries = Mock()
+        position = self.activate('run', 'chat.alpha', 'root-a')
+        invocation = Invocation('run', 'main', metadata={'_reply_location': position})
+
+        await self.conversation.respond([{'type': 'text', 'text': '  （睡着了）\n'}], invocation=invocation, response_id='ignored-final')
+        await self.conversation.notify('()', source='model', invocation=invocation, response_id='ignored-notify')
+        await self.conversation.respond([
+            {'type': 'text', 'text': '(说明)'},
+            {'type': 'image', 'url': 'https://example.com/a.png'},
+        ], invocation=invocation, response_id='ignored-mixed')
+        await self.conversation.respond([{'type': 'text', 'text': '正常消息'}], invocation=invocation, response_id='kept')
+        target_invocation = Invocation('run', 'main', metadata={'reply_target': 'chat:chosen'})
+        await self.conversation.respond([{'type': 'text', 'text': '（跳过）'}], invocation=target_invocation, response_id='ignored-target')
+        await self.flush()
+
+        self.assertEqual(self.received, [('chat.alpha', '正常消息', {'root_id': 'root-a'})])
+        counts = self.runtime.store.one('SELECT count(*) AS n FROM deliveries')['n']
+        self.assertEqual(counts, 1)
+        for uid in ('response:ignored-final', 'ignored-notify', 'response:ignored-mixed', 'response:kept', 'response:ignored-target'):
+            self.assertIsNotNone(self.runtime.store.one('SELECT id FROM events WHERE uid=?', (uid,)))
+        self.runtime.deliveries.enqueue_part.assert_not_called()
+
+    async def test_parenthesized_message_filter_rules(self):
+        cases = {
+            '()': True,
+            '（睡着了）': True,
+            '  (测试) \n': True,
+            '（a）b': False,
+            '(a）': False,
+            '((a))': False,
+            '(a) (b)': False,
+            '（内部（含括号））': False,
+            '正常消息': False,
+        }
+        for text, ignored in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(self.conversation.ignored_text({'type': 'text', 'text': text}), ignored)
+        self.assertFalse(self.conversation.ignored_text({'type': 'image', 'url': 'https://example.com/a.png'}))
+        self.assertFalse(self.settings.conversation.ignore_parenthesized_messages)

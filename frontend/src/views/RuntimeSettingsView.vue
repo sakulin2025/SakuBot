@@ -83,10 +83,11 @@ async function setTrust(sourceId: string, trusted: boolean) {
   finally { trustBusy.value[sourceId] = false }
 }
 const currentSource = ref('')
-const routing = reactive<{ mode: 'intelligent'; targets: string[]; tool_events: boolean; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }>({
+const routing = reactive<{ mode: 'intelligent'; targets: string[]; tool_events: boolean; ignore_parenthesized_messages: boolean; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }>({
   mode: 'intelligent',
   targets: [],
   tool_events: false,
+  ignore_parenthesized_messages: false,
   wake_insertion: 'queue',
   same_source_priority: false,
   untrusted_source_template: '',
@@ -315,6 +316,10 @@ function changeGroup(group: string) {
               <div class="settings-row">
                 <label>同步工具调用过程</label>
                 <SSwitch v-model="routing.tool_events" />
+              </div>
+              <div class="settings-row">
+                <label id="ignore-parenthesized-messages-label">忽略括号包裹的文字消息</label>
+                <SSwitch v-model="routing.ignore_parenthesized_messages" aria-labelledby="ignore-parenthesized-messages-label" />
               </div>
               <SFormItem label="当前响应源">
                 <span>{{ sources.find((item) => item.id === currentSource)?.name || currentSource || '—' }}</span>

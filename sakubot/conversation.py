@@ -214,9 +214,20 @@ class Conversation:
         return {'run_id': run_id, 'delivery_target': delivery_target,
                 'send_to_source': True if send_to_source is None else send_to_source, 'position': None}
 
+    @staticmethod
+    def ignored_text(part):
+        if part.get('type') != 'text':
+            return False
+        text = part.get('text', '').strip()
+        closing = {'(': ')', '（': '）'}.get(text[:1])
+        return len(text) >= 2 and text[-1:] == closing and not any(char in text[1:-1] for char in '()（）')
+
     def deliver(self, parts, response_id, route, *, exclude=()):
         """One delivery path for replies, explicit sends and framework notices."""
         if not route['send_to_source']:
+            return
+        if self.runtime.config.settings.conversation.ignore_parenthesized_messages and any(
+                self.ignored_text(part) for part in parts):
             return
         for index, part in enumerate(parts):
             if route['delivery_target']:
