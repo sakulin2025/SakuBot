@@ -83,11 +83,14 @@ async function setTrust(sourceId: string, trusted: boolean) {
   finally { trustBusy.value[sourceId] = false }
 }
 const currentSource = ref('')
-const routing = reactive<{ mode: 'intelligent'; targets: string[]; tool_events: boolean; ignore_parenthesized_messages: boolean; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }>({
+const routing = reactive<{ mode: 'intelligent'; targets: string[]; tool_events: boolean; ignore_parenthesized_messages: boolean; ignore_similar_messages: boolean; similar_message_threshold: number; similar_message_window_seconds: number; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }>({
   mode: 'intelligent',
   targets: [],
   tool_events: false,
   ignore_parenthesized_messages: false,
+  ignore_similar_messages: false,
+  similar_message_threshold: 80,
+  similar_message_window_seconds: 60,
   wake_insertion: 'queue',
   same_source_priority: false,
   untrusted_source_template: '',
@@ -321,6 +324,20 @@ function changeGroup(group: string) {
                 <label id="ignore-parenthesized-messages-label">忽略括号包裹的文字消息</label>
                 <SSwitch v-model="routing.ignore_parenthesized_messages" aria-labelledby="ignore-parenthesized-messages-label" />
               </div>
+              <div class="settings-row">
+                <label id="ignore-similar-messages-label">忽略相似文字消息</label>
+                <SSwitch v-model="routing.ignore_similar_messages" aria-labelledby="ignore-similar-messages-label" />
+              </div>
+              <template v-if="routing.ignore_similar_messages">
+                <div class="form-row">
+                  <SFormItem label="相似度阈值 (%)" for="similar-message-threshold">
+                    <SInput id="similar-message-threshold" v-model.number="routing.similar_message_threshold" type="number" min="1" max="100" required />
+                  </SFormItem>
+                  <SFormItem label="时间窗口（秒）" for="similar-message-window">
+                    <SInput id="similar-message-window" v-model.number="routing.similar_message_window_seconds" type="number" min="1" max="86400" required />
+                  </SFormItem>
+                </div>
+              </template>
               <SFormItem label="当前响应源">
                 <span>{{ sources.find((item) => item.id === currentSource)?.name || currentSource || '—' }}</span>
               </SFormItem>

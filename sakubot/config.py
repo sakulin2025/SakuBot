@@ -108,6 +108,9 @@ class ConversationSettings(BaseModel):
     targets: list[str] = Field(default_factory=list, max_length=100)
     tool_events: bool = False
     ignore_parenthesized_messages: bool = False
+    ignore_similar_messages: bool = False
+    similar_message_threshold: int = Field(80, ge=1, le=100)
+    similar_message_window_seconds: int = Field(60, ge=1, le=86400)
     wake_insertion: Literal['queue', 'next_boundary', 'same_source_boundary'] = 'queue'
     same_source_priority: bool = False
     untrusted_source_template: str = RISK_DEFAULT

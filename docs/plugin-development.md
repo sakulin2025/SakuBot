@@ -651,9 +651,9 @@ class Extension(Plugin):
 
 `respond_main()` 默认生成响应 ID，也可提供 `response_id` 做幂等输出；同一 ID 不重复发送。传入 `invocation` 时仅接受主 Agent；协作 Agent 应返回结果，由主 Agent 决定输出。框架普通最终文本仍正常投递，工具输出附件后应告知 Agent 避免重复输出相同内容。
 
-主会话输出统一通过 Conversation.deliver：Agent 最终回复和 message_send 先由 respond 保存正文；供应商重试／失败和常规阈值压缩提醒由 notify 保存通知，默认 exclude_context=true。两者共用发送开关、显式回复目标、源内回复位置、消息能力和投递记录，网页总是保留。开启 `conversation.ignore_parenthesized_messages` 后，任一 text 内容块修剪后若被一对匹配的 `()` 或 `（）` 完整包裹且内部不含括号，则整次 deliver 直接忽略，包括 `（睡着了）` 等提示文字，也不产生投递记录；网页记录仍在。框架通知使用 notify(text, source=..., invocation=inv, response_id=...)，不要直接 publish('text') 绕过路由；未绑定 Invocation 的全局通知跟随当前主会话源。流式与工具事件仍通过 process，并按源支持的接口发送。手动与闲时压缩仅向网页发布状态，不向源发送提醒或维护过程事件。
+主会话输出统一通过 Conversation.deliver：Agent 最终回复和 message_send 先由 respond 保存正文；供应商重试／失败和常规阈值压缩提醒由 notify 保存通知，默认 exclude_context=true。两者共用发送开关、显式回复目标、源内回复位置、消息能力和投递记录，网页总是保留。开启 `conversation.ignore_parenthesized_messages` 后，任一 text 内容块修剪后若被一对匹配的 `()` 或 `（）` 完整包裹且内部不含括号，则整次 deliver 直接忽略，包括 `（睡着了）` 等提示文字，也不产生投递记录；网页记录仍在。开启 `conversation.ignore_similar_messages` 后，完全由 text 块组成的投递会与 kv `conversation.last_text_delivery` 中保存的上一次已接受文字投递比较，使用 SequenceMatcher 相似度百分比；距离不超过 `similar_message_window_seconds`（默认 60 秒）且达到 `similar_message_threshold`（默认 80%，范围 1–100）时整次 deliver 跳过且不产生投递记录，网页记录仍在。非文字投递会清空相邻基线；只有放行的文字投递才更新文本和时间。框架通知使用 notify(text, source=..., invocation=inv, response_id=...)，不要直接 publish('text') 绕过路由；未绑定 Invocation 的全局通知跟随当前主会话源。流式与工具事件仍通过 process，并按源支持的接口发送。手动与闲时压缩仅向网页发布状态，不向源发送提醒或维护过程事件。
 
-管理接口：`GET /api/conversation-sources` 返回动态声明、能力、可用性和持久化当前源；`PUT /api/conversation-sources/current` 接收 `{"id":"example.owner"}` 可手动选择；`PATCH /api/config` 的 `conversation` 分区保存 `conversation={mode,targets,tool_events,ignore_parenthesized_messages}`，即时生效且不重启 Agent。
+管理接口：`GET /api/conversation-sources` 返回动态声明、能力、可用性和持久化当前源；`PUT /api/conversation-sources/current` 接收 `{"id":"example.owner"}` 可手动选择；`PATCH /api/config` 的 `conversation` 分区保存 `conversation={mode,targets,tool_events,ignore_parenthesized_messages,ignore_similar_messages,similar_message_threshold,similar_message_window_seconds}`，即时生效且不重启 Agent。
 
 ## 自管理人格与运行时 Agent 声明
 

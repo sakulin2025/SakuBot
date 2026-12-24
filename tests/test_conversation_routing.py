@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from sakubot.config import Settings
 from sakubot.conversation import Conversation
@@ -177,3 +177,113 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.conversation.ignored_text({'type': 'text', 'text': text}), ignored)
         self.assertFalse(self.conversation.ignored_text({'type': 'image', 'url': 'https://example.com/a.png'}))
         self.assertFalse(self.settings.conversation.ignore_parenthesized_messages)
+
+    async def test_similar_messages_deliver_when_setting_disabled(self):
+        self.assertFalse(self.settings.conversation.ignore_similar_messages)
+        self.assertEqual(self.settings.conversation.similar_message_threshold, 80)
+        self.assertEqual(self.settings.conversation.similar_message_window_seconds, 60)
+        position = self.activate('run', 'chat.alpha', 'root-a')
+        invocation = Invocation('run', 'main', metadata={'_reply_location': position})
+        with patch('sakubot.conversation.time.time', return_value=1000.0):
+            await self.conversation.respond('重复消息', invocation=invocation, response_id='one')
+            await self.conversation.respond('重复消息', invocation=invocation, response_id='two')
+        await self.flush()
+        self.assertEqual(self.received, [
+            ('chat.alpha', '重复消息', {'root_id': 'root-a'}),
+            ('chat.alpha', '重复消息', {'root_id': 'root-a'}),
+        ])
+
+    async def test_similar_adjacent_text_messages_skip_whole_delivery(self):
+        self.settings.conversation.ignore_similar_messages = True
+        self.runtime.deliveries = Mock()
+        position = self.activate('run', 'chat.alpha', 'root-a')
+        invocation = Invocation('run', 'main', metadata={'_reply_location': position})
+        target_invocation = Invocation('run', 'main', metadata={'reply_target': 'chat:chosen'})
+        with patch('sakubot.conversation.time.time', return_value=1000.0):
+            await self.conversation.respond('任务已经完成了', invocation=invocation, response_id='first')
+            await self.conversation.respond('任务已经完成啦', invocation=invocation, response_id='similar')
+            await self.conversation.notify('任务已经完成了', source='model', invocation=invocation, response_id='similar-notify')
+            await self.conversation.respond('任务已经完成了', invocation=target_invocation, response_id='similar-target')
+            await self.conversation.respond('现在需要检查这个问题', invocation=invocation, response_id='different')
+        await self.flush()
+
+        self.assertEqual(self.received, [
+            ('chat.alpha', '任务已经完成了', {'root_id': 'root-a'}),
+            ('chat.alpha', '现在需要检查这个问题', {'root_id': 'root-a'}),
+        ])
+        self.assertEqual(self.runtime.store.one('SELECT count(*) AS n FROM deliveries')['n'], 2)
+        for uid in ('response:first', 'response:similar', 'similar-notify', 'response:similar-target', 'response:different'):
+            self.assertIsNotNone(self.runtime.store.one('SELECT id FROM events WHERE uid=?', (uid,)))
+        self.runtime.deliveries.enqueue_part.assert_not_called()
+        stored = self.runtime.store.kv_get(self.conversation.TEXT_DELIVERY_KEY)
+        self.assertEqual(stored, {'text': '现在需要检查这个问题', 'at': 1000.0})
+
+    async def test_similar_message_threshold_and_time_window_are_configurable(self):
+        self.settings.conversation.ignore_similar_messages = True
+        self.settings.conversation.similar_message_threshold = 90
+        self.settings.conversation.similar_message_window_seconds = 30
+        position = self.activate('run', 'chat.alpha', 'root-a')
+        invocation = Invocation('run', 'main', metadata={'_reply_location': position})
+        with patch('sakubot.conversation.time.time') as clock:
+            clock.return_value = 100.0
+            await self.conversation.respond('任务已经完成了', invocation=invocation, response_id='base')
+            clock.return_value = 110.0
+            await self.conversation.respond('任务已经完成', invocation=invocation, response_id='threshold-skip')
+            self.settings.conversation.similar_message_threshold = 95
+            await self.conversation.respond('任务已经完成', invocation=invocation, response_id='threshold-kept')
+            clock.return_value = 141.0
+            await self.conversation.respond('任务已经完成', invocation=invocation, response_id='window-kept')
+            clock.return_value = 150.0
+            await self.conversation.respond('任务已经完成', invocation=invocation, response_id='window-skip')
+        await self.flush()
+
+        self.assertEqual(self.received, [
+            ('chat.alpha', '任务已经完成了', {'root_id': 'root-a'}),
+            ('chat.alpha', '任务已经完成', {'root_id': 'root-a'}),
+            ('chat.alpha', '任务已经完成', {'root_id': 'root-a'}),
+        ])
+        self.assertEqual(self.runtime.store.one('SELECT count(*) AS n FROM deliveries')['n'], 3)
+        for uid in ('response:base', 'response:threshold-skip', 'response:threshold-kept',
+                    'response:window-kept', 'response:window-skip'):
+            self.assertIsNotNone(self.runtime.store.one('SELECT id FROM events WHERE uid=?', (uid,)))
+
+    async def test_similar_message_only_compares_adjacent_text_deliveries(self):
+        self.settings.conversation.ignore_similar_messages = True
+        position = self.activate('run', 'chat.alpha', 'root-a')
+        invocation = Invocation('run', 'main', metadata={'_reply_location': position})
+        with patch('sakubot.conversation.time.time', return_value=1000.0):
+            await self.conversation.respond('同样的文字', invocation=invocation, response_id='a1')
+            await self.conversation.respond('完全不同的内容', invocation=invocation, response_id='b')
+            await self.conversation.respond('同样的文字', invocation=invocation, response_id='a2')
+            await self.conversation.respond(
+                [{'type': 'image', 'url': 'https://example.com/a.png'}], invocation=invocation, response_id='image')
+            await self.conversation.respond('同样的文字', invocation=invocation, response_id='a3')
+        await self.flush()
+
+        self.assertEqual([text for _, text, _ in self.received],
+                         ['同样的文字', '完全不同的内容', '同样的文字', '同样的文字'])
+        self.assertEqual(self.conversation.delivery_text([
+            {'type': 'text', 'text': ' 第一段 '}, {'type': 'text', 'text': ' 第二段 '},
+        ]), '第一段\n第二段')
+        self.assertIsNone(self.conversation.delivery_text([
+            {'type': 'text', 'text': ' 第一段 '}, {'type': 'image', 'url': 'https://example.com/a.png'},
+        ]))
+
+    async def test_last_text_delivery_persists_across_conversation_instances(self):
+        self.settings.conversation.ignore_similar_messages = True
+        position = self.activate('run', 'chat.alpha', 'root-a')
+        invocation = Invocation('run', 'main', metadata={'_reply_location': position})
+        with patch('sakubot.conversation.time.time', return_value=1000.0):
+            await self.conversation.respond('持久化消息', invocation=invocation, response_id='persisted')
+        self.assertEqual(self.runtime.store.kv_get(self.conversation.TEXT_DELIVERY_KEY),
+                         {'text': '持久化消息', 'at': 1000.0})
+
+        reloaded = Conversation(self.runtime)
+        reloaded.publish = Mock()
+        route = {'run_id': 'run', 'delivery_target': '', 'send_to_source': True, 'position': None}
+        with patch('sakubot.conversation.time.time', return_value=1005.0):
+            reloaded.deliver([{'type': 'text', 'text': '持久化消息'}], 'reloaded-skip', route)
+        reloaded.publish.assert_not_called()
+        with patch('sakubot.conversation.time.time', return_value=1061.0):
+            reloaded.deliver([{'type': 'text', 'text': '持久化消息'}], 'reloaded-keep', route)
+        reloaded.publish.assert_called_once()

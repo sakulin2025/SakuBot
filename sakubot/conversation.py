@@ -1,5 +1,6 @@
 """Plugin-owned main conversation sources with per-wake reply routing."""
 import asyncio
+from difflib import SequenceMatcher
 import inspect
 import re
 import time
@@ -222,12 +223,46 @@ class Conversation:
         closing = {'(': ')', '（': '）'}.get(text[:1])
         return len(text) >= 2 and text[-1:] == closing and not any(char in text[1:-1] for char in '()（）')
 
+    TEXT_DELIVERY_KEY = 'conversation.last_text_delivery'
+
+    @staticmethod
+    def text_similarity(left, right):
+        if left == right:
+            return 100.0
+        if not left or not right:
+            return 0.0
+        return SequenceMatcher(None, left, right, autojunk=False).ratio() * 100
+
+    @staticmethod
+    def delivery_text(parts):
+        if not parts or any(part.get('type') != 'text' for part in parts):
+            return None
+        return '\n'.join(str(part.get('text', '')).strip() for part in parts).strip()
+
+    def ignore_similar_delivery(self, parts, settings):
+        text = self.delivery_text(parts)
+        if text is None:
+            self.runtime.store.kv_set(self.TEXT_DELIVERY_KEY, None)
+            return False
+        now = time.time()
+        previous = self.runtime.store.kv_get(self.TEXT_DELIVERY_KEY, None)
+        if (isinstance(previous, dict) and isinstance(previous.get('text'), str)
+                and isinstance(previous.get('at'), (int, float))
+                and 0 <= now - previous['at'] <= settings.similar_message_window_seconds
+                and self.text_similarity(previous['text'], text) >= settings.similar_message_threshold):
+            return True
+        self.runtime.store.kv_set(self.TEXT_DELIVERY_KEY, {'text': text, 'at': now})
+        return False
+
     def deliver(self, parts, response_id, route, *, exclude=()):
         """One delivery path for replies, explicit sends and framework notices."""
         if not route['send_to_source']:
             return
-        if self.runtime.config.settings.conversation.ignore_parenthesized_messages and any(
+        settings = self.runtime.config.settings.conversation
+        if settings.ignore_parenthesized_messages and any(
                 self.ignored_text(part) for part in parts):
+            return
+        if settings.ignore_similar_messages and self.ignore_similar_delivery(parts, settings):
             return
         for index, part in enumerate(parts):
             if route['delivery_target']:
