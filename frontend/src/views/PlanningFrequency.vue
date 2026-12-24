@@ -83,10 +83,26 @@ const nearestPreset = computed(() => {
 const position = computed(() => preview.value ?? nearestPreset.value)
 const highest = computed(() => position.value === presets.length)
 const bubbles = computed(() => expanded.value ? bubblePool.slice(0, bubbleCounts[position.value]) : [])
-const trackStyle = computed(() => ({
-  '--frequency-progress': `${(position.value / presets.length) * 100}%`,
-  '--bubble-duration': `${5.6 - (position.value - 1) * 0.78}s`,
-}))
+const trackStyle = computed(() => {
+  const level = position.value
+  const progress = presets.length > 1 ? Math.max(0, level - 1) / (presets.length - 1) : 0
+  const startMix = Math.round(46 + progress * 34)
+  const baseMix = Math.round(68 + progress * 32)
+  const warmProgress = level > 3 ? (level - 3) / (presets.length - 3) : 0
+  const warmMix = Math.round(warmProgress * 56)
+  const start = `color-mix(in srgb, var(--accent) ${startMix}%, var(--surface))`
+  const base = `color-mix(in srgb, var(--accent) ${baseMix}%, var(--surface))`
+  return {
+    '--frequency-progress': `${(level / presets.length) * 100}%`,
+    '--bubble-duration': `${(5.6 - (level - 1) * 0.78) / 2}s`,
+    '--frequency-start': start,
+    '--frequency-base': base,
+    '--frequency-warm-stop': warmMix ? '55%' : '100%',
+    '--frequency-hot': warmMix
+      ? `color-mix(in srgb, #e85c38 ${warmMix}%, var(--accent))`
+      : base,
+  }
+})
 const valueText = computed(() => {
   const current = schedule.value
   if (!current) return '正在读取'
@@ -211,7 +227,12 @@ async function applyPreset(index: number) {
   width: calc(var(--frequency-progress) + var(--thumb-size) / 2);
   overflow: hidden;
   border-radius: 99px 0 0 99px;
-  background: linear-gradient(105deg, color-mix(in srgb, var(--accent) 80%, var(--surface)), var(--accent));
+  background: linear-gradient(
+    105deg,
+    var(--frequency-start) 0%,
+    var(--frequency-base) var(--frequency-warm-stop),
+    var(--frequency-hot) 100%
+  );
   transition: width var(--s-motion);
 }
 .frequency-fill.empty { width: 0; }

@@ -43,6 +43,12 @@ const greeting = computed(() => {
   if (hour < 14) return { text: '中午好', icon: 'sun' }
   return { text: '下午好', icon: 'sun' }
 })
+const contextUsage = computed(() => {
+  const percent = store.status?.main_context_usage?.percent
+  return typeof percent === 'number' && Number.isFinite(percent)
+    ? `上下文 ${Number(percent.toPrecision(2))}%`
+    : '上下文 —'
+})
 
 function conditionText(condition: Condition | null) {
   if (!condition) return '自主规划条件未满足'
@@ -102,6 +108,8 @@ onUnmounted(() => clearInterval(clock))
 
 <template>
   <div class="planning-overview">
+    <slot name="initialization" />
+
     <section class="greeting" aria-labelledby="overview-greeting">
       <span class="greeting-icon"><UiIcon :name="greeting.icon" :size="26" /></span>
       <div class="greeting-copy">
@@ -111,10 +119,11 @@ onUnmounted(() => clearInterval(clock))
           {{ statusText }}
         </p>
       </div>
-      <span class="greeting-date">{{ dateFormat.format(now) }}</span>
+      <div class="greeting-meta">
+        <span class="greeting-date">{{ dateFormat.format(now) }}</span>
+        <span class="greeting-context" aria-label="主对话上下文占用">{{ contextUsage }}</span>
+      </div>
     </section>
-
-    <slot name="initialization" />
 
     <PlanningFrequency />
 
@@ -167,7 +176,8 @@ onUnmounted(() => clearInterval(clock))
 .greeting-icon { display: grid; flex: 0 0 52px; height: 52px; place-items: center; border-radius: 15px; color: var(--accent); background: var(--surface); }
 .greeting-copy { min-width: 0; }
 .greeting h1 { margin: 0; font-size: 25px; font-weight: 700; line-height: 1.25; }
-.greeting-date { margin-inline-start: auto; white-space: nowrap; color: var(--muted); font-size: 13px; }
+.greeting-meta { display: flex; align-items: center; gap: 12px; margin-inline-start: auto; white-space: nowrap; color: var(--muted); font-size: 13px; }
+.greeting-context { font-variant-numeric: tabular-nums; }
 .planning-status { display: flex; align-items: baseline; gap: 7px; margin: 7px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .status-dot { flex: 0 0 7px; height: 7px; margin-bottom: 1px; border-radius: 50%; background: var(--muted); }
 .status-dot.active { background: var(--positive); }
@@ -193,7 +203,7 @@ onUnmounted(() => clearInterval(clock))
   .greeting-icon { flex-basis: 42px; height: 42px; border-radius: 12px; }
   .greeting-copy { flex: 1 1 calc(100% - 55px); }
   .greeting h1 { font-size: 21px; }
-  .greeting-date { margin-inline-start: 55px; }
+  .greeting-meta { flex-wrap: wrap; gap: 4px 12px; margin-inline-start: 55px; }
   .timeline-row { grid-template-columns: 43px 32px minmax(0, 1fr); gap: 8px; }
   .timeline, .arrangement-list { padding-inline: 16px; }
 }
