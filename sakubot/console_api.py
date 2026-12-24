@@ -142,7 +142,7 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
     async def save_persona(request: Request):
         data = await request.json()
         return runtime.personas.save(data.get("name"), data.get("prompt"), data.get("id", ""),
-            **({"visible_plugins": data["visible_plugins"]} if "visible_plugins" in data else {}))
+            **{key: data[key] for key in ("visible_plugins", "avatar") if key in data})
 
     @app.delete("/api/personas/{identifier}", dependencies=auth)
     async def delete_persona(identifier: str):

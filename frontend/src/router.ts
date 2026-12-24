@@ -22,7 +22,6 @@ export const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: '/', component: () => import('./views/OverviewView.vue') },
-    { path: '/chat', component: () => import('./views/ChatView.vue') },
     { path: '/model', component: () => import('./views/ModelWorkspace.vue') },
     { path: '/providers', redirect: (to) => ({ path: '/model', query: { ...to.query, tab: 'providers' } }) },
     { path: '/persona', redirect: '/personas' },
@@ -76,6 +75,10 @@ export const router = createRouter({
 })
 
 router.beforeEach(to => {
+  if (to.path === '/chat') {
+    window.location.replace('/chat')
+    return false
+  }
   if (to.name !== 'system:space') return
   if (to.query.tab === 'events') return { path: '/activity', query: to.query, hash: to.hash, replace: true }
   if (to.query.tab === 'scripts') return { ...scriptDestination(to), replace: true }

@@ -32,17 +32,24 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.release = asyncio.Event()
         self.addCleanup(self.release.set)
         self.received = []
+        self.tool_received = []
 
-        def receiver(source):
+        def receiver(source, field):
             async def receive(packet):
-                if packet['text'] == 'hold':
+                if field == 'received' and packet['text'] == 'hold':
                     self.blocked.set()
                     await self.release.wait()
-                self.received.append((source, packet['text'], packet['reply_context']))
+                if field == 'received':
+                    getattr(self, field).append((source, packet['text'], packet['reply_context']))
+                else:
+                    getattr(self, field).append((source, packet['event'], packet.get('name'), packet['reply_context']))
             return receive
 
         for name in ('alpha', 'bravo'):
-            self.conversation.declare('chat', name, name, {'text': receiver('chat.' + name)})
+            self.conversation.declare('chat', name, name, {
+                'text': receiver('chat.' + name, 'received'),
+                'tool': receiver('chat.' + name, 'tool_received'),
+            })
 
     def activate(self, identifier, source, root):
         self.runtime.current_run = {'id': identifier}
@@ -90,6 +97,50 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         position['context'] = {'root_id': 'next-root-a'}
         await self.flush()
         self.assertEqual(self.received[-1], ('chat.alpha', 'queued', {'root_id': 'next-root-a'}))
+
+    async def test_tool_events_are_enabled_per_source_and_default_off(self):
+        def save_managed(**values):
+            self.runtime.config.settings = self.settings.model_copy(update=values)
+
+        self.runtime.control = SimpleNamespace(configuration=SimpleNamespace(save_managed=save_managed))
+        self.activate('run', 'chat.alpha', 'root-a')
+        self.conversation.process('tool.started', run_id='run', call_id='call', agent_id='main', name='default-off')
+        await self.flush()
+        self.assertEqual(self.tool_received, [])
+        self.assertFalse(self.conversation.syncs_tool_events('chat.alpha'))
+        catalog = {item['id']: item for item in self.conversation.catalog()['items']}
+        self.assertFalse(catalog['chat.alpha']['tool_events'])
+
+        self.conversation.set_tool_events('chat.alpha', True)
+        self.assertTrue(self.conversation.syncs_tool_events('chat.alpha'))
+        self.assertFalse(self.conversation.syncs_tool_events('chat.bravo'))
+        self.conversation.process('tool.started', run_id='run', call_id='call', agent_id='main', name='alpha-only')
+        await self.flush()
+        self.assertEqual(self.tool_received, [
+            ('chat.alpha', 'tool.started', 'alpha-only', {'root_id': 'root-a'}),
+        ])
+        catalog = {item['id']: item for item in self.conversation.catalog()['items']}
+        self.assertTrue(catalog['chat.alpha']['tool_events'])
+        self.assertFalse(catalog['chat.bravo']['tool_events'])
+
+        self.activate('run', 'chat.bravo', 'root-b')
+        self.conversation.process('tool.started', run_id='run', call_id='call', agent_id='main', name='bravo-blocked')
+        await self.flush()
+        self.assertEqual(len(self.tool_received), 1)
+        self.conversation.set_tool_events('chat.bravo', True)
+        self.conversation.process('tool.started', run_id='run', call_id='call', agent_id='main', name='bravo-allowed')
+        await self.flush()
+        self.assertEqual([(source, name) for source, _, name, _ in self.tool_received], [
+            ('chat.alpha', 'alpha-only'),
+            ('chat.bravo', 'bravo-allowed'),
+        ])
+        with self.assertRaises(ValueError):
+            self.conversation.set_tool_events('chat.missing', True)
+        with self.assertRaises(ValueError):
+            self.conversation.set_tool_events('chat.alpha', 'yes')
+        self.conversation.declare('plain', 'text', 'Text only', {'text': lambda packet: None})
+        with self.assertRaises(ValueError):
+            self.conversation.set_tool_events('plain.text', True)
 
     async def test_unavailable_route_never_redirects_to_another_source(self):
         position = await self.hold_first_delivery()

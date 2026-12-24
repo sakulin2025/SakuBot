@@ -54,9 +54,12 @@ def begin(runtime, *, trigger='manual'):
              'compression_trigger': trigger, 'agent_id': 'main', 'model_id': inv.model_id, 'compressions': []}
     started = time.time()
     runtime.store.execute("INSERT INTO runs (id,event_id,started,status,trace,error) VALUES (?,?,?,'running',?,'')", (run_id, event_id, started, encode(trace)))
+    profile = inv.metadata.get('agent_profile')
+    persona = runtime.persona_chat_fields(profile) if callable(getattr(runtime, 'persona_chat_fields', None)) else {}
     runtime.current_run = {'id': run_id, 'event_id': event_id, 'started': started,
                            'kind': 'compression', 'compression_trigger': trigger,
-                           'send_result_to_source': inv.send_result_to_source}
+                           'send_result_to_source': inv.send_result_to_source,
+                           **persona}
     job = asyncio.create_task(execute(runtime, messages, inv, tools, trigger))
     runtime.compression.manual_job = job
     runtime.jobs.append(job)
@@ -101,7 +104,9 @@ async def execute(runtime, messages, inv, tools, trigger):
     status, error = 'done', ''
     outcome = None
     runtime.live.publish('run.started', run_id=inv.run_id,
-                         event_id=runtime.current_run['event_id'], agent_id='main')
+                         event_id=runtime.current_run['event_id'], agent_id='main',
+                         **{key: runtime.current_run.get(key, '') for key in
+                            ('persona_id', 'persona_name', 'persona_avatar')})
     try:
         async with inv.instance.lock:
             guard = (lambda: idle_can_commit(runtime, inv)) if trigger == 'idle' else None

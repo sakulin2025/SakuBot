@@ -312,6 +312,19 @@ class Runtime:
         await self.conversation.respond(result, invocation=invocation,
             response_id=invocation.metadata.get('response_id', invocation.run_id + ':final'), exclude=[source for source, texts in invocation.metadata.get('sent_source_texts', {}).items() if result in texts])
 
+    def persona_chat_fields(self, profile):
+        profile = profile if isinstance(profile, dict) else {}
+        persona_id = profile.get('effective_persona_id') or profile.get('persona_id') or ''
+        if not isinstance(persona_id, str):
+            persona_id = ''
+        persona_name = profile.get('persona_name') or ''
+        if profile.get('persona_mode') == 'managed' and profile.get('name'):
+            persona_name = profile['name']
+        if not isinstance(persona_name, str):
+            persona_name = ''
+        return {'persona_id': persona_id, 'persona_name': persona_name,
+                'persona_avatar': self.personas.avatar(persona_id)}
+
     def prepare_agent(self, inv):
         if "agent_profile" not in inv.metadata:
             profile = self.agents.snapshot(inv.agent_id)
@@ -323,7 +336,10 @@ class Runtime:
             inv.metadata["_prompt_header"] = agent_header(profile, self.agents.is_main(inv.agent_id))
             inv.persona_id = profile["effective_persona_id"]
             inv.model_id = profile["effective_model_id"]
-        return inv.metadata["agent_profile"]
+        profile = inv.metadata["agent_profile"]
+        if self.current_run and self.current_run.get('id') == inv.run_id:
+            self.current_run.update(self.persona_chat_fields(profile))
+        return profile
 
     async def run_agent(self, identifier, goal, *, invocation, context="", run_id=None):
         owner = self.agents.raw(identifier)["plugin_id"]
@@ -744,13 +760,15 @@ class Runtime:
             self.main_activity.begin(run_id, started_at)
             try:
                 await inv.instance.dispatch("started", {"run_id": run_id, "started_at": started_at, "invocation": inv})
-                self.prepare_agent(inv)
+                profile = self.prepare_agent(inv)
+                persona = self.persona_chat_fields(profile)
                 messages = self.failed_requests.restore(event, inv)
                 if messages is None:
                     from .wake_routing import activate
                     event = activate(self, event, inv)
                     inv.metadata['wake_events'][0] = copy.deepcopy(event)
-                self.conversation.process("run.started", run_id=run_id, event_id=event["id"], agent_id="main")
+                self.conversation.process("run.started", run_id=run_id, event_id=event["id"], agent_id="main",
+                                          **persona)
                 if messages is None:
                     messages = self.prompt(event, inv)
                     await self.collect_wake_context(inv)

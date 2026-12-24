@@ -14,7 +14,15 @@ const query = ref('')
 const editing = ref(false)
 const deleting = ref<Persona | null>(null)
 const busy = ref(false)
-const form = reactive({ id: '', name: '', prompt: '', visible_plugins: null as string[] | null })
+const avatarInput = ref<HTMLInputElement>()
+const avatarBusy = ref(false)
+const form = reactive({
+  id: '',
+  name: '',
+  prompt: '',
+  avatar: '',
+  visible_plugins: null as string[] | null,
+})
 const pluginChoices = computed(() => [
   ...store.plugins.filter((p) => !p.required).map((p) => ({ id: p.name, name: p.label })),
   ...(form.visible_plugins || [])
@@ -36,9 +44,73 @@ function edit(p?: Persona) {
     id: p?.id || '',
     name: p?.name || '',
     prompt: p?.prompt || '',
+    avatar: p?.avatar || '',
     visible_plugins: p?.visible_plugins == null ? null : [...p.visible_plugins],
   })
   editing.value = true
+}
+async function resizeAvatar(file: File): Promise<string> {
+  const source = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('file'))
+    reader.readAsDataURL(file)
+  })
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const element = new Image()
+    element.onload = () => resolve(element)
+    element.onerror = () => reject(new Error('image'))
+    element.src = source
+  })
+  const size = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('canvas')
+  const side = Math.min(image.naturalWidth, image.naturalHeight)
+  const sx = (image.naturalWidth - side) / 2
+  const sy = (image.naturalHeight - side) / 2
+  context.drawImage(image, sx, sy, side, side, 0, 0, size, size)
+  let encode = (quality: number) => canvas.toDataURL('image/webp', quality)
+  let data = encode(0.86)
+  if (!data.startsWith('data:image/webp,')) {
+    const fallback = document.createElement('canvas')
+    fallback.width = size
+    fallback.height = size
+    const flat = fallback.getContext('2d')
+    if (!flat) throw new Error('canvas')
+    flat.fillStyle = '#ffffff'
+    flat.fillRect(0, 0, size, size)
+    flat.drawImage(image, sx, sy, side, side, 0, 0, size, size)
+    encode = (quality: number) => fallback.toDataURL('image/jpeg', quality)
+    data = encode(0.86)
+  }
+  if (data.length > 180000) data = encode(0.65)
+  if (data.length > 250000) data = encode(0.45)
+  return data
+}
+async function onAvatarChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+    store.toast('请选择 PNG、JPG 或 WebP 图片', true)
+    return
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    store.toast('图片过大，请选择小于 10 MB 的图片', true)
+    return
+  }
+  avatarBusy.value = true
+  try {
+    form.avatar = await resizeAvatar(file)
+  } catch {
+    store.toast('头像读取失败', true)
+  } finally {
+    avatarBusy.value = false
+  }
 }
 async function save() {
   busy.value = true
@@ -85,7 +157,10 @@ async function remove() {
   <div class="plugin-grid">
     <section v-for="persona in items" :key="persona.id" class="plugin-card">
       <div class="plugin-card-top">
-        <span class="plugin-icon"><UiIcon name="persona" :size="26" /></span>
+        <span class="plugin-icon" :class="{ 'has-avatar': persona.avatar }">
+          <img v-if="persona.avatar" :src="persona.avatar" alt="" />
+          <UiIcon v-else name="persona" :size="26" />
+        </span>
         <span
           v-if="store.agents.some((a) => a.id === 'main' && a.effective_persona_id === persona.id)"
           class="badge positive"
@@ -114,6 +189,31 @@ async function remove() {
   <UiEmpty v-if="!items.length" />
   <UiModal :open="editing" :title="form.id ? '编辑人格' : '新增人格'" wide @close="editing = false">
     <form id="persona-form" class="form-body" @submit.prevent="save">
+      <div class="field">
+        <label>头像</label>
+        <div class="persona-avatar-field">
+          <span class="persona-avatar-preview">
+            <img v-if="form.avatar" :src="form.avatar" alt="人格头像预览" />
+            <UiIcon v-else name="persona" :size="28" />
+          </span>
+          <div class="persona-avatar-actions">
+            <input
+              ref="avatarInput"
+              class="persona-avatar-input"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              @change="onAvatarChange"
+            />
+            <SButton type="button" :loading="avatarBusy" icon="upload" @click="avatarInput?.click()">
+              {{ form.avatar ? '更换头像' : '上传头像' }}
+            </SButton>
+            <SButton v-if="form.avatar" type="button" variant="text" @click="form.avatar = ''">
+              移除头像
+            </SButton>
+            <span class="persona-avatar-hint">PNG、JPG 或 WebP，自动裁剪压缩为正方形。</span>
+          </div>
+        </div>
+      </div>
       <div class="field">
         <label for="persona-name">名称</label>
         <SInput id="persona-name" v-model="form.name" required maxlength="100" />

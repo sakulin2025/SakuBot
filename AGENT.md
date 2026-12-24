@@ -211,7 +211,7 @@ Keep this document current when the owner changes a standing requirement. Record
 
 ## System voice declarations
 
-- Voices are an always-present system interface. The model workspace has a separate Voices tab. Manual voices contain only a model selection and provider voice ID. Plugins dynamically declare their own voice lists with `manage_voices`; these rows show self-managed and are read-only in the framework. Provider-specific cloning, samples, style and format belong entirely to the provider plugin.
+- Voices are an always-present system interface. The agent workspace has a separate Voices tab. Manual voices contain only a model selection and provider voice ID. Plugins dynamically declare their own voice lists with `manage_voices`; these rows show self-managed and are read-only in the framework. Provider-specific cloning, samples, style and format belong entirely to the provider plugin.
 - The main voice is one selected entry in the entire list, represented by a radio selection. Never create a fixed or undeletable first/main voice record. Do not infer the main voice from ordering. The Agent discovers candidates with `speech_voices`.
 
 ## MCP client integration

@@ -106,7 +106,6 @@ class ConversationSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal['intelligent'] = 'intelligent'
     targets: list[str] = Field(default_factory=list, max_length=100)
-    tool_events: bool = False
     ignore_parenthesized_messages: bool = False
     ignore_similar_messages: bool = False
     similar_message_threshold: int = Field(80, ge=1, le=100)
@@ -123,6 +122,7 @@ class ConversationSettings(BaseModel):
     def follow_source_only(cls, value):
         if isinstance(value, dict):
             value = {**value, 'mode': 'intelligent', 'targets': []}
+            value.pop('tool_events', None)
             if value.get('source_change_template') == LEGACY_CHANGE_DEFAULT:
                 value['source_change_template'] = CHANGE_DEFAULT
             return value
@@ -255,6 +255,7 @@ class Settings(BaseModel):
     compression_idle_max_minutes: float = Field(90, ge=1, le=1440)
     conversation: ConversationSettings = Field(default_factory=ConversationSettings)
     conversation_source_trust: dict[str, bool] = Field(default_factory=dict)
+    conversation_source_tool_events: dict[str, bool] = Field(default_factory=dict)
     arrangement_schedule: ArrangementScheduleSettings | None = None
     web_search: WebSearchSettings = Field(default_factory=WebSearchSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
@@ -432,6 +433,7 @@ class Config:
         ]
         data["main_session"] = {"type": "main"}
         data.pop('conversation_source_trust')
+        data.pop('conversation_source_tool_events')
         schedule = data['arrangement_schedule']
         data['arrangement_schedule'] = schedule['data'] if schedule else None
         data['web_search'] = self.settings.web_search.public()

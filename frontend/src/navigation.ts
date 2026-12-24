@@ -19,7 +19,6 @@ export function buildNavigation(pages: PluginPage[]): NavGroup[] {
       order: 10,
       items: [
         { path: '/', label: '主导览', icon: 'dashboard', order: 0 },
-        { path: '/chat', label: '主对话', icon: 'chat', order: 5 },
         { path: '/activity', label: '活动中心', icon: 'events', order: 10 },
       ],
     },

@@ -682,6 +682,16 @@ h3 {
   background: var(--accent-soft);
   color: var(--accent);
 }
+.plugin-icon.has-avatar {
+  overflow: hidden;
+  border: 1px solid var(--accent-border);
+}
+.plugin-icon img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
 .plugin-icon.qq {
   background: var(--accent-soft);
   color: var(--accent);
@@ -1711,6 +1721,44 @@ details summary {
   line-height: 1.7;
   color: var(--text-secondary);
   min-height: 6.8em;
+}
+.persona-avatar-field {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.persona-avatar-preview {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.persona-avatar-preview img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.persona-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.persona-avatar-input {
+  display: none;
+}
+.persona-avatar-hint {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 11px;
 }
 .trace-filters {
   flex-wrap: wrap;

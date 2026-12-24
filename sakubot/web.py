@@ -80,6 +80,13 @@ async def index():
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/chat")
+@app.get("/chat/")
+async def chat_index():
+    page = STATIC / "chat.html"
+    return FileResponse(page if page.is_file() else STATIC / "index.html")
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

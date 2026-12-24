@@ -33,7 +33,44 @@ class Chat:
         metadata = json.loads(row['meta'])
         return not metadata.get('retry_event_id') and not metadata.get('exclude_main', False) and not (row['kind'] == 'context' and metadata.get('exclude_context', False))
 
-    def row(self, row):
+    def persona_avatars(self):
+        records = self.runtime.store.kv_get('personas', {})
+        if not isinstance(records, dict):
+            return {}
+        return {key: row.get('avatar', '') for key, row in records.items()
+                if isinstance(row, dict) and isinstance(row.get('avatar'), str)}
+
+    def run_profiles(self, run_ids):
+        ids = sorted({value for value in run_ids if isinstance(value, str) and value})
+        if not ids:
+            return {}
+        rows = self.runtime.store.rows(
+            "SELECT id, json_extract(trace,'$.agent_profile.effective_persona_id') AS persona_id,"
+            " json_extract(trace,'$.agent_profile.persona_name') AS persona_name,"
+            " json_extract(trace,'$.agent_profile.persona_mode') AS persona_mode,"
+            " json_extract(trace,'$.agent_profile.name') AS agent_name,"
+            " json_extract(trace,'$.persona_id') AS trace_persona_id"
+            " FROM runs WHERE id IN (" + ','.join('?' for _ in ids) + ")", ids)
+        return {row['id']: {'persona_id': row['persona_id'] or row['trace_persona_id'] or '',
+                            'persona_name': row['persona_name'] or '',
+                            'persona_mode': row['persona_mode'] or '',
+                            'agent_name': row['agent_name'] or ''} for row in rows}
+
+    def persona_fields(self, metadata, profiles, avatars):
+        run_id = metadata.get('run_id') if isinstance(metadata.get('run_id'), str) else ''
+        traced = (profiles or {}).get(run_id, {})
+        persona_id = metadata.get('persona_id') if isinstance(metadata.get('persona_id'), str) else ''
+        if not persona_id:
+            persona_id = traced.get('persona_id') or ''
+        persona_name = metadata.get('persona_name') if isinstance(metadata.get('persona_name'), str) else ''
+        if not persona_name:
+            persona_name = traced.get('persona_name') or ''
+            if traced.get('persona_mode') == 'managed' and traced.get('agent_name'):
+                persona_name = traced['agent_name']
+        avatar = (avatars or {}).get(persona_id, '') if persona_id else ''
+        return {'persona_id': persona_id, 'persona_name': persona_name, 'persona_avatar': avatar}
+
+    def row(self, row, profiles=None, avatars=None):
         metadata = json.loads(row['meta'])
         role = 'assistant' if metadata.get('role') == 'assistant' else 'user' if metadata.get('role') == 'user' or row['source'] == 'web-chat' else 'event'
         insertion = metadata.get('insertion_mode') == 'next_boundary' or 'insertion_run_id' in metadata
@@ -42,7 +79,14 @@ class Chat:
             active = self.runtime.current_run or {}
             insertion = metadata.get('insertion_run_id') == active.get('id') and identity(row) == active.get('wake_source')
         stage = ('submitted' if metadata.get('wake_submitted') else 'merged') if row['status'] == 'running' else ('waiting' if insertion else 'queued') if row['status'] == 'pending' else row['status']
-        return {key: row[key] for key in ('id', 'uid', 'at', 'source', 'actor', 'label', 'target', 'text', 'status', 'kind')} | {'role': role, 'meta': metadata, 'wake_stage': stage if row['kind'] == 'wake' else ''}
+        result = {key: row[key] for key in ('id', 'uid', 'at', 'source', 'actor', 'label', 'target', 'text', 'status', 'kind')} | {'role': role, 'meta': metadata, 'wake_stage': stage if row['kind'] == 'wake' else ''}
+        if role == 'assistant':
+            if profiles is None or avatars is None:
+                run_id = metadata.get('run_id')
+                profiles = self.run_profiles([run_id]) if run_id else {}
+                avatars = self.persona_avatars()
+            result.update(self.persona_fields(metadata, profiles, avatars))
+        return result
 
     def event(self, row):
         if self.visible(row):
@@ -89,7 +133,10 @@ class Chat:
             for item in self.runtime.store.rows('SELECT * FROM tool_calls WHERE run_id=? ORDER BY id LIMIT 100', (self.runtime.current_run['id'],)):
                 tools.append({'key': item['run_id'] + ':' + item['call_id'], 'name': item['tool_name'], 'status': item['status'],
                     'plugin_id': item['plugin_id'], 'arguments': tool_arguments(item['arguments']), 'output': item['output'], 'error': item['error'], 'agent_id': 'main', 'resolution': json.loads(item['resolution']), 'display': json.loads(item['display'])})
-        return {'context_revision': boundary['revision'], 'context_cutoff': boundary['cutoff'], 'messages': [self.row(row) for row in reversed(rows)], 'before': rows[-1]['id'] if rows else None,
+        ordered = list(reversed(rows))
+        avatars = self.persona_avatars()
+        profiles = self.run_profiles(json.loads(row['meta']).get('run_id') for row in ordered)
+        return {'context_revision': boundary['revision'], 'context_cutoff': boundary['cutoff'], 'messages': [self.row(row, profiles, avatars) for row in ordered], 'before': rows[-1]['id'] if rows else None,
             'has_more': len(rows) == limit, 'live': list(self.runtime.live.models.values()),
             'tools': tools, 'processes': processes,
             'activity': list(reversed(activity)), 'running': self.runtime.current_run,
@@ -130,6 +177,15 @@ def register_chat_api(app, authorize, runtime, config):
             raise ValueError('信任设置无效')
         async with runtime.control.lock:
             runtime.conversation.set_trust(data['source_id'], data['trusted'])
+        return runtime.conversation.catalog()
+
+    @app.put('/api/conversation-sources/tool-events', dependencies=[Depends(authorize)])
+    async def set_source_tool_events(request: Request):
+        data = await request.json()
+        if not isinstance(data, dict) or set(data) != {'source_id', 'tool_events'}:
+            raise ValueError('工具调用同步设置无效')
+        async with runtime.control.lock:
+            runtime.conversation.set_tool_events(data['source_id'], data['tool_events'])
         return runtime.conversation.catalog()
 
     @app.put('/api/conversation-sources/current', dependencies=[Depends(authorize)])

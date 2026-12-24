@@ -65,6 +65,7 @@ interface ConversationSource {
   plugin_id: string
   available: boolean
   trusted: boolean
+  tool_events: boolean
   reason: string
   capabilities: string[]
 }
@@ -82,11 +83,23 @@ async function setTrust(sourceId: string, trusted: boolean) {
   } catch (exc) { store.toast(exc instanceof Error ? exc.message : '更新失败', true) }
   finally { trustBusy.value[sourceId] = false }
 }
+const toolEventsBusy = ref<Record<string, boolean>>({})
+async function setToolEvents(sourceId: string, toolEvents: boolean) {
+  if (toolEventsBusy.value[sourceId]) return
+  toolEventsBusy.value[sourceId] = true
+  try {
+    const result = await api<{ items: ConversationSource[]; current: string }>('conversation-sources/tool-events', {
+      method: 'PUT', body: { source_id: sourceId, tool_events: toolEvents },
+    })
+    sources.value = result.items
+    currentSource.value = result.current
+  } catch (exc) { store.toast(exc instanceof Error ? exc.message : '更新失败', true) }
+  finally { toolEventsBusy.value[sourceId] = false }
+}
 const currentSource = ref('')
-const routing = reactive<{ mode: 'intelligent'; targets: string[]; tool_events: boolean; ignore_parenthesized_messages: boolean; ignore_similar_messages: boolean; similar_message_threshold: number; similar_message_window_seconds: number; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }>({
+const routing = reactive<{ mode: 'intelligent'; targets: string[]; ignore_parenthesized_messages: boolean; ignore_similar_messages: boolean; similar_message_threshold: number; similar_message_window_seconds: number; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }>({
   mode: 'intelligent',
   targets: [],
-  tool_events: false,
   ignore_parenthesized_messages: false,
   ignore_similar_messages: false,
   similar_message_threshold: 80,
@@ -317,10 +330,6 @@ function changeGroup(group: string) {
                 <SSwitch v-model="routing.same_source_priority" aria-labelledby="same-source-priority-label" />
               </div>
               <div class="settings-row">
-                <label>同步工具调用过程</label>
-                <SSwitch v-model="routing.tool_events" />
-              </div>
-              <div class="settings-row">
                 <label id="ignore-parenthesized-messages-label">忽略括号包裹的文字消息</label>
                 <SSwitch v-model="routing.ignore_parenthesized_messages" aria-labelledby="ignore-parenthesized-messages-label" />
               </div>
@@ -346,19 +355,20 @@ function changeGroup(group: string) {
                   <thead>
                     <tr>
                       <th>对话源</th>
-                      <th>插件</th>
-                      <th>状态</th>
                       <th>支持的消息类型</th>
                       <th>信任</th>
+                      <th>同步工具调用</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-for="source in sources" :key="source.id">
                       <td>{{ source.name }}</td>
-                      <td>{{ source.plugin_id }}</td>
-                      <td :title="source.reason">{{ source.available ? '已连接' : '不可用' }}</td>
                       <td>{{ source.capabilities.map((key) => capabilityNames[key] || key).join(' · ') || '—' }}</td>
                       <td @change.stop @input.stop><SSwitch :model-value="source.trusted" :disabled="trustBusy[source.id]" :aria-label="`信任 ${source.name}`" @update:model-value="setTrust(source.id, $event)" /></td>
+                      <td @change.stop @input.stop>
+                        <SSwitch v-if="source.capabilities.includes('tool')" :model-value="source.tool_events" :disabled="toolEventsBusy[source.id]" :aria-label="`同步工具调用 ${source.name}`" @update:model-value="setToolEvents(source.id, $event)" />
+                        <span v-else>—</span>
+                      </td>
                     </tr>
                   </tbody>
                 </STable>

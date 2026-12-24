@@ -30,6 +30,7 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.config_path = root / 'config.json'
         self.config_path.write_text(json.dumps({
             'max_steps': 29,
+            'conversation': {'tool_events': True, 'ignore_similar_messages': True},
             'providers': [{'id': 'provider', 'name': 'Provider', 'api_base': 'https://example.test'}],
             'models': [
                 {'id': identifier, 'provider_id': 'provider', 'model_id': identifier,
@@ -62,6 +63,8 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raw['web_search']['searxng_url'], self.old_web['base_url'])
         self.assertEqual(raw['web_search']['searxng_api_key'], self.old_web['api_key'])
         self.assertEqual(raw['conversation_source_trust'], {'chat.trusted': True, 'chat.untrusted': False})
+        self.assertTrue(self.config.settings.conversation.ignore_similar_messages)
+        self.assertFalse(hasattr(self.config.settings.conversation, 'tool_events'))
         self.assertNotIn('old-search-key', json.dumps(self.config.public()))
         self.assertEqual(json.loads(self.web_file.read_text()), self.old_web)
         self.assertEqual(self.store.kv_get('memory:settings'), self.old_memory)
@@ -109,9 +112,16 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
             'provider': 'tavily', 'api_key': 'new-search-key',
         })))
         conversation = Conversation(self.runtime)
-        conversation.declare('chat', 'trusted', 'trusted', {})
+        conversation.declare('chat', 'trusted', 'trusted', {'tool': lambda packet: None})
+        conversation.declare('chat', 'fresh', 'fresh', {'tool': lambda packet: None})
+        self.assertFalse(conversation.syncs_tool_events('chat.fresh'))
         async with self.runtime.control.lock:
             conversation.set_trust('chat.trusted', False)
+            conversation.set_tool_events('chat.trusted', True)
+            with self.assertRaises(ValueError):
+                conversation.set_tool_events('chat.fresh', 'yes')
+        self.assertTrue(conversation.syncs_tool_events('chat.trusted'))
+        self.assertFalse(conversation.syncs_tool_events('chat.fresh'))
         memory = Memory(self.runtime)
         memory.api = Mock()
         memory.skill_handler = Mock()
@@ -129,6 +139,8 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.config = restored
         self.assertEqual(restored.settings.web_search.api_key, 'new-search-key')
         self.assertFalse(conversation.is_trusted('chat.trusted'))
+        self.assertTrue(restored.settings.conversation_source_tool_events == {'chat.trusted': True})
+        self.assertNotIn('conversation_source_tool_events', restored.public())
         self.assertEqual(restored.settings.memory.recall_limit, 11)
         self.assertEqual(memory.route()[1].id, 'new-model')
         self.assertEqual(memory.route()[2], signature)
@@ -136,6 +148,8 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.kv_get('memory:settings'), self.old_memory)
         with self.assertRaises(ValueError):
             await self.runtime.control.configuration.patch({'conversation_source_trust': {'chat.trusted': True}})
+        with self.assertRaises(ValueError):
+            await self.runtime.control.configuration.patch({'conversation_source_tool_events': {'chat.fresh': True}})
 
     def test_arrangement_migration_preserves_existing_clock_and_recovers_a_pending_reset(self):
         self.store.db.execute('''CREATE TABLE arrangement_settings (

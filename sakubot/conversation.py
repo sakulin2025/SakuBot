@@ -53,11 +53,16 @@ class Conversation:
     def catalog(self):
         current = self.runtime.store.kv_get('conversation.current', '')
         return {'current': current, 'items': [{'id': source['id'], 'plugin_id': source['plugin_id'],
-            'name': source['name'], 'trusted': self.is_trusted(source['id']), 'capabilities': list(source['handlers']), **self.status(source)}
+            'name': source['name'], 'trusted': self.is_trusted(source['id']),
+            'tool_events': self.syncs_tool_events(source['id']),
+            'capabilities': list(source['handlers']), **self.status(source)}
             for source in self.sources.values()]}
 
     def is_trusted(self, identifier):
         return isinstance(identifier, str) and identifier in self.sources and self.runtime.config.settings.conversation_source_trust.get(identifier) is True
+
+    def syncs_tool_events(self, identifier):
+        return isinstance(identifier, str) and identifier in self.sources and self.runtime.config.settings.conversation_source_tool_events.get(identifier) is True
 
     def set_trust(self, identifier, trusted, *, requester='console', run_id=''):
         if not isinstance(identifier, str) or identifier not in self.sources or type(trusted) is not bool:
@@ -68,6 +73,17 @@ class Conversation:
         self.runtime.store.log('info', 'conversation', 'source.trust.changed', run_id=run_id,
             data={'source_id': identifier, 'trusted': trusted, 'requester': requester})
         self.runtime.live.publish('conversation.trust', source_id=identifier, trusted=trusted)
+
+    def set_tool_events(self, identifier, enabled, *, requester='console', run_id=''):
+        if (not isinstance(identifier, str) or identifier not in self.sources
+                or 'tool' not in self.sources[identifier]['handlers'] or type(enabled) is not bool):
+            raise ValueError('对话源或工具调用同步设置无效')
+        settings = self.runtime.config.settings
+        values = {**settings.conversation_source_tool_events, identifier: enabled}
+        self.runtime.control.configuration.save_managed(conversation_source_tool_events=values)
+        self.runtime.store.log('info', 'conversation', 'source.tool_events.changed', run_id=run_id,
+            data={'source_id': identifier, 'tool_events': enabled, 'requester': requester})
+        self.runtime.live.publish('conversation.tool_events', source_id=identifier, tool_events=enabled)
 
     def current_source(self):
         return self.runtime.store.kv_get('conversation.current', '')
@@ -117,7 +133,7 @@ class Conversation:
             if not source:
                 self.record({'id': key, 'plugin_id': key.split('.')[0]}, packet, 'unavailable')
                 continue
-            if kind == 'tool' and not self.runtime.config.settings.conversation.tool_events:
+            if kind == 'tool' and not self.syncs_tool_events(key):
                 continue
             if kind not in source['handlers']:
                 self.record(source, packet, 'unsupported')
@@ -273,6 +289,21 @@ class Conversation:
                              part_index=index, final=True, **location,
                              **{key: value for key, value in part.items() if key != 'type'})
 
+    def persona_meta(self, invocation):
+        if invocation is None:
+            return {}
+        profile = invocation.metadata.get('agent_profile') or {}
+        helper = getattr(self.runtime, 'persona_chat_fields', None)
+        if callable(helper):
+            fields = helper(profile)
+        else:
+            fields = {'persona_id': profile.get('effective_persona_id') or getattr(invocation, 'persona_id', ''),
+                      'persona_name': profile.get('persona_name') or ''}
+            if profile.get('persona_mode') == 'managed' and profile.get('name'):
+                fields['persona_name'] = profile['name']
+        return {key: fields[key] for key in ('persona_id', 'persona_name')
+                if isinstance(fields.get(key), str) and fields[key]}
+
     async def notify(self, text, *, source, response_id=None, invocation=None, run_id='',
                      send_to_source=None, delivery_target='', include_context=False, meta=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 200000:
@@ -285,7 +316,8 @@ class Conversation:
         row = self.runtime.store.event('notify', source, text, target='main', uid=response_id,
             meta={**(meta or {}), 'role': 'assistant', 'exclude_context': not include_context,
                   'run_id': route['run_id'], 'response_id': response_id,
-                  'delivery_target': route['delivery_target'], 'send_result_to_source': route['send_to_source']})
+                  'delivery_target': route['delivery_target'], 'send_result_to_source': route['send_to_source'],
+                  **self.persona_meta(invocation)})
         self.deliver([{'type': 'text', 'text': text}], response_id, route)
         return row
 
@@ -311,7 +343,8 @@ class Conversation:
         text = '\n'.join(part.get('text', '') for part in parts if part['type'] == 'text')
         self.runtime.store.event('context', 'agent', text, target='main', uid=uid,
             meta={'role': 'assistant', 'run_id': route['run_id'], 'response_id': response_id, 'parts': parts,
-                  'delivery_target': route['delivery_target'], 'send_result_to_source': route['send_to_source']})
+                  'delivery_target': route['delivery_target'], 'send_result_to_source': route['send_to_source'],
+                  **self.persona_meta(invocation)})
         self.deliver(parts, response_id, route, exclude=exclude)
         return response_id
 

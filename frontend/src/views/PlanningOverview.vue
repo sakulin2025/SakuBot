@@ -111,17 +111,27 @@ onUnmounted(() => clearInterval(clock))
     <slot name="initialization" />
 
     <section class="greeting" aria-labelledby="overview-greeting">
-      <span class="greeting-icon"><UiIcon :name="greeting.icon" :size="26" /></span>
-      <div class="greeting-copy">
-        <h1 id="overview-greeting">{{ greeting.text }}</h1>
-        <p class="planning-status" role="status">
-          <span class="status-dot" :class="{ active: !failed && snapshot?.status === 'running' }" aria-hidden="true" />
-          {{ statusText }}
-        </p>
+      <div class="greeting-main">
+        <span class="greeting-icon"><UiIcon :name="greeting.icon" :size="26" /></span>
+        <div class="greeting-copy">
+          <h1 id="overview-greeting">{{ greeting.text }}</h1>
+          <p class="planning-status" role="status">
+            <span class="status-dot" :class="{ active: !failed && snapshot?.status === 'running' }" aria-hidden="true" />
+            <span class="planning-status-text">{{ statusText }}</span>
+          </p>
+        </div>
       </div>
-      <div class="greeting-meta">
-        <span class="greeting-date">{{ dateFormat.format(now) }}</span>
-        <span class="greeting-context" aria-label="主对话上下文占用">{{ contextUsage }}</span>
+      <div class="greeting-divider" aria-hidden="true" />
+      <div class="greeting-footer">
+        <div class="greeting-meta">
+          <span class="greeting-date">{{ dateFormat.format(now) }}</span>
+          <span class="greeting-context" aria-label="主对话上下文占用">{{ contextUsage }}</span>
+        </div>
+        <a href="/chat" class="start-chat">
+          <span class="start-chat-icon"><UiIcon name="chat" :size="16" /></span>
+          <span>开始聊天</span>
+          <span class="start-chat-arrow"><UiIcon name="arrow" :size="15" /></span>
+        </a>
       </div>
     </section>
 
@@ -172,13 +182,29 @@ onUnmounted(() => clearInterval(clock))
 
 <style scoped>
 .planning-overview { display: grid; gap: 16px; margin-bottom: 20px; }
-.greeting { display: flex; align-items: center; gap: 16px; padding: 23px 25px; border: 1px solid var(--accent-border); border-radius: var(--s-radius); background: linear-gradient(110deg, var(--accent-soft), var(--surface)); }
+.greeting { display: grid; gap: 14px; padding: 21px 25px 18px; border: 1px solid var(--accent-border); border-radius: var(--s-radius); background: linear-gradient(110deg, var(--accent-soft), var(--surface)); }
+.greeting-main { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .greeting-icon { display: grid; flex: 0 0 52px; height: 52px; place-items: center; border-radius: 15px; color: var(--accent); background: var(--surface); }
-.greeting-copy { min-width: 0; }
+.greeting-copy { flex: 1 1 auto; min-width: 0; }
 .greeting h1 { margin: 0; font-size: 25px; font-weight: 700; line-height: 1.25; }
-.greeting-meta { display: flex; align-items: center; gap: 12px; margin-inline-start: auto; white-space: nowrap; color: var(--muted); font-size: 13px; }
+.greeting-divider { height: 1px; background: color-mix(in srgb, var(--border) 78%, transparent); }
+.greeting-footer { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; min-width: 0; }
+.greeting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; color: var(--muted); font-size: 13px; line-height: 1.3; }
 .greeting-context { font-variant-numeric: tabular-nums; }
-.planning-status { display: flex; align-items: baseline; gap: 7px; margin: 7px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.start-chat { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 7px 0 8px; border: 1px solid color-mix(in srgb, var(--accent) 70%, var(--surface)); border-radius: 999px; overflow: hidden; isolation: isolate; background: linear-gradient(110deg, var(--accent), var(--accent-hover), var(--accent)); background-size: 220% 100%; color: var(--accent-contrast); text-decoration: none; font-size: 13px; font-weight: 650; white-space: nowrap; box-shadow: 0 7px 20px color-mix(in srgb, var(--accent) 34%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent); animation: start-chat-glow 3.4s ease-in-out infinite, start-chat-flow 7s ease-in-out infinite; transition: transform var(--s-motion), box-shadow var(--s-motion); }
+.start-chat::after { content: ''; position: absolute; inset: -40% auto -40% -35%; z-index: -1; width: 38%; background: linear-gradient(105deg, transparent, color-mix(in srgb, #fff 58%, transparent), transparent); transform: skewX(-18deg); animation: start-chat-sheen 4.2s ease-in-out infinite; pointer-events: none; }
+.start-chat:hover { transform: translateY(-2px); filter: brightness(1.07) saturate(1.06); }
+.start-chat:active { transform: translateY(0) scale(0.98); }
+.start-chat:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.start-chat-icon { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--accent-contrast) 16%, transparent); animation: start-chat-bob 3.4s ease-in-out infinite; }
+.start-chat-arrow { display: grid; place-items: center; transition: transform var(--s-spring); }
+.start-chat:hover .start-chat-arrow { transform: translateX(3px); }
+@keyframes start-chat-flow { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+@keyframes start-chat-bob { 0%, 100% { transform: translateY(0) rotate(0); } 45% { transform: translateY(-1.5px) rotate(-5deg); } 55% { transform: translateY(-1.5px) rotate(5deg); } }
+@keyframes start-chat-sheen { 0%, 55% { left: -45%; } 85%, 100% { left: 125%; } }
+@keyframes start-chat-glow { 0%, 100% { box-shadow: 0 7px 20px color-mix(in srgb, var(--accent) 28%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent); } 50% { box-shadow: 0 9px 28px color-mix(in srgb, var(--accent) 52%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 38%, transparent); } }
+.planning-status { display: flex; align-items: baseline; gap: 7px; margin: 7px 0 0; color: var(--muted); font-size: 13px; }
+.planning-status-text { min-width: 0; overflow-wrap: anywhere; }
 .status-dot { flex: 0 0 7px; height: 7px; margin-bottom: 1px; border-radius: 50%; background: var(--muted); }
 .status-dot.active { background: var(--positive); }
 .planning-heading { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
@@ -199,12 +225,18 @@ onUnmounted(() => clearInterval(clock))
 .arrangement-icon { width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0; }
 .planning-empty { margin: 0; padding: 22px 20px; }
 @media (max-width: 550px) {
-  .greeting { align-items: flex-start; flex-wrap: wrap; gap: 10px 13px; padding: 16px; }
+  .greeting { gap: 12px; padding: 16px; }
+  .greeting-main { gap: 13px; }
   .greeting-icon { flex-basis: 42px; height: 42px; border-radius: 12px; }
-  .greeting-copy { flex: 1 1 calc(100% - 55px); }
   .greeting h1 { font-size: 21px; }
-  .greeting-meta { flex-wrap: wrap; gap: 4px 12px; margin-inline-start: 55px; }
+  .greeting-footer { gap: 10px; }
+  .greeting-meta { flex: 1 1 auto; min-width: 0; gap: 2px 10px; font-size: 12px; }
+  .start-chat { flex: 0 0 auto; height: 36px; }
   .timeline-row { grid-template-columns: 43px 32px minmax(0, 1fr); gap: 8px; }
   .timeline, .arrangement-list { padding-inline: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .start-chat, .start-chat::after, .start-chat-icon { animation: none; }
+  .start-chat::after { display: none; }
 }
 </style>

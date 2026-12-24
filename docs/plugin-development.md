@@ -631,7 +631,7 @@ class Extension(Plugin):
 - 智能：源收到新输入时立即持久化切换当前响应源。不等任务结束；排队任务、正在执行的后续输出、定时任务、网页发言都使用当前源。重复输入不会再次切换。首次尚未选择来源时，仅网页接收。
 - 广播：所有源均可输入，只有勾选源接收主响应。来源输入不会改动勾选列表。
 - 网页：两种模式下均同步，不参与响应源切换，也不受勾选影响。
-- 工具调用过程：控制源的 `tool` 接口，网页过程面板始终保留。
+- 工具调用过程：按来源单独配置（`conversation_source_tool_events`），已声明来源默认关闭；仅控制源的 `tool` 接口，不支持 `tool` 的源不显示开关，网页过程面板始终保留。
 
 切换不撤回已发送内容；已经开始的网络请求也不能转向。尚未发出的最终消息在智能模式下会转向当前源，旧源积压的流式片段和过程事件丢弃。源不可用或缺少接口时不补发、不自动切换来源。
 
@@ -653,7 +653,7 @@ class Extension(Plugin):
 
 主会话输出统一通过 Conversation.deliver：Agent 最终回复和 message_send 先由 respond 保存正文；供应商重试／失败和常规阈值压缩提醒由 notify 保存通知，默认 exclude_context=true。两者共用发送开关、显式回复目标、源内回复位置、消息能力和投递记录，网页总是保留。开启 `conversation.ignore_parenthesized_messages` 后，任一 text 内容块修剪后若被一对匹配的 `()` 或 `（）` 完整包裹且内部不含括号，则整次 deliver 直接忽略，包括 `（睡着了）` 等提示文字，也不产生投递记录；网页记录仍在。开启 `conversation.ignore_similar_messages` 后，完全由 text 块组成的投递会与 kv `conversation.last_text_delivery` 中保存的上一次已接受文字投递比较，使用 SequenceMatcher 相似度百分比；距离不超过 `similar_message_window_seconds`（默认 60 秒）且达到 `similar_message_threshold`（默认 80%，范围 1–100）时整次 deliver 跳过且不产生投递记录，网页记录仍在。非文字投递会清空相邻基线；只有放行的文字投递才更新文本和时间。框架通知使用 notify(text, source=..., invocation=inv, response_id=...)，不要直接 publish('text') 绕过路由；未绑定 Invocation 的全局通知跟随当前主会话源。流式与工具事件仍通过 process，并按源支持的接口发送。手动与闲时压缩仅向网页发布状态，不向源发送提醒或维护过程事件。
 
-管理接口：`GET /api/conversation-sources` 返回动态声明、能力、可用性和持久化当前源；`PUT /api/conversation-sources/current` 接收 `{"id":"example.owner"}` 可手动选择；`PATCH /api/config` 的 `conversation` 分区保存 `conversation={mode,targets,tool_events,ignore_parenthesized_messages,ignore_similar_messages,similar_message_threshold,similar_message_window_seconds}`，即时生效且不重启 Agent。
+管理接口：`GET /api/conversation-sources` 返回动态声明、能力、可用性、持久化当前源及每源的 `trusted`、`tool_events`；`PUT /api/conversation-sources/trust` 接收 `{"source_id":"example.owner","trusted":true}`；`PUT /api/conversation-sources/tool-events` 接收 `{"source_id":"example.owner","tool_events":true}` 且仅对声明了 `tool` 的源生效；`PUT /api/conversation-sources/current` 接收 `{"id":"example.owner"}` 可手动选择；`PATCH /api/config` 的 `conversation` 分区保存 `conversation={mode,targets,ignore_parenthesized_messages,ignore_similar_messages,similar_message_threshold,similar_message_window_seconds}`，即时生效且不重启 Agent。
 
 ## 自管理人格与运行时 Agent 声明
 
@@ -874,6 +874,8 @@ QQ 的 `main_sessions` 为 `{type: "group" | "private", number: "数字号码"}`
 ### 对话源信任
 
 每个已声明源默认 `trusted=false`，信任独立于在线状态，存于框架配置 `conversation_source_trust`。升级时从旧 KV 导入。管理端来源表的开关即时生效。`message_sources` 返回 `trusted`；`message_set_source_trust(source_id, trusted)` 只允许主智能体在可信实际输入的唤醒中调用，执行时再次检查。网页管理端为已认证的可信控制入口。输出路由切换不授予信任修改权；吸收不可信输入会使该轮永久失去信任管理权；源撤销信任也立即撤销工具调用资格。插件创建的新源不得自动授予信任。
+
+工具调用过程同样按来源单独配置，存于框架配置 `conversation_source_tool_events`。每个已声明源默认 `tool_events=false`，新插件声明的会话源不会自动同步工具调用；管理端来源表仅对声明了 `tool` 接口的源显示开关，其他源不显示。`message_sources` 返回每源的 `tool_events`；关闭时该源不接收 `tool.started/tool.completed/tool.failed` 及压缩过程事件，也不产生失败记录。网页过程面板不受此设置影响。旧的全局 `conversation.tool_events` 字段在升级加载时忽略。
 
 `receive_main` 在接收时快照来源信任，运行时还检查当前信任。升级前无快照的外部消息按不可信处理。每个不可信来源消息在模型请求中附加 `source_risk_warning` 临时系统消息，不进入持久历史；模板是 `conversation.untrusted_source_template`。变量 `source.id/name/trusted` 对应实际输入而非当前响应源；空渲染或错误回退默认风险警告。
 
