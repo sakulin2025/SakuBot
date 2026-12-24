@@ -36,6 +36,13 @@ body,
   height: 100%;
 }
 
+html {
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  touch-action: manipulation;
+}
+
 body {
   margin: 0;
   background: var(--canvas);
@@ -43,14 +50,41 @@ body {
   font-family: var(--font);
   font-size: 14px;
   line-height: 1.6;
+  overscroll-behavior: none;
+  touch-action: manipulation;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
+}
+
+button,
+a,
+input,
+textarea,
+select {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.chat-header,
+.message-head,
+.message-user-meta,
+.event-head,
+.composer-meta {
+  -webkit-touch-callout: none;
+  user-select: none;
 }
 
 button {
@@ -1745,6 +1779,14 @@ kbd {
   .status-pill {
     padding: 0 7px;
     height: 28px;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
   }
 }
 

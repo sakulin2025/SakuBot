@@ -10,6 +10,10 @@ body {
   font-family: var(--font);
   font-size: 13px;
   line-height: 1.55;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
 }
 button,
@@ -23,7 +27,13 @@ a,
 input,
 select,
 textarea {
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+button,
+a {
+  -webkit-touch-callout: none;
+  user-select: none;
 }
 a {
   color: inherit;
@@ -2087,4 +2097,11 @@ details summary {
 .agents-table .s-select-trigger {
   min-height: 34px;
   padding: 7px 10px;
+}
+@media (hover: none) and (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
 }
