@@ -74,8 +74,7 @@ class ChannelSources(ChannelManagement):
             self.config.update(channels=[{'id':channel,'mode':'manual'}], legacy_owner='')
             self.config.save()
             old_source, new_source = self.id + '.owner', self.id + '.' + self.source_id(channel)
-            if self.runtime.store.kv_get('conversation.current', '') == old_source:
-                self.runtime.store.kv_set('conversation.current', new_source)
+            self.runtime.conversation.migrate_source(old_source, new_source)
             settings = self.runtime.config.settings.conversation
             if old_source in settings.targets:
                 settings.targets = [new_source if key == old_source else key for key in settings.targets]

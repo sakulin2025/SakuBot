@@ -88,6 +88,50 @@ class Conversation:
     def current_source(self):
         return self.runtime.store.kv_get('conversation.current', '')
 
+    LAST_WAKE_SOURCE_KEY = 'conversation.last_wake_source'
+
+    def last_wake_source(self):
+        stored = self.runtime.store.kv_get(self.LAST_WAKE_SOURCE_KEY, None)
+        if isinstance(stored, str):
+            return stored
+        inferred = self.infer_last_wake_source()
+        return inferred if inferred else self.current_source()
+
+    def infer_last_wake_source(self):
+        row = self.runtime.store.one("""
+            SELECT json_extract(e.meta, '$.conversation_source') AS source
+            FROM events e
+            LEFT JOIN runs r ON r.id = (
+                SELECT r2.id FROM runs r2
+                WHERE r2.id = json_extract(e.meta, '$.absorbed_run_id') OR r2.event_id = e.id
+                ORDER BY r2.started DESC LIMIT 1
+            )
+            WHERE e.kind='wake' AND e.target='main'
+              AND typeof(json_extract(e.meta, '$.conversation_source'))='text'
+              AND json_extract(e.meta, '$.conversation_source')<>''
+              AND e.status NOT IN ('pending','cancelled','expired','recorded')
+              AND (e.status IN ('running','done','failed','interrupted')
+                   OR json_extract(e.meta, '$.wake_run_id') IS NOT NULL
+                   OR json_extract(e.meta, '$.absorbed_run_id') IS NOT NULL)
+            ORDER BY coalesce(r.started, e.at) DESC, e.id DESC LIMIT 1
+        """)
+        return row['source'] if row else ''
+
+    def set_last_wake_source(self, identifier):
+        if not isinstance(identifier, str) or not identifier:
+            raise ValueError('对话源无效')
+        self.runtime.store.kv_set(self.LAST_WAKE_SOURCE_KEY, identifier)
+
+    def migrate_source(self, old, new):
+        store = self.runtime.store
+        if store.kv_get('conversation.current', '') == old:
+            store.kv_set('conversation.current', new)
+        stored = store.kv_get(self.LAST_WAKE_SOURCE_KEY, None)
+        if stored == old:
+            store.kv_set(self.LAST_WAKE_SOURCE_KEY, new)
+        elif stored is None and self.infer_last_wake_source() == old:
+            store.kv_set(self.LAST_WAKE_SOURCE_KEY, new)
+
     def select(self, identifier, *, restoring=False):
         if not restoring and identifier not in self.sources:
             raise ValueError('对话源未声明')

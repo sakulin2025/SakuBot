@@ -53,8 +53,7 @@ class MainSources:
         if target not in targets:
             return
         old, new = self.id + '.owner', self.id + '.' + self.source_identifier(target)
-        if self.runtime.store.kv_get('conversation.current', '') == old:
-            self.runtime.store.kv_set('conversation.current', new)
+        self.runtime.conversation.migrate_source(old, new)
         settings = self.runtime.config.settings
         if old in settings.conversation.targets:
             updated = settings.model_copy(deep=True)

@@ -78,39 +78,40 @@ def absorbable_wakes(runtime, invocation):
 
 
 def change_source(runtime, key, invocation, *, explicit=False, restoring=False):
-    """Switch immediately, returning a notice for insertion at a valid boundary."""
+    """Switch routing immediately and compare this wake with the last wake source."""
     from .wake_prompt import CHANGE_DEFAULT, context, render
     conversation = runtime.conversation
     if not restoring and key not in conversation.sources:
         raise ValueError('对话源未声明，请先调用 message_sources 获取有效 ID')
-    previous = conversation.current_source()
-    if explicit or key != previous:
+    previous = conversation.last_wake_source()
+    current = conversation.current_source()
+    routing_changed = key != current
+    if explicit or routing_changed:
         from .reply_location import clear
         clear(runtime, invocation, key)
-    if key == previous:
-        return False, None
-    catalog = {item['id']: item for item in conversation.catalog()['items']}
-    def descriptor(identifier):
-        item = catalog.get(identifier, {})
-        return {'id': identifier, 'name': item.get('name') or ('未就绪的会话源' if identifier else '未选择'), 'available': item.get('available', False), 'trusted': item.get('trusted', False)}
-    previous_source, current_source = descriptor(previous), descriptor(key)
-    conversation.select(key, restoring=restoring)
-    if runtime.current_run and runtime.current_run['id'] == invocation.run_id:
-        runtime.current_run['wake_source'] = 'conversation:' + key
+    if routing_changed:
+        conversation.select(key, restoring=restoring)
+        if runtime.current_run and runtime.current_run['id'] == invocation.run_id:
+            runtime.current_run['wake_source'] = 'conversation:' + key
     settings = runtime.config.settings.conversation
     notice = None
-    if settings.source_change_enabled:
+    if key != previous and settings.source_change_enabled:
+        catalog = {item['id']: item for item in conversation.catalog()['items']}
+        def descriptor(identifier):
+            item = catalog.get(identifier, {})
+            return {'id': identifier, 'name': item.get('name') or ('未就绪的会话源' if identifier else '未选择'), 'available': item.get('available', False), 'trusted': item.get('trusted', False)}
         variables = context(runtime, invocation)
-        variables.update(previous_source=previous_source, current_source=current_source)
+        variables.update(previous_source=descriptor(previous), current_source=descriptor(key))
         try:
             rendered = render(settings.source_change_template, variables, source_change=True)
         except ValueError as exc:
             runtime.store.log('warning', 'conversation', 'source_change.template.failed', run_id=invocation.run_id, data={'error': str(exc)[:500]})
             rendered = render(CHANGE_DEFAULT, variables, source_change=True)
         notice = {'text': rendered, 'mode': settings.source_change_mode, 'previous': previous, 'current': key}
-    runtime.store.log('info', 'conversation', 'source.changed', run_id=invocation.run_id,
-        data={'event_id': invocation.metadata.get('_main_event_id'), 'previous': previous, 'current': key})
-    return True, notice
+    if routing_changed:
+        runtime.store.log('info', 'conversation', 'source.changed', run_id=invocation.run_id,
+            data={'event_id': invocation.metadata.get('_main_event_id'), 'previous': current, 'current': key})
+    return routing_changed, notice
 
 
 def notice_entry(notice, *, event_id=None):
@@ -144,11 +145,13 @@ def activate(runtime, event, invocation):
     restoring = saved is not None
     key = saved if restoring else data.get('conversation_source', '')
     if restoring or (isinstance(key, str) and key and key in runtime.conversation.sources):
-        changed, notice = change_source(runtime, key, invocation, restoring=restoring)
-        if changed and notice:
+        _, notice = change_source(runtime, key, invocation, restoring=restoring)
+        if notice:
             data['source_change_notice'] = notice
             runtime.store.execute('UPDATE events SET meta=? WHERE id=?', (json.dumps(data, ensure_ascii=False), event['id']))
             event = {**event, 'meta': json.dumps(data, ensure_ascii=False)}
+        if isinstance(key, str) and key and key in runtime.conversation.sources:
+            runtime.conversation.set_last_wake_source(key)
     from .reply_location import follow
     follow(runtime, invocation, event)
     event = attach_warning(runtime, event, invocation)

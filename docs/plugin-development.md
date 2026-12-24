@@ -857,7 +857,7 @@ QQ 的 `main_sessions` 为 `{type: "group" | "private", number: "数字号码"}`
 
 运行设置支持 `queue`、`next_boundary`、`same_source_boundary`。最后一种只用于主智能体：新消息先留在当前运行的候选队列，安全点须与当时正在处理的会话源相同才可吸收，异源保持排队。吸收按待处理消息到达顺序取连续前缀，不跳过排队消息或异源边界去抽取后面的同源消息。不同 QQ 群/私聊、Mattermost 频道和网页分别视为不同源。`next_boundary` 仍可接受其他来源，但一次吸收批次只包含相邻的同源消息，消息正文也不跨源合并。
 
-`conversation.source_change_enabled` 控制源变更提醒，默认关闭；`source_change_mode` 为 `context`（默认）或 `temporary`；`source_change_template` 为 Jinja 模板。除本轮环境变量外，提供 `previous_source.id/name/available` 与 `current_source.id/name/available`。只在实际变更时渲染，不另建 wake、不自动发送通知；上下文模式持久保留，临时模式仅本轮有效。提醒不会改变本轮 `send_result_to_source`。
+`conversation.source_change_enabled` 控制源变更提醒，默认关闭；`source_change_mode` 为 `context`（默认）或 `temporary`；`source_change_template` 为 Jinja 模板。除本轮环境变量外，提供 `previous_source.id/name/available` 与 `current_source.id/name/available`。提醒以上一次实际主唤醒所在的会话源为基准，而不是当前持久化响应源：上次唤醒在 A，后台或副作用临时把响应源改到 B（未唤醒）后再由 A 唤醒，不提醒，但响应路由仍切回 A；随后由 B 唤醒则提醒，`previous_source` 为 A。即使实际路由此前已被改到 B，只要 B 与上次唤醒源不同，仍会生成提醒。显式 `message_select_source` 沿用同一提醒判断，但不更新「上一次唤醒源」；仅在实际主唤醒激活且来源有效时更新该状态，网页唤醒、后台事件和工具切源不更新。缺少该状态的旧数据从最近已激活的主唤醒推断，无法推断时回退当前响应源；Mattermost 与 QQ 旧源 ID 迁移时同步映射该状态。只在上次唤醒源与本次源不同时渲染，不另建 wake、不自动发送通知；上下文模式持久保留，临时模式仅本轮有效。提醒不会改变本轮 `send_result_to_source`。
 
 `conversation.same_source_priority` 默认关闭，仅在 `wake_insertion="same_source_boundary"` 时生效。开启后，可跳过异源队列项，吸收属于当前运行、同一会话源且已标记安全点插入的所有待处理消息，按到达顺序插入；异源事件保留原队列状态和顺序。普通显式排队消息及旧运行的插入请求不会被提升。关闭时仍只处理相邻同源前缀。
 
