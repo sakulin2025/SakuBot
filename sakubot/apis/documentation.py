@@ -21,9 +21,9 @@ def state_schema(row):
 def operation(service, row):
     mode = row['mode']
     result = {'summary': row['name'], 'description': row.get('description', ''),
-        'tags': [row['managed_by'] or 'manual'], 'security': [{'ApiKey': []}] if row['require_api_key'] else [],
+        'tags': [row['managed_by'] or 'manual'], 'security': [{'BearerAuth': []}] if row['require_auth'] else [],
         'responses': {'200': {'description': '业务响应或状态结果'}, '400': {'description': '参数或状态类型无效'},
-                      '401': {'description': 'API Key 无效'}, '404': {'description': '端点未启用或不存在'},
+                      '401': {'description': '管理令牌不正确'}, '404': {'description': '端点未启用或不存在'},
                       '405': {'description': '请求方法未启用'}},
         'x-mode': mode, 'x-managed-by': row['managed_by']}
     if mode == 'event':
@@ -57,20 +57,20 @@ def document(service, row):
     from shlex import quote
     url = service.catalog.public(row)['url']
     command = 'curl -X ' + row['methods'][0] + ' ' + quote(url)
-    if row['require_api_key']:
-        command += " -H 'X-API-Key: <API_KEY>'"
+    if row['require_auth']:
+        command += " -H 'Authorization: Bearer <管理令牌>'"
     if row['mode'] in ('event', 'state_update') and row['methods'][0] != 'GET':
         from .serialization import encode
         body = {'value': service.runtime.states.read(row['state_id'])['value']} if row['mode'] == 'state_update' else {}
         command += " -H 'Content-Type: application/json' --data " + quote(encode(body))
     return {'url': url, 'methods': row['methods'], 'curl': command,
-            'authentication': 'X-API-Key' if row['require_api_key'] else 'none / plugin credential',
+            'authentication': 'Authorization: Bearer <管理令牌>' if row['require_auth'] else 'none / plugin credential',
             'operation': operation(service, row)}
 
 
 def openapi(service):
     result = {'openapi': '3.1.0', 'info': {'title': 'SakuBot API 服务', 'version': '1.0'},
-        'components': {'securitySchemes': {'ApiKey': {'type': 'apiKey', 'in': 'header', 'name': 'X-API-Key'}}},
+        'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer'}}},
         'paths': {}}
     base = service.catalog.settings()['base_url']
     if base:

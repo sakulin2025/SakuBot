@@ -21,7 +21,7 @@ class Extension(Plugin):
             'name': text('端点名称'), 'description': text('业务用途'), 'path': text('自定义相对路径'),
             'mode': {'type': 'string', 'enum': ['event', 'state_update', 'state_query']},
             'methods': {'type': 'array', 'items': {'type': 'string', 'enum': list(METHODS)}},
-            'enabled': {'type': 'boolean'}, 'require_api_key': {'type': 'boolean', 'description': '默认 true；Key 由用户在后台管理'},
+            'enabled': {'type': 'boolean'}, 'require_auth': {'type': 'boolean', 'description': '默认 true；要求 Authorization: Bearer 管理令牌'},
             'response_mode': {'type': 'string', 'enum': ['immediate', 'wait']},
             'response': {'description': '事件立即响应的固定 JSON，默认接收确认'},
             'response_status': {'type': 'integer', 'minimum': 200, 'maximum': 299},
@@ -30,11 +30,11 @@ class Extension(Plugin):
             'state_ids': {'type': 'array', 'items': {'type': 'string'}, 'description': '查询模式选定的状态 ID'}})
         self.skill_handler('api_endpoint', '管理统一 HTTP 服务端点：list/get/create/update/delete。前端与工具维护同一手动列表；managed_by 非空的插件项只读。'
             '模式仅 event/state_update/state_query。事件有 immediate/wait 响应策略，wait 通过 api_respond 回复；普通脚本 return 不回复 HTTP。'
-            '创建返回 url/source/documentation；用现有 script_binding 或 event_listen 连接事件。状态更新仅绑定手动状态；Key 仅用户后台可管理，本工具不读取 Key。',
+            '创建返回 url/source/documentation；用现有 script_binding 或 event_listen 连接事件。状态更新仅绑定手动状态；鉴权统一使用管理令牌，本工具不读取或管理令牌。',
             object_schema({'action': {'type': 'string', 'enum': ['list', 'get', 'create', 'update', 'delete']},
                 'id': text('端点 ID，get/update/delete 必填'), 'values': values}, ['action']), self.endpoints, skill='service-api', tool_exposure='internal')
         self.skill_handler('api_respond', '向当前脚本或 Agent 执行关联的等待响应 API 请求提交一次 JSON 响应。request_id 来自触发事件；'
-            'Agent 用 wake_event_info 读取 trigger_event。仅第一次有效回复成功；立即响应、超时、断连或重复回复会报错。此操作不需要读取 API Key。',
+            'Agent 用 wake_event_info 读取 trigger_event。仅第一次有效回复成功；立即响应、超时、断连或重复回复会报错。此操作不需要读取管理令牌。',
             object_schema({'request_id': text('事件 data.request_id'), 'body': {'description': '返回给 HTTP 调用方的 JSON 值'},
                 'status_code': {'type': 'integer', 'minimum': 200, 'maximum': 599, 'description': '默认 200'}},
                 ['request_id', 'body']), self.respond, skill='service-api', tool_exposure='internal')

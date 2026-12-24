@@ -81,8 +81,7 @@ a {
 .chat-header,
 .message-head,
 .message-user-meta,
-.event-head,
-.composer-meta {
+.event-head {
   -webkit-touch-callout: none;
   user-select: none;
 }
@@ -1448,23 +1447,6 @@ kbd {
   background: var(--surface-hover);
 }
 
-.composer-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 7px 5px 0;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.composer-meta-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-variant-numeric: tabular-nums;
-}
-
 .scroll-bottom {
   position: absolute;
   top: -46px;
@@ -1735,14 +1717,6 @@ kbd {
   .composer-card {
     padding: 6px 6px 6px 13px;
     border-radius: 17px;
-  }
-
-  .composer-meta > span:first-child {
-    display: none;
-  }
-
-  .composer-meta {
-    justify-content: flex-end;
   }
 
   .dialog-head {

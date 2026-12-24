@@ -11,9 +11,8 @@ const props = withDefaults(
     running?: boolean
     stopping?: boolean
     error?: string
-    queueCount?: number
   }>(),
-  { disabled: false, inactive: false, modelMissing: false, running: false, stopping: false, error: '', queueCount: 0 },
+  { disabled: false, inactive: false, modelMissing: false, running: false, stopping: false, error: '' },
 )
 const emit = defineEmits<{ send: [text: string]; stop: [] }>()
 
@@ -101,12 +100,5 @@ onMounted(() => {
         <ArrowUp :size="19" />
       </button>
     </form>
-    <div class="composer-meta">
-      <span>Enter 发送 · Shift + Enter 换行</span>
-      <span class="composer-meta-right">
-        <span v-if="queueCount">排队 {{ queueCount }}</span>
-        <span v-if="draft.length">{{ draft.length }} 字</span>
-      </span>
-    </div>
   </div>
 </template>

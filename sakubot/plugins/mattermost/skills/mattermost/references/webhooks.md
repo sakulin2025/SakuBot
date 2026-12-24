@@ -1,6 +1,6 @@
 # 通用回调与原生消息
 
-入口现在由 Mattermost 动态声明到“API 服务”统一列表并只读展示，配置仍用 mattermost_webhook 维护；已有 URL 与事件来源保留。response_mode 默认 immediate，可设 wait 并提供 timeout（默认10秒，最多300秒）；事件处理脚本或 Agent 用 api_respond 显式提交 HTTP 业务响应。require_api_key 默认 false，开启后另需 X-API-Key。现有脚本普通 return 不会成为 HTTP 响应。新事件补充 endpoint_id、response_mode、response_deadline；接收和新请求记录由框架维护。
+入口现在由 Mattermost 动态声明到“API 服务”统一列表并只读展示，配置仍用 mattermost_webhook 维护；已有 URL 与事件来源保留。response_mode 默认 immediate，可设 wait 并提供 timeout（默认10秒，最多300秒）；事件处理脚本或 Agent 用 api_respond 显式提交 HTTP 业务响应。require_auth 默认 false，开启后另需 Authorization: Bearer 管理令牌。现有脚本普通 return 不会成为 HTTP 响应。新事件补充 endpoint_id、response_mode、response_deadline；接收和新请求记录由框架维护。
 
 ## 创建入口
 

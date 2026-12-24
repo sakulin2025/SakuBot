@@ -250,7 +250,6 @@ onUnmounted(() => {
         :running="!!store.running"
         :stopping="store.stopping"
         :error="composerError"
-        :queue-count="store.queuedCount"
         @send="onSend"
         @stop="onStop"
       />

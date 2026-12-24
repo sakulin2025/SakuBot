@@ -6,6 +6,7 @@ from urllib.parse import parse_qs
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, Response
+from sakubot.auth import require_admin
 from sakubot.automation.events import TRIGGER_MAX_BYTES
 from .serialization import encode
 
@@ -54,8 +55,8 @@ async def receive(service, row, request):
         raise HTTPException(410, '端点已过期')
     if request.method not in row['methods']:
         raise HTTPException(405, '请求方法未启用', headers={'Allow': ', '.join(row['methods'])})
-    if row['require_api_key']:
-        service.keys.authorize(request)
+    if row['require_auth']:
+        require_admin(request.headers.get('authorization', ''), service.runtime.config.token)
     if row['mode'] == 'handler':
         return await row['_handler'](request)
     if row['mode'] == 'state_query':

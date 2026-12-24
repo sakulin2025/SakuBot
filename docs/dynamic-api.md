@@ -1,12 +1,12 @@
 # 动态 API 与 Webhook
 
-系统功能 → 游乐场 → 对外端点。框架拥有端点目录、HTTP 接收、服务 Key、事件收件箱和响应关联。手动端点由页面和 `api_endpoint` 共同维护。插件声明项只读，其配置仍由插件保存。
+系统功能 → 游乐场 → 对外端点。框架拥有端点目录、HTTP 接收、事件收件箱和响应关联。手动端点由页面和 `api_endpoint` 共同维护。插件声明项只读，其配置仍由插件保存。
 
 ## 手动端点
 
 `api_endpoint(action='create', values={...})` 创建，`list/get/update/delete` 查询和维护。更新、删除提供 `id`。`get` 返回最近 20 次事件请求和当前 API 文档。创建不会自动添加业务动作：用返回的 `source` 通过 `script_binding` 或 `event_listen` 连接脚本或唤醒。
 
-通用字段：`name`、`description`、`path`、`mode`、`methods`、`enabled`、`require_api_key`。路径是 `/endpoints/manual/` 下的相对路径，支持字母、数字、下划线、连字符及分层 `/`；端点 ID 和事件来源不随路径改名而变化。端点按路径和方法检查冲突。新端点默认启用并要求 Key。
+通用字段：`name`、`description`、`path`、`mode`、`methods`、`enabled`、`require_auth`。路径是 `/endpoints/manual/` 下的相对路径，支持字母、数字、下划线、连字符及分层 `/`；端点 ID 和事件来源不随路径改名而变化。端点按路径和方法检查冲突。新端点默认启用并要求管理令牌。
 
 | mode | 方法 | 请求和响应 |
 | --- | --- | --- |
@@ -47,19 +47,17 @@ async def main(ctx, event, tools):
 
 Agent 可通过 `wake_event_info` 读取 `trigger_event.data.request_id`，调用同一工具。脚本通过 `script_wake` 转交 Agent 时，框架保留实际触发事件关联。仅当前执行关联的请求可以回复，第一次回复生效；脚本普通 return 保存为执行结果，不自动回复 HTTP。
 
-等待响应的请求始终独立排队，不参与 merge/skip 合并；同脚本仍串行。没有可用处理方或处理队列满返回 503；超时返回 504；连接关闭、关闭端点、卸载或框架退出后不能再回复。HTTP 结束不会撤销已启动业务。204、304 不发送正文。服务 Key 认证失败返回 401，请求格式错误返回 400，未启用入口返回 404，方法不符返回 405。
+等待响应的请求始终独立排队，不参与 merge/skip 合并；同脚本仍串行。没有可用处理方或处理队列满返回 503；超时返回 504；连接关闭、关闭端点、卸载或框架退出后不能再回复。HTTP 结束不会撤销已启动业务。204、304 不发送正文。服务鉴权失败返回 401，请求格式错误返回 400，未启用入口返回 404，方法不符返回 405。要求鉴权的端点只接受 `Authorization: Bearer <管理令牌>`，不再接受 `X-API-Key`。
 
 可发送 `Idempotency-Key` 按端点在 24 小时内去重，同键同内容复用请求及响应，同键不同内容返回 409；超时响应也会复用，重新发起业务须使用新键。事件持久收件箱按稳定 UID 重投递，既有绑定按绑定 ID 与事件 UID 去重，业务自身仍应处理外部副作用的幂等性。最近事件请求保留七天，页面展示最近 20 条。消息预算沿用框架事件限制，此入口不提供文件上传模式。
 
-## API Key 与管理接口
+## 鉴权与管理接口
 
-「对外端点」右下角的「管理 API Key」按钮打开管理弹窗，可新增、改名和删除服务 Key。
+对外端点不再使用独立 API Key，也不提供 Key 的生成、列表、改名或删除接口。`require_auth=true` 的端点统一要求与管理后台一致的 `Authorization: Bearer <管理令牌>`；`require_auth=false` 的入口按声明公开接收，插件可另行验证服务凭据。
 
-调用服务端点使用 `X-API-Key: <key>`。所有 Key 权限相同、永久有效，删除立即失效；没有逐端点授权或有效期配置。完整 Key 仅创建时展示，服务端保存摘要。未开启验权的入口按声明公开接收，插件可另行验证服务凭据。
+后台管理和对外端点共用同一个管理令牌，可在「运行设置」中修改。修改后旧令牌立即失效，相关调用方需改用新令牌。
 
-后台管理继续使用管理令牌 Bearer 认证。服务 Key 不能访问后台；Agent 不提供 Key 管理工具。
-
-管理接口：GET `/api/service-endpoints`，POST `/api/service-endpoints/actions`，PUT `/api/service-endpoints/settings`，POST/PUT/DELETE `/api/service-endpoints/keys[/{id}]`。端点动作与 `api_endpoint` 参数相同。GET `/api/service-endpoints/openapi.json` 导出当前动态 OpenAPI 3.1 文档，需管理令牌。
+管理接口：GET `/api/service-endpoints`，POST `/api/service-endpoints/actions`，PUT `/api/service-endpoints/settings`。端点动作与 `api_endpoint` 参数相同。GET `/api/service-endpoints/openapi.json` 导出当前动态 OpenAPI 3.1 文档，需管理令牌。
 
 对外基础地址可留空，此时工具和文档返回相对路径；配置后用于组装完整 URL。
 
@@ -68,7 +66,7 @@ Agent 可通过 `wake_event_info` 读取 `trigger_event.data.request_id`，调�
 ```python
 self.manage_apis([{
     'id': 'notify', 'name': '通知入口', 'path': 'notify',
-    'mode': 'event', 'methods': ['POST'], 'require_api_key': True,
+    'mode': 'event', 'methods': ['POST'], 'require_auth': True,
     'source': self.id + '.notification',
     'response_mode': 'wait', 'timeout': 10,
 }])

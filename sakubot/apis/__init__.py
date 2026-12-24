@@ -1,7 +1,6 @@
 """Framework-owned dynamic HTTP service infrastructure."""
 from fastapi import HTTPException
 from .catalog import Catalog
-from .keys import Keys
 from .requests import Requests
 from .ingress import receive
 
@@ -9,7 +8,9 @@ from .ingress import receive
 class APIService:
     def __init__(self, runtime):
         self.runtime = runtime
-        self.keys = Keys(runtime.store)
+        # API keys were removed in favor of the management token.
+        runtime.store.db.execute('DROP TABLE IF EXISTS api_keys')
+        runtime.store.db.commit()
         self.catalog = Catalog(self)
         self.requests = Requests(self)
 

@@ -1,8 +1,8 @@
 {
   "api_endpoint": {
-    "returns": "list 返回 {items:[endpoint]}；get 返回 endpoint 加 requests（最近20次）和 documentation；create/update 返回 endpoint 和 documentation；delete 返回 {deleted:id}。endpoint 包含 id,name,description,path,route,url,mode,methods,enabled,require_api_key,managed_by,available,source,response_mode,response,response_status,timeout,state_id,state_ids。mode=event/state_update/state_query；插件可能为handler。managed_by非空时只读。",
-    "semantics": "values 为手动定义字段。创建默认event、POST、启用、需要Key、立即202接收确认；wait默认10秒，范围(0,300]。state_update仅一个手动state_id，state_query选state_ids。Key不通过工具返回。创建不自动绑定业务；使用source连接现有事件绑定。",
-    "example": {"action":"create","values":{"name":"回调","path":"callback","mode":"event","response_mode":"wait","timeout":10,"require_api_key":true}}
+    "returns": "list 返回 {items:[endpoint]}；get 返回 endpoint 加 requests（最近20次）和 documentation；create/update 返回 endpoint 和 documentation；delete 返回 {deleted:id}。endpoint 包含 id,name,description,path,route,url,mode,methods,enabled,require_auth,managed_by,available,source,response_mode,response,response_status,timeout,state_id,state_ids。mode=event/state_update/state_query；插件可能为handler。managed_by非空时只读。",
+    "semantics": "values 为手动定义字段。创建默认event、POST、启用、需要管理令牌、立即202接收确认；wait默认10秒，范围(0,300]。require_auth要求管理后台同款 Authorization: Bearer 管理令牌，false为公开入口。state_update仅一个手动state_id，state_query选state_ids。创建不自动绑定业务；使用source连接现有事件绑定。",
+    "example": {"action":"create","values":{"name":"回调","path":"callback","mode":"event","response_mode":"wait","timeout":10,"require_auth":true}}
   },
   "api_respond": {
     "returns": "成功返回 {request_id:string,responded:true}；立即响应请求、非当前执行关联、重复回复、超时或断连抛出错误。",

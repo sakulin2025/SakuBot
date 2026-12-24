@@ -943,7 +943,7 @@ reply_context用于本轮临时位置与关联资料，不作为普通事件正�
 
 ## 系统状态
 
-框架提供统一动态 API 服务与 `manage_apis(entries)` 插件声明，支持只读目录、事件响应和服务 Key 验权。详见 [动态 API 与 Webhook](dynamic-api.md)。
+框架提供统一动态 API 服务与 `manage_apis(entries)` 插件声明，支持只读目录、事件响应和 `Authorization: Bearer 管理令牌` 鉴权。详见 [动态 API 与 Webhook](dynamic-api.md)。
 
 使用 `self.states.declare/read/update/list` 声明属性与读取跨插件状态。参见 [独立系统状态](system-states.md)。日历不再承担状态存储、状态提供者或状态工具。
 

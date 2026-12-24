@@ -11,7 +11,7 @@ from starlette.routing import compile_path
 from .serialization import encode
 
 METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')
-FIELDS = {'name', 'description', 'path', 'mode', 'methods', 'enabled', 'require_api_key',
+FIELDS = {'name', 'description', 'path', 'mode', 'methods', 'enabled', 'require_auth',
           'response_mode', 'response', 'response_status', 'timeout', 'state_id', 'state_ids'}
 
 
@@ -24,6 +24,11 @@ class Catalog:
         self.store.db.execute('CREATE TABLE IF NOT EXISTS api_endpoints(id TEXT PRIMARY KEY,data TEXT NOT NULL)')
         self.store.db.commit()
         self.manual = {r['id']: json.loads(r['data']) for r in self.store.rows('SELECT * FROM api_endpoints')}
+        for identifier, row in self.manual.items():
+            if 'require_api_key' in row:
+                row.setdefault('require_auth', row.pop('require_api_key'))
+                self.store.execute('UPDATE api_endpoints SET data=? WHERE id=?', (encode(row), identifier))
+        self.store.db.commit()
         self.reindex()
 
     def all(self):
@@ -57,7 +62,12 @@ class Catalog:
         return self.settings()
 
     def normalize(self, data, old=None, owner=''):
-        if not isinstance(data, dict) or set(data) - FIELDS:
+        if not isinstance(data, dict):
+            raise ValueError('端点字段无效')
+        data = dict(data)
+        if 'require_api_key' in data:
+            data.setdefault('require_auth', data.pop('require_api_key'))
+        if set(data) - FIELDS:
             raise ValueError('端点字段无效')
         row = {**(old or {}), **copy.deepcopy(data)}
         row.setdefault('name', '')
@@ -81,9 +91,9 @@ class Catalog:
             raise ValueError('请求方法不适用于所选模式')
         row['methods'] = list(dict.fromkeys(row['methods']))
         row.setdefault('enabled', True)
-        row.setdefault('require_api_key', not bool(owner))
-        if type(row['enabled']) is not bool or type(row['require_api_key']) is not bool:
-            raise ValueError('启用和验权须为开关')
+        row.setdefault('require_auth', not bool(owner))
+        if type(row['enabled']) is not bool or type(row['require_auth']) is not bool:
+            raise ValueError('启用和鉴权须为开关')
         row.setdefault('response_mode', 'immediate')
         row.setdefault('response', {'status': 'accepted'})
         row.setdefault('response_status', 202)
@@ -144,6 +154,9 @@ class Catalog:
         for entry in entries:
             if not isinstance(entry, dict):
                 raise ValueError('端点声明须为对象')
+            if 'require_api_key' in entry:
+                entry = dict(entry)
+                entry.setdefault('require_auth', entry.pop('require_api_key'))
             if set(entry) - FIELDS - {'id', 'source', 'handler', 'event_fields', 'aliases', 'expires_at', 'legacy_receipt'}:
                 raise ValueError('端点声明字段无效')
             local = entry.get('id', '')
@@ -189,7 +202,7 @@ class Catalog:
         regex, _, converters = compile_path('/hooks/' + owner + path)
         self.legacy[identifier] = dict(id=identifier, name=owner + ' ' + path, description='插件自行验证服务凭据',
             mode='handler', methods=list(methods), path=path, route='/hooks/' + owner + path,
-            aliases=[], managed_by=owner, enabled=True, require_api_key=False, source='',
+            aliases=[], managed_by=owner, enabled=True, require_auth=False, source='',
             response_mode='handler', _handler=handler, _aliases=[('/hooks/' + owner + path, regex, converters)])
         self.changed()
 

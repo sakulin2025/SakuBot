@@ -1,6 +1,5 @@
 import asyncio
 import json
-import secrets
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -12,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from . import __version__
+from .auth import require_admin
 from .config import Config, Settings
 from .event_log import list_events, list_wakes, wake_detail
 from .model_api import register_model_api
@@ -48,8 +48,7 @@ app = FastAPI(title="SakuBot", version=__version__, lifespan=lifespan, docs_url=
 
 
 async def authorize(authorization: str = Header(default="")):
-    if not secrets.compare_digest(authorization, "Bearer " + config.token):
-        raise HTTPException(401, "管理令牌不正确")
+    require_admin(authorization, config.token)
 
 
 @app.middleware("http")

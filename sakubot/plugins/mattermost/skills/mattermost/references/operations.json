@@ -300,7 +300,7 @@
     "reference": "skills/mattermost/references/webhooks.md"
   },
   "mattermost_webhook": {
-    "parameters": "action=create/list/get/update/delete；id为管理ID。create必填name；enabled默认true；methods默认[POST]，支持GET/POST/PUT/PATCH/DELETE；expires_in默认0永久，正数为有效秒数；response为固定JSON默认Mattermost已接收提示。 response_mode=immediate/wait，默认immediate；wait通过api_respond返回，timeout默认10秒，范围(0,300]；require_api_key默认false，开启后另须X-API-Key。",
+    "parameters": "action=create/list/get/update/delete；id为管理ID。create必填name；enabled默认true；methods默认[POST]，支持GET/POST/PUT/PATCH/DELETE；expires_in默认0永久，正数为有效秒数；response为固定JSON默认Mattermost已接收提示。 response_mode=immediate/wait，默认immediate；wait通过api_respond返回，timeout默认10秒，范围(0,300]；require_auth默认false，开启后另须Authorization: Bearer 管理令牌。",
     "returns": "create/update/get返回{id,name,enabled,methods,expires_at,response,created_at,updated_at,url,source,request_count}；get额外requests最近20次请求，每项request_id/status/payload，已登记可有executions；list返回{items:[入口]}；delete返回{deleted:id}。时间均Unix秒，expires_at=0表示永久。URL有凭据，source为mattermost.webhook.<id>。",
     "reference": "skills/mattermost/references/webhooks.md",
     "semantics": "只接收和登记事件，不限制按钮或JSON字段，不自动切换来源或赋予主人身份。脚本或wake异步执行，固定HTTP响应不代表业务成功。",

@@ -23,6 +23,10 @@ class Webhooks:
         self.sync(state)
         self.plugin.state.set('custom_webhooks',state)
 
+    @staticmethod
+    def require_auth(row):
+        return row.get('require_auth', row.get('require_api_key', False))
+
     def public(self,row,requests=False):
         base=Settings.validate_slash_base(self.plugin.config.get('slash_base_url',''))
         data={key:row[key] for key in ('id','name','enabled','methods','expires_at','response','created_at','updated_at')}
@@ -30,7 +34,7 @@ class Webhooks:
                     request_count=row.get('request_count',0))
         current=self.plugin.runtime.apis.requests.history('mattermost:custom-'+row['id'])
         data['request_count']+=self.plugin.runtime.store.kv_get('api:count:mattermost:custom-'+row['id'],0)
-        data.update(response_mode=row.get('response_mode','immediate'),timeout=row.get('timeout',10),require_api_key=row.get('require_api_key',False))
+        data.update(response_mode=row.get('response_mode','immediate'),timeout=row.get('timeout',10),require_auth=self.require_auth(row))
         if requests:data['requests']=([{**entry,'request_id':entry['id']} for entry in current]+row.get('requests',[]))[:20]
         return data
 
@@ -48,7 +52,7 @@ class Webhooks:
                 'enabled':{'type':'boolean','description':'是否接收新请求，默认true'},
                 'response_mode':{'type':'string','enum':['immediate','wait'],'description':'默认立即返回固定JSON；wait由api_respond回复'},
                 'timeout':{'type':'number','exclusiveMinimum':0,'maximum':300,'description':'等待业务响应秒数，默认10'},
-                'require_api_key':{'type':'boolean','description':'另行要求X-API-Key，默认false以兼容原生回调'},
+                'require_auth':{'type':'boolean','description':'要求 Authorization: Bearer 管理令牌，默认false以兼容原生回调'},
                 'methods':{'type':'array','items':{'type':'string','enum':METHODS},'minItems':1,'uniqueItems':True,'description':'接收方法，默认仅POST'},
                 'expires_in':{'type':'integer','minimum':0,'description':'从保存时开始的有效秒数，0永久，默认0'},
                 'response':{'type':'object','additionalProperties':True,'description':'立即返回的固定JSON，默认Mattermost已接收提示；非脚本执行结果'}},
@@ -98,7 +102,7 @@ class Webhooks:
                 self.save(state)
                 return {'deleted':row['id']}
             if action not in ('create','update'):raise ValueError('操作无效')
-            for key in ('name','enabled','methods','response','response_mode','timeout','require_api_key'):
+            for key in ('name','enabled','methods','response','response_mode','timeout','require_auth'):
                 if key in args:row[key]=copy.deepcopy(args[key])
             if len(json.dumps(row['response'],ensure_ascii=False,allow_nan=False).encode())>16384:
                 raise ValueError('固定响应不能超过16KiB')
@@ -126,7 +130,7 @@ class Webhooks:
                 'mode':'event','source':'mattermost.webhook.'+identifier,'methods':row['methods'],
                 'event_fields':{'webhook_id':identifier},
                 'enabled':row['enabled'],'expires_at':row['expires_at'],
-                'require_api_key':row.get('require_api_key',False),
+                'require_auth':self.require_auth(row),
                 'response_mode':row.get('response_mode','immediate'),'response':row['response'],
                 'response_status':200,'timeout':row.get('timeout',10),
                 'aliases':['/hooks/mattermost/custom/'+row['token']], 'legacy_receipt':legacy_receipt})
