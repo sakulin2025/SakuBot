@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from ..config import Settings
 
 
-MANAGED_SETTINGS = {'memory', 'web_search', 'conversation_source_trust', 'conversation_source_tool_events', 'arrangement_schedule'}
+MANAGED_SETTINGS = {'memory', 'web_search', 'conversation_source_trust', 'conversation_source_tool_events', 'conversation_source_fallback', 'arrangement_schedule'}
 
 
 class Configuration:

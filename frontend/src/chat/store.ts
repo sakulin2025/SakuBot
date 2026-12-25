@@ -136,13 +136,23 @@ export const useChatStore = defineStore('chat', () => {
     tick.value++
   }
 
+  function dropConfirmedPending() {
+    const confirmed = new Set(
+      messages.value
+        .map((row) => row.client_id)
+        .filter((value): value is string => typeof value === 'string' && value !== ''),
+    )
+    if (!confirmed.size) return
+    pending.value = pending.value.filter((item) => !confirmed.has(item.id))
+  }
+
   function merge(row: Message) {
     if (row.id <= contextCutoff) return
     const index = messages.value.findIndex((item) => item.id === row.id)
     if (index < 0) messages.value.push(row)
     else messages.value[index] = row
     messages.value.sort((a, b) => a.id - b.id)
-    pending.value = pending.value.filter((item) => 'web-chat:' + item.id !== row.uid)
+    dropConfirmedPending()
     tick.value++
   }
 
@@ -167,6 +177,7 @@ export const useChatStore = defineStore('chat', () => {
       }
     }
     messages.value.sort((a, b) => a.id - b.id)
+    dropConfirmedPending()
     if (!replace || authoritative || data.sequence >= sequence) {
       for (const run of data.processes || []) {
         const index = processes.value.findIndex((item) => item.id === run.id)
@@ -174,9 +185,6 @@ export const useChatStore = defineStore('chat', () => {
         else processes.value[index] = run
       }
     }
-    pending.value = pending.value.filter(
-      (item) => !messages.value.some((row) => row.uid === 'web-chat:' + item.id),
-    )
     if (!replace || before.value === null) {
       before.value = data.before
       hasMore.value = data.has_more

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { api, ApiError } from '../api'
+import { api, ApiError, formatDate } from '../api'
 import { useConsole } from '../stores/console'
 import SecretInput from '../components/SecretInput.vue'
 import WakePromptEditor from '../components/WakePromptEditor.vue'
@@ -66,8 +66,11 @@ interface ConversationSource {
   available: boolean
   trusted: boolean
   tool_events: boolean
+  fallback: boolean
+  builtin?: boolean
   reason: string
   capabilities: string[]
+  last_used_at: number | null
 }
 const sources = ref<ConversationSource[]>([])
 const trustBusy = ref<Record<string, boolean>>({})
@@ -95,6 +98,19 @@ async function setToolEvents(sourceId: string, toolEvents: boolean) {
     currentSource.value = result.current
   } catch (exc) { store.toast(exc instanceof Error ? exc.message : '更新失败', true) }
   finally { toolEventsBusy.value[sourceId] = false }
+}
+const fallbackBusy = ref<Record<string, boolean>>({})
+async function setFallback(sourceId: string, fallback: boolean) {
+  if (fallbackBusy.value[sourceId]) return
+  fallbackBusy.value[sourceId] = true
+  try {
+    const result = await api<{ items: ConversationSource[]; current: string }>('conversation-sources/fallback', {
+      method: 'PUT', body: { source_id: sourceId, fallback },
+    })
+    sources.value = result.items
+    currentSource.value = result.current
+  } catch (exc) { store.toast(exc instanceof Error ? exc.message : '更新失败', true) }
+  finally { fallbackBusy.value[sourceId] = false }
 }
 const currentSource = ref('')
 const routing = reactive<{ mode: 'intelligent'; targets: string[]; ignore_parenthesized_messages: boolean; ignore_similar_messages: boolean; similar_message_threshold: number; similar_message_window_seconds: number; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }>({
@@ -356,6 +372,9 @@ function changeGroup(group: string) {
                     <tr>
                       <th>对话源</th>
                       <th>支持的消息类型</th>
+                      <th>可用性</th>
+                      <th>最近使用</th>
+                      <th>降级目标</th>
                       <th>信任</th>
                       <th>同步工具调用</th>
                     </tr>
@@ -364,9 +383,12 @@ function changeGroup(group: string) {
                     <tr v-for="source in sources" :key="source.id">
                       <td>{{ source.name }}</td>
                       <td>{{ source.capabilities.map((key) => capabilityNames[key] || key).join(' · ') || '—' }}</td>
-                      <td @change.stop @input.stop><SSwitch :model-value="source.trusted" :disabled="trustBusy[source.id]" :aria-label="`信任 ${source.name}`" @update:model-value="setTrust(source.id, $event)" /></td>
+                      <td><span :title="source.available === false ? source.reason : ''">{{ source.available === false ? '不可用' : '可用' }}</span></td>
+                      <td>{{ formatDate(source.last_used_at) }}</td>
+                      <td @change.stop @input.stop><SSwitch :model-value="source.fallback" :disabled="fallbackBusy[source.id] || source.builtin" :aria-label="`降级目标 ${source.name}`" @update:model-value="setFallback(source.id, $event)" /></td>
+                      <td @change.stop @input.stop><SSwitch :model-value="source.trusted" :disabled="trustBusy[source.id] || source.builtin" :aria-label="`信任 ${source.name}`" @update:model-value="setTrust(source.id, $event)" /></td>
                       <td @change.stop @input.stop>
-                        <SSwitch v-if="source.capabilities.includes('tool')" :model-value="source.tool_events" :disabled="toolEventsBusy[source.id]" :aria-label="`同步工具调用 ${source.name}`" @update:model-value="setToolEvents(source.id, $event)" />
+                        <SSwitch v-if="source.capabilities.includes('tool')" :model-value="source.tool_events" :disabled="toolEventsBusy[source.id] || source.builtin" :aria-label="`同步工具调用 ${source.name}`" @update:model-value="setToolEvents(source.id, $event)" />
                         <span v-else>—</span>
                       </td>
                     </tr>

@@ -112,16 +112,22 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
             'provider': 'tavily', 'api_key': 'new-search-key',
         })))
         conversation = Conversation(self.runtime)
-        conversation.declare('chat', 'trusted', 'trusted', {'tool': lambda packet: None})
+        conversation.declare('chat', 'trusted', 'trusted', {'tool': lambda packet: None}, fallback=True)
         conversation.declare('chat', 'fresh', 'fresh', {'tool': lambda packet: None})
         self.assertFalse(conversation.syncs_tool_events('chat.fresh'))
+        self.assertTrue(conversation.is_fallback('chat.trusted'))
+        self.assertFalse(conversation.is_fallback('chat.fresh'))
         async with self.runtime.control.lock:
             conversation.set_trust('chat.trusted', False)
             conversation.set_tool_events('chat.trusted', True)
+            conversation.set_fallback('chat.trusted', False)
             with self.assertRaises(ValueError):
                 conversation.set_tool_events('chat.fresh', 'yes')
+            with self.assertRaises(ValueError):
+                conversation.set_fallback('chat.fresh', 'yes')
         self.assertTrue(conversation.syncs_tool_events('chat.trusted'))
         self.assertFalse(conversation.syncs_tool_events('chat.fresh'))
+        self.assertFalse(conversation.is_fallback('chat.trusted'))
         memory = Memory(self.runtime)
         memory.api = Mock()
         memory.skill_handler = Mock()
@@ -141,6 +147,9 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(conversation.is_trusted('chat.trusted'))
         self.assertTrue(restored.settings.conversation_source_tool_events == {'chat.trusted': True})
         self.assertNotIn('conversation_source_tool_events', restored.public())
+        self.assertEqual(restored.settings.conversation_source_fallback, {'chat.trusted': False})
+        self.assertNotIn('conversation_source_fallback', restored.public())
+        self.assertFalse(conversation.is_fallback('chat.trusted'))
         self.assertEqual(restored.settings.memory.recall_limit, 11)
         self.assertEqual(memory.route()[1].id, 'new-model')
         self.assertEqual(memory.route()[2], signature)
@@ -150,6 +159,8 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
             await self.runtime.control.configuration.patch({'conversation_source_trust': {'chat.trusted': True}})
         with self.assertRaises(ValueError):
             await self.runtime.control.configuration.patch({'conversation_source_tool_events': {'chat.fresh': True}})
+        with self.assertRaises(ValueError):
+            await self.runtime.control.configuration.patch({'conversation_source_fallback': {'chat.fresh': True}})
 
     def test_arrangement_migration_preserves_existing_clock_and_recovers_a_pending_reset(self):
         self.store.db.execute('''CREATE TABLE arrangement_settings (

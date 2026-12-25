@@ -47,6 +47,7 @@ export const router = createRouter({
         hash: to.hash,
       }),
     })),
+    { path: '/functions', redirect: to => ({ path: '/plugins', query: { ...to.query, tab: to.query.tab === 'skills' ? 'skills' : 'functions' } }) },
     { path: '/system/skills', redirect: to => ({ path: '/plugins', query: { ...to.query, tab: 'skills' }, hash: to.hash }) },
     ...['/system/scripts', '/extensions/scripts/manage'].map(path => ({
       path,

@@ -12,6 +12,11 @@ class Extension(Plugin):
     name = 'messaging'
 
     def setup(self):
+        async def sink(packet):
+            return None
+        self.runtime.conversation._declare_builtin_web(
+            {kind: sink for kind in ('text', 'image', 'video', 'file', 'audio', 'stream', 'tool', 'lifecycle')},
+            availability=lambda: {'available': True, 'reason': ''})
         self.skill_handler('message_sources', '查看框架声明的主对话源、可用状态、支持的消息类型和当前响应路由。网页始终同步；插件对话源在唤醒实际处理时切换，后续输出跟随当前源，不假定对话源的类型。', {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}, self.sources, skill='delivery', tool_exposure='internal')
         self.skill_handler('message_select_source', '运行中主动切换主会话响应源。先用 message_sources 获取准确 source_id。切换立即生效并持久保存，后续输出跟随新源；不会开启或关闭本轮投递，不撤回已发消息。可选离线源，但其外部投递可能失败，网页仍可见。请确认接收者与保密边界。',
             {'type': 'object', 'properties': {'source_id': {'type': 'string', 'description': 'message_sources 返回的主会话源完整 ID'}}, 'required': ['source_id'], 'additionalProperties': False}, self.select_source, audience='main', skill='delivery', tool_exposure='internal')

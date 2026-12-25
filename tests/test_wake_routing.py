@@ -111,6 +111,59 @@ class WakeRoutingTests(unittest.TestCase):
         self.assertEqual(self.conversation.current_source(), 'chat.alpha')
         self.assertEqual(self.conversation.last_wake_source(), 'chat.alpha')
 
+    def test_temporary_wake_marks_run_and_restores_source_without_bumping_usage(self):
+        from sakubot.wake_routing import restore_temporary
+        self.activate_wake('chat.alpha', 'first')
+        alpha_used = self.conversation.last_used_at('chat.alpha')
+        event = self.wake('chat.bravo', temporary_wake=True)
+        invocation = self.invoke(event, 'temporary')
+        event = activate(self.runtime, event, invocation)
+        notice = json.loads(event['meta'])['source_change_notice']
+        self.assertEqual((notice['previous'], notice['current']), ('chat.alpha', 'chat.bravo'))
+        self.assertEqual(self.conversation.current_source(), 'chat.bravo')
+        self.assertEqual(invocation.metadata['_reply_location']['source_id'], 'chat.bravo')
+        self.assertEqual(invocation.metadata['_temporary_wake']['return_source'], 'chat.alpha')
+        self.assertEqual(invocation.metadata['_temporary_wake']['target'], 'chat.bravo')
+        self.assertTrue(self.runtime.current_run['_temporary_wake'])
+        self.assertEqual(self.conversation.last_wake_source(), 'chat.bravo')
+        self.assertIsNotNone(self.conversation.last_used_at('chat.bravo'))
+
+        self.assertTrue(restore_temporary(self.runtime, invocation))
+        self.assertEqual(self.conversation.current_source(), 'chat.alpha')
+        self.assertEqual(invocation.metadata['_reply_location'], {'source_id': 'chat.alpha', 'context': {}})
+        self.assertEqual(self.conversation.last_wake_source(), 'chat.alpha')
+        self.assertEqual(self.conversation.last_used_at('chat.alpha'), alpha_used)
+
+    def test_temporary_wake_manual_source_switch_skips_restore(self):
+        from sakubot.wake_routing import restore_temporary
+        self.activate_wake('chat.alpha', 'first')
+        event = self.wake('chat.bravo', temporary_wake=True)
+        invocation = self.invoke(event, 'temporary')
+        activate(self.runtime, event, invocation)
+        alpha_used = self.conversation.last_used_at('chat.alpha')
+        change_source(self.runtime, 'chat.charlie', invocation, explicit=True)
+        self.assertEqual(self.conversation.current_source(), 'chat.charlie')
+        self.assertTrue(invocation.metadata['_manual_source_change'])
+        self.assertFalse(restore_temporary(self.runtime, invocation))
+        self.assertEqual(self.conversation.current_source(), 'chat.charlie')
+        self.assertEqual(self.conversation.last_wake_source(), 'chat.alpha')
+        self.assertEqual(self.conversation.last_used_at('chat.alpha'), alpha_used)
+
+    def test_temporary_wake_is_not_absorbed_and_temporary_run_absorbs_nothing(self):
+        from sakubot.wake_routing import absorbable_wakes
+        self.activate_wake('chat.alpha', 'normal')
+        event = self.wake('chat.bravo', temporary_wake=True, status='pending',
+                          insertion_mode='next_boundary', insertion_run_id='normal')
+        invocation = Invocation('normal', 'main', metadata={'wake_events': [event]})
+        self.assertEqual(absorbable_wakes(self.runtime, invocation), [])
+
+        self.runtime.current_run = {'id': 'other'}
+        normal = self.wake('chat.alpha', status='pending', insertion_mode='next_boundary',
+                           insertion_run_id='other')
+        self.runtime.current_run = {'id': 'other', '_temporary_wake': True}
+        invocation = Invocation('other', 'main', metadata={'wake_events': [normal]})
+        self.assertEqual(absorbable_wakes(self.runtime, invocation), [])
+
     def test_temporary_mode_and_custom_template_are_preserved(self):
         self.settings.conversation.source_change_mode = 'temporary'
         self.settings.conversation.source_change_template = '{{ previous_source.id }} -> {{ current_source.id }}'
@@ -139,9 +192,12 @@ class WakeRoutingTests(unittest.TestCase):
     def test_source_migration_maps_current_and_last_wake(self):
         self.store.kv_set('conversation.current', 'chat.alpha')
         self.store.kv_set('conversation.last_wake_source', 'chat.alpha')
+        self.store.kv_set('conversation.source_last_used', {'chat.alpha': 123.5})
         self.conversation.migrate_source('chat.alpha', 'chat.bravo')
         self.assertEqual(self.conversation.current_source(), 'chat.bravo')
         self.assertEqual(self.conversation.last_wake_source(), 'chat.bravo')
+        self.assertEqual(self.conversation.last_used_at('chat.bravo'), 123.5)
+        self.assertIsNone(self.conversation.last_used_at('chat.alpha'))
 
     def test_source_migration_maps_inferred_legacy_wake(self):
         self.store.kv_set('conversation.current', 'chat.alpha')
@@ -150,6 +206,39 @@ class WakeRoutingTests(unittest.TestCase):
         self.assertEqual(self.store.kv_get(self.conversation.LAST_WAKE_SOURCE_KEY), 'chat.bravo')
         self.assertEqual(self.conversation.current_source(), 'chat.bravo')
         self.assertEqual(self.conversation.last_wake_source(), 'chat.bravo')
+        self.assertIsNotNone(self.conversation.last_used_at('chat.bravo'))
+
+    def test_last_used_at_tracks_activation_and_selection(self):
+        catalog = {item['id']: item for item in self.conversation.catalog()['items']}
+        self.assertIsNone(catalog['chat.alpha']['last_used_at'])
+        self.assertIsNone(catalog['chat.bravo']['last_used_at'])
+
+        self.activate_wake('chat.alpha', 'first')
+        catalog = {item['id']: item for item in self.conversation.catalog()['items']}
+        alpha_used = catalog['chat.alpha']['last_used_at']
+        self.assertIsNotNone(alpha_used)
+        self.assertIsNone(catalog['chat.bravo']['last_used_at'])
+
+        self.conversation.select('chat.bravo')
+        catalog = {item['id']: item for item in self.conversation.catalog()['items']}
+        bravo_used = catalog['chat.bravo']['last_used_at']
+        self.assertIsNotNone(bravo_used)
+        self.assertGreaterEqual(bravo_used, alpha_used)
+
+        # Waking the same source again advances its timestamp even when the
+        # persisted response route does not change.
+        earlier = alpha_used
+        self.activate_wake('chat.alpha', 'second')
+        self.assertGreaterEqual(self.conversation.last_used_at('chat.alpha'), earlier)
+
+    def test_last_used_at_infers_existing_activated_wake_and_delivery(self):
+        self.wake('chat.alpha', status='done')
+        self.store.execute("INSERT INTO deliveries(id,target,text,action,params,status,error,at) VALUES (?,?,?,?,?,?,?,?)",
+            ('d1', 'chat.bravo', 'x', 'conversation.text', '{}', 'sent', '', 200.0))
+        self.assertEqual(self.conversation.last_used_at('chat.alpha'),
+                         self.store.one("SELECT at FROM events WHERE kind='wake'")['at'])
+        self.assertEqual(self.conversation.last_used_at('chat.bravo'), 200.0)
+        self.assertIsNone(self.conversation.last_used_at('chat.charlie'))
 
 
 if __name__ == '__main__':

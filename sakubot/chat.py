@@ -80,6 +80,11 @@ class Chat:
             insertion = metadata.get('insertion_run_id') == active.get('id') and identity(row) == active.get('wake_source')
         stage = ('submitted' if metadata.get('wake_submitted') else 'merged') if row['status'] == 'running' else ('waiting' if insertion else 'queued') if row['status'] == 'pending' else row['status']
         result = {key: row[key] for key in ('id', 'uid', 'at', 'source', 'actor', 'label', 'target', 'text', 'status', 'kind')} | {'role': role, 'meta': metadata, 'wake_stage': stage if row['kind'] == 'wake' else ''}
+        client_id = metadata.get('client_id')
+        if isinstance(client_id, str) and client_id:
+            result['client_id'] = client_id
+        elif isinstance(row.get('uid'), str) and row['uid'].startswith('web-chat:'):
+            result['client_id'] = row['uid'].split(':', 1)[1]
         if role == 'assistant':
             if profiles is None or avatars is None:
                 run_id = metadata.get('run_id')
@@ -152,15 +157,23 @@ class Chat:
             raise ValueError('消息不能为空或超过100000字符')
         if not isinstance(client_id, str) or not 1 <= len(client_id) <= 100:
             raise ValueError('消息 ID 无效')
-        old = self.runtime.store.one('SELECT * FROM events WHERE uid=?', ('web-chat:' + client_id,))
+        from .conversation import BUILTIN_WEB_SOURCE
+        client_uid = 'web-chat:' + client_id
+        new_uid = 'main-source:' + BUILTIN_WEB_SOURCE + ':' + client_uid
+        old = self.runtime.store.one("""
+            SELECT * FROM events
+            WHERE uid IN (?,?)
+               OR (source='messaging' AND json_extract(meta,'$.channel')='web'
+                   AND json_extract(meta,'$.client_id')=?)
+            ORDER BY id LIMIT 1""", (new_uid, client_uid, client_id))
         if old:
             return {'message': self.row(old), 'duplicate': True}
         if not self.runtime.config.settings.enabled:
             raise ValueError('主 Agent 已暂停')
         self.runtime.agents.snapshot('main')
-        result = await self.runtime.emit('wake', 'web-chat', text, target='main', actor='owner', label='主人',
-            uid='web-chat:' + client_id, priority=100, meta={'channel': 'web'}, send_result_to_source=False,
-            insertion=self.runtime.config.settings.conversation.wake_insertion)
+        result = await self.runtime.conversation.receive('messaging', 'web', text,
+            actor='owner', label='主人', uid=client_uid, temporary=True,
+            meta={'channel': 'web', 'client_id': client_id, 'source_label': '网页'})
         row = self.runtime.store.one('SELECT * FROM events WHERE id=?', (result['id'],))
         return {'message': self.row(row), 'duplicate': False}
 
@@ -186,6 +199,15 @@ def register_chat_api(app, authorize, runtime, config):
             raise ValueError('工具调用同步设置无效')
         async with runtime.control.lock:
             runtime.conversation.set_tool_events(data['source_id'], data['tool_events'])
+        return runtime.conversation.catalog()
+
+    @app.put('/api/conversation-sources/fallback', dependencies=[Depends(authorize)])
+    async def set_source_fallback(request: Request):
+        data = await request.json()
+        if not isinstance(data, dict) or set(data) != {'source_id', 'fallback'}:
+            raise ValueError('降级目标设置无效')
+        async with runtime.control.lock:
+            runtime.conversation.set_fallback(data['source_id'], data['fallback'])
         return runtime.conversation.catalog()
 
     @app.put('/api/conversation-sources/current', dependencies=[Depends(authorize)])

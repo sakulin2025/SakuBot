@@ -11,6 +11,11 @@ from .store import encode
 
 PARTS = {'text', 'image', 'video', 'file', 'audio'}
 EVENTS = PARTS | {'stream', 'tool', 'lifecycle'}
+BUILTIN_WEB_SOURCE = 'messaging.web'
+
+
+def is_builtin_web_source(identifier):
+    return identifier == BUILTIN_WEB_SOURCE
 
 
 class Conversation:
@@ -18,30 +23,65 @@ class Conversation:
         self.runtime = runtime
         self.sources = {}
         self.jobs = set()
+        self._legacy_usage = None
+        self._invalid_sources = set()
+        self._pending_results = {}
+        self._first_delivery_rounds = {}
 
-    def declare(self, owner, identifier, name, handlers, availability=None, timeout=30):
+    def declare(self, owner, identifier, name, handlers, availability=None, timeout=30, fallback=False,
+                *, builtin=False, sink=False):
+        if builtin is not False or sink is not False:
+            raise ValueError('内置或空壳对话源只能由系统消息能力声明')
+        return self._register_source(owner, identifier, name, handlers, availability, timeout,
+                                     fallback, builtin=False, sink=False)
+
+    def _declare_builtin_web(self, handlers, availability=None, timeout=30):
+        import sys
+        if sys._getframe(1).f_globals.get('__name__') != 'sakubot.system.messaging':
+            raise ValueError('内置对话源只能由系统消息能力声明')
+        if set(handlers) != EVENTS:
+            raise ValueError('内置对话源必须支持全部接口')
+        return self._register_source('messaging', 'web', '网页', handlers, availability, timeout,
+                                     True, builtin=True, sink=True)
+
+    def _register_source(self, owner, identifier, name, handlers, availability, timeout, fallback,
+                         *, builtin, sink):
         if not re.fullmatch(r'[a-z][a-z0-9_-]{0,40}', identifier):
             raise ValueError('对话源 ID 无效')
         key = owner + '.' + identifier
-        if key in self.sources or set(handlers) - EVENTS or not all(callable(fn) for fn in handlers.values()):
-            raise ValueError('对话源重复或接口无效')
-        self.sources[key] = {'id': key, 'plugin_id': owner, 'name': str(name)[:100],
-            'handlers': dict(handlers), 'availability': availability, 'timeout': timeout, 'queue': asyncio.Queue(maxsize=256), 'worker': None}
+        if (set(handlers) - EVENTS or not all(callable(fn) for fn in handlers.values())
+                or type(fallback) is not bool or type(builtin) is not bool or type(sink) is not bool
+                or (builtin and (key != BUILTIN_WEB_SOURCE or sink is not True))
+                or (key == BUILTIN_WEB_SOURCE and builtin is not True)
+                or (sink and not builtin)):
+            raise ValueError('对话源接口无效')
+        source = self.sources.get(key)
+        if source is None:
+            self.sources[key] = {'id': key, 'plugin_id': owner, 'name': str(name)[:100],
+                'handlers': dict(handlers), 'availability': availability, 'timeout': timeout,
+                'fallback': fallback, 'builtin': builtin, 'sink': sink,
+                'queue': asyncio.Queue(maxsize=256), 'worker': None}
+        else:
+            source.update(name=str(name)[:100], handlers=dict(handlers), availability=availability,
+                          timeout=timeout, fallback=fallback, builtin=builtin, sink=sink)
         self.runtime.registry.revision = uuid.uuid4().hex
         return key
 
-    def remove(self, owner, identifier):
+    def remove(self, owner, identifier, *, _allow_builtin=False):
         key = owner + '.' + identifier
+        if key == BUILTIN_WEB_SOURCE and not _allow_builtin:
+            raise ValueError('内置对话源不能移除')
         source = self.sources.pop(key, None)
-        if source and source['worker']:
-            source['worker'].cancel()
         if source:
+            if source['worker']:
+                source['worker'].cancel()
+            self._abandon_queue(source, 'failed')
             self.runtime.registry.revision = uuid.uuid4().hex
 
     def remove_owner(self, owner):
         for source in list(self.sources.values()):
             if source['plugin_id'] == owner:
-                self.remove(owner, source['id'].split('.', 1)[1])
+                self.remove(owner, source['id'].split('.', 1)[1], _allow_builtin=True)
 
     def status(self, source):
         try:
@@ -50,23 +90,109 @@ class Conversation:
         except Exception:
             return {'available': False, 'reason': '状态获取失败'}
 
+    SOURCE_LAST_USED_KEY = 'conversation.source_last_used'
+
+    def source_usage(self):
+        stored = self.runtime.store.kv_get(self.SOURCE_LAST_USED_KEY, {})
+        if not isinstance(stored, dict):
+            return {}
+        return {key: float(at) for key, at in stored.items()
+                if isinstance(key, str) and isinstance(at, (int, float)) and not isinstance(at, bool)}
+
+    def infer_last_used_dates(self):
+        usage = {}
+        for row in self.runtime.store.rows("""
+            SELECT source, MAX(at) AS at FROM (
+                SELECT json_extract(e.meta, '$.conversation_source') AS source,
+                       coalesce(r.started, e.at) AS at
+                FROM events e
+                LEFT JOIN runs r ON r.id = (
+                    SELECT r2.id FROM runs r2
+                    WHERE r2.id = json_extract(e.meta, '$.absorbed_run_id') OR r2.event_id = e.id
+                    ORDER BY r2.started DESC LIMIT 1
+                )
+                WHERE e.kind='wake' AND e.target='main'
+                  AND typeof(json_extract(e.meta, '$.conversation_source'))='text'
+                  AND json_extract(e.meta, '$.conversation_source')<>''
+                  AND e.status NOT IN ('pending','cancelled','expired','recorded')
+                  AND (e.status IN ('running','done','failed','interrupted')
+                       OR json_extract(e.meta, '$.wake_run_id') IS NOT NULL
+                       OR json_extract(e.meta, '$.absorbed_run_id') IS NOT NULL)
+            ) GROUP BY source
+        """):
+            if isinstance(row.get('at'), (int, float)) and row.get('source'):
+                usage[row['source']] = float(row['at'])
+        for row in self.runtime.store.rows("SELECT target AS source, MAX(at) AS at FROM deliveries WHERE status='sent' GROUP BY target"):
+            if isinstance(row.get('at'), (int, float)) and row.get('source'):
+                usage[row['source']] = max(usage.get(row['source'], 0.0), float(row['at']))
+        return usage
+
+    def legacy_usage(self):
+        if self._legacy_usage is None:
+            self._legacy_usage = self.infer_last_used_dates()
+        return self._legacy_usage
+
+    def last_used_at(self, identifier, *, usage=None, legacy=None):
+        usage = self.source_usage() if usage is None else usage
+        legacy = self.legacy_usage() if legacy is None else legacy
+        values = [value for value in (usage.get(identifier), legacy.get(identifier))
+                  if isinstance(value, (int, float))]
+        return max(values) if values else None
+
+    def touch_source(self, identifier, at=None):
+        if not isinstance(identifier, str) or identifier not in self.sources:
+            return
+        usage = self.source_usage()
+        timestamp = time.time() if at is None else float(at)
+        if timestamp > usage.get(identifier, 0.0):
+            usage[identifier] = timestamp
+            self.runtime.store.kv_set(self.SOURCE_LAST_USED_KEY, usage)
+
     def catalog(self):
         current = self.runtime.store.kv_get('conversation.current', '')
+        usage = self.source_usage()
+        legacy = self.legacy_usage()
         return {'current': current, 'items': [{'id': source['id'], 'plugin_id': source['plugin_id'],
             'name': source['name'], 'trusted': self.is_trusted(source['id']),
             'tool_events': self.syncs_tool_events(source['id']),
+            'last_used_at': self.last_used_at(source['id'], usage=usage, legacy=legacy),
+            'fallback': self.is_fallback(source['id']), 'builtin': source.get('builtin') is True,
             'capabilities': list(source['handlers']), **self.status(source)}
             for source in self.sources.values()]}
 
+    def is_builtin(self, identifier):
+        source = self.sources.get(identifier)
+        return bool(source and source.get('builtin') is True)
+
+    def is_sink(self, identifier):
+        source = self.sources.get(identifier)
+        return bool(source and source.get('sink') is True)
+
     def is_trusted(self, identifier):
-        return isinstance(identifier, str) and identifier in self.sources and self.runtime.config.settings.conversation_source_trust.get(identifier) is True
+        return (isinstance(identifier, str) and identifier in self.sources
+                and (self.is_builtin(identifier)
+                     or self.runtime.config.settings.conversation_source_trust.get(identifier) is True))
 
     def syncs_tool_events(self, identifier):
-        return isinstance(identifier, str) and identifier in self.sources and self.runtime.config.settings.conversation_source_tool_events.get(identifier) is True
+        return (isinstance(identifier, str) and identifier in self.sources
+                and (self.is_builtin(identifier)
+                     or self.runtime.config.settings.conversation_source_tool_events.get(identifier) is True))
+
+    def is_fallback(self, identifier):
+        if not isinstance(identifier, str) or identifier not in self.sources:
+            return False
+        if self.is_builtin(identifier):
+            return True
+        configured = getattr(self.runtime.config.settings, 'conversation_source_fallback', {})
+        if isinstance(configured, dict) and identifier in configured and type(configured[identifier]) is bool:
+            return configured[identifier]
+        return self.sources[identifier].get('fallback') is True
 
     def set_trust(self, identifier, trusted, *, requester='console', run_id=''):
         if not isinstance(identifier, str) or identifier not in self.sources or type(trusted) is not bool:
             raise ValueError('对话源或信任状态无效')
+        if self.is_builtin(identifier):
+            raise ValueError('内置会话源固定可信，不能修改')
         settings = self.runtime.config.settings
         values = {**settings.conversation_source_trust, identifier: trusted}
         self.runtime.control.configuration.save_managed(conversation_source_trust=values)
@@ -78,12 +204,26 @@ class Conversation:
         if (not isinstance(identifier, str) or identifier not in self.sources
                 or 'tool' not in self.sources[identifier]['handlers'] or type(enabled) is not bool):
             raise ValueError('对话源或工具调用同步设置无效')
+        if self.is_builtin(identifier):
+            raise ValueError('内置会话源固定同步工具调用，不能修改')
         settings = self.runtime.config.settings
         values = {**settings.conversation_source_tool_events, identifier: enabled}
         self.runtime.control.configuration.save_managed(conversation_source_tool_events=values)
         self.runtime.store.log('info', 'conversation', 'source.tool_events.changed', run_id=run_id,
             data={'source_id': identifier, 'tool_events': enabled, 'requester': requester})
         self.runtime.live.publish('conversation.tool_events', source_id=identifier, tool_events=enabled)
+
+    def set_fallback(self, identifier, fallback, *, requester='console', run_id=''):
+        if not isinstance(identifier, str) or identifier not in self.sources or type(fallback) is not bool:
+            raise ValueError('对话源或降级目标设置无效')
+        if self.is_builtin(identifier):
+            raise ValueError('内置会话源固定作为降级目标，不能修改')
+        settings = self.runtime.config.settings
+        values = {**getattr(settings, 'conversation_source_fallback', {}), identifier: fallback}
+        self.runtime.control.configuration.save_managed(conversation_source_fallback=values)
+        self.runtime.store.log('info', 'conversation', 'source.fallback.changed', run_id=run_id,
+            data={'source_id': identifier, 'fallback': fallback, 'requester': requester})
+        self.runtime.live.publish('conversation.fallback', source_id=identifier, fallback=fallback)
 
     def current_source(self):
         return self.runtime.store.kv_get('conversation.current', '')
@@ -131,8 +271,16 @@ class Conversation:
             store.kv_set(self.LAST_WAKE_SOURCE_KEY, new)
         elif stored is None and self.infer_last_wake_source() == old:
             store.kv_set(self.LAST_WAKE_SOURCE_KEY, new)
+        usage = self.source_usage()
+        migrated = usage.pop(old, None)
+        legacy = self.legacy_usage().get(old)
+        if legacy is not None and (migrated is None or legacy > migrated):
+            migrated = legacy
+        if migrated is not None:
+            usage[new] = max(usage.get(new, 0.0), migrated)
+            store.kv_set(self.SOURCE_LAST_USED_KEY, usage)
 
-    def select(self, identifier, *, restoring=False):
+    def select(self, identifier, *, restoring=False, touch=True):
         if not restoring and identifier not in self.sources:
             raise ValueError('对话源未声明')
         current=self.runtime.current_run
@@ -141,28 +289,36 @@ class Conversation:
             position.clear()
             position.update(source_id=identifier,context={})
         self.runtime.store.kv_set('conversation.current', identifier)
+        if touch:
+            self.touch_source(identifier)
         self.runtime.live.publish('conversation.source', current=identifier)
 
     def targets(self):
         current = self.current_source()
         return [current] if current else []
 
-    async def receive(self, owner, identifier, content, *, actor='', label='', uid=None, meta=None, wake_details=None, message_tail=None):
+    async def receive(self, owner, identifier, content, *, actor='', label='', uid=None, meta=None, wake_details=None, message_tail=None, temporary=False):
         key = owner + '.' + identifier
         if key not in self.sources:
             raise ValueError('对话源已卸载')
         if not isinstance(content, str) or not content.strip() or len(content) > 200000:
             raise ValueError('消息正文无效')
+        if type(temporary) is not bool:
+            raise ValueError('临时唤醒参数无效')
         # Replayed inbound packets must not move the current source again.
         uid = 'main-source:' + key + ':' + (uid or uuid.uuid4().hex)
         old = self.runtime.store.one('SELECT id,uid,kind,status FROM events WHERE uid=?', (uid,))
         if old:
             return old
+        event_meta = {**(meta or {}), 'conversation_source': key, 'source_trusted_at_receive': self.is_trusted(key), 'role': 'user'}
+        event_meta.pop('temporary_wake', None)
+        if temporary:
+            event_meta['temporary_wake'] = True
         return await self.runtime.emit('wake', owner, content, target='main', actor=actor, label=label,
-            uid=uid, priority=100, meta={**(meta or {}), 'conversation_source': key, 'source_trusted_at_receive': self.is_trusted(key), 'role': 'user'},
-            wake_details=wake_details, message_tail=message_tail, insertion=self.runtime.config.settings.conversation.wake_insertion)
+            uid=uid, priority=100, meta=event_meta, wake_details=wake_details, message_tail=message_tail,
+            insertion='queue' if temporary else self.runtime.config.settings.conversation.wake_insertion)
 
-    def publish(self, kind, *, response_id, run_id='', exclude=(), **data):
+    def publish(self, kind, *, response_id, run_id='', exclude=(), wait=False, **data):
         packet = {'type': kind, 'response_id': response_id, 'run_id': run_id, **data}
         current=self.runtime.current_run
         if '_reply_location' not in packet and current and current['id']==run_id and current.get('_reply_location') is not None:
@@ -170,20 +326,31 @@ class Conversation:
         exclusions = set(exclude) | set(packet.pop('_exclude', []))
         position = packet.get('_reply_location')
         targets = [position['source_id']] if position is not None else self.targets()
+        results = [] if wait else None
         for key in targets:
             source = self.sources.get(key)
             if not key or key in exclusions:
                 continue
             if not source:
                 self.record({'id': key, 'plugin_id': key.split('.')[0]}, packet, 'unavailable')
+                if wait:
+                    results.append('unavailable')
+                continue
+            if source.get('sink') is True:
+                if wait:
+                    results.append('sent')
                 continue
             if kind == 'tool' and not self.syncs_tool_events(key):
                 continue
             if kind not in source['handlers']:
                 self.record(source, packet, 'unsupported')
+                if wait:
+                    results.append('unsupported')
                 continue
             if not self.status(source)['available']:
                 self.record(source, packet, 'unavailable')
+                if wait:
+                    results.append('unavailable')
                 continue
             if source['queue'].full() and kind in PARTS:
                 # Keep final content ahead of transient process updates under backpressure.
@@ -193,17 +360,45 @@ class Conversation:
                     source['queue'].task_done()
                     if queued['type'] in PARTS:
                         retained.append(queued)
+                    else:
+                        self._finish_token(queued.pop('_result_token', None), 'failed')
                 for queued in retained:
                     source['queue'].put_nowait(queued)
             if source['queue'].full():
                 self.record(source, packet, 'failed', '对话源积压已满')
+                if wait:
+                    results.append('failed')
                 continue
-            source['queue'].put_nowait({**packet, '_exclude': list(exclusions)})
+            queued = {**packet, '_exclude': list(exclusions)}
+            if wait:
+                token = uuid.uuid4().hex
+                future = asyncio.get_running_loop().create_future()
+                self._pending_results[token] = future
+                queued['_result_token'] = token
+                results.append(future)
+            source['queue'].put_nowait(queued)
             if source['worker'] is None or source['worker'].done():
                 job = asyncio.create_task(self.worker(source))
                 source['worker'] = job
                 self.jobs.add(job)
                 job.add_done_callback(self.jobs.discard)
+        return results if wait else None
+
+    def _finish_token(self, token, status):
+        if not token:
+            return
+        future = self._pending_results.pop(token, None)
+        if future is not None and not future.done():
+            future.set_result(status)
+
+    def _abandon_queue(self, source, status='failed'):
+        while True:
+            try:
+                queued = source['queue'].get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            self._finish_token(queued.pop('_result_token', None), status)
+            source['queue'].task_done()
 
     def record(self, source, packet, status, error=''):
         # Stream/process successes remain transient; final parts have durable delivery records.
@@ -221,59 +416,80 @@ class Conversation:
     async def worker(self, source):
         while True:
             packet = await source['queue'].get()
-            if self.sources.get(source['id']) is not source:
-                source['queue'].task_done()
-                return
-            position = packet.get('_reply_location')
-            if position is not None and position['source_id'] != source['id']:
-                # Only a change within the originating wake can move its queued
-                # replies. A later wake gets its own reply position.
-                if packet['type'] in PARTS:
-                    self.publish(packet['type'], **{key: value for key, value in packet.items() if key != 'type'})
-                self.record(source, packet, 'superseded')
-                source['queue'].task_done()
-                continue
-            handler = source['handlers'].get(packet['type'])
-            if handler is None:
-                self.record(source, packet, 'unsupported')
-                source['queue'].task_done()
-                continue
-            if not self.status(source)['available']:
-                self.record(source, packet, 'unavailable')
-                source['queue'].task_done()
-                continue
-            from .reply_location import resolve
-            packet['reply_context']=resolve(position,source['id'])
-            delivery_id = uuid.uuid4().hex
-            durable = packet['type'] in PARTS
-            if durable:
-                self.runtime.store.execute("INSERT INTO deliveries(id,target,text,action,params,status,at) VALUES (?,?,?,?,?,'sending',?)",
-                    (delivery_id, source['id'], packet.get('text', ''), 'conversation.' + packet['type'], encode(packet), time.time()))
+            token = packet.pop('_result_token', None)
             try:
-                value = handler({**{key: value for key, value in packet.items() if not key.startswith('_')}, 'delivery_id': delivery_id,
-                    '_reply_context_resolver': lambda: resolve(position, source['id'])})
-                if inspect.isawaitable(value):
-                    await asyncio.wait_for(value, source['timeout'])
-                if durable:
-                    self.runtime.store.execute("UPDATE deliveries SET status='sent' WHERE id=?", (delivery_id,))
-            except BaseException as exc:
-                if durable:
-                    self.runtime.store.execute("UPDATE deliveries SET status='uncertain',error=? WHERE id=?", (type(exc).__name__, delivery_id))
-                else:
-                    self.record(source, packet, 'failed', type(exc).__name__)
-                if isinstance(exc, asyncio.CancelledError):
-                    raise
+                if self.sources.get(source['id']) is not source:
+                    self._abandon_queue(source, 'failed')
+                    self._finish_token(token, 'failed')
+                    return
+                await self._handle_packet(source, packet, token)
+            except asyncio.CancelledError:
+                self._finish_token(token, 'failed')
+                raise
+            except Exception as exc:
+                self.record(source, packet, 'failed', type(exc).__name__)
+                self._finish_token(token, 'failed')
             finally:
                 source['queue'].task_done()
+
+    async def _handle_packet(self, source, packet, token):
+        position = packet.get('_reply_location')
+        if position is not None and position['source_id'] != source['id']:
+            # Only a change within the originating wake can move its queued
+            # replies. A later wake gets its own reply position.
+            if packet['type'] in PARTS:
+                self.publish(packet['type'], **{key: value for key, value in packet.items() if key != 'type'})
+            self.record(source, packet, 'superseded')
+            self._finish_token(token, 'superseded')
+            return
+        handler = source['handlers'].get(packet['type'])
+        if handler is None:
+            self.record(source, packet, 'unsupported')
+            self._finish_token(token, 'unsupported')
+            return
+        if not self.status(source)['available']:
+            self.record(source, packet, 'unavailable')
+            self._finish_token(token, 'unavailable')
+            return
+        from .reply_location import resolve
+        if packet['type'] in PARTS:
+            self.touch_source(source['id'])
+        packet['reply_context']=resolve(position,source['id'])
+        delivery_id = uuid.uuid4().hex
+        durable = packet['type'] in PARTS
+        if durable:
+            self.runtime.store.execute("INSERT INTO deliveries(id,target,text,action,params,status,at) VALUES (?,?,?,?,?,'sending',?)",
+                (delivery_id, source['id'], packet.get('text', ''), 'conversation.' + packet['type'], encode(packet), time.time()))
+        try:
+            value = handler({**{key: value for key, value in packet.items() if not key.startswith('_')}, 'delivery_id': delivery_id,
+                '_reply_context_resolver': lambda: resolve(position, source['id'])})
+            if inspect.isawaitable(value):
+                await asyncio.wait_for(value, source['timeout'])
+            if durable:
+                self.runtime.store.execute("UPDATE deliveries SET status='sent' WHERE id=?", (delivery_id,))
+                self._invalid_sources.discard(source['id'])
+            self._finish_token(token, 'sent')
+        except BaseException as exc:
+            if durable:
+                self.runtime.store.execute("UPDATE deliveries SET status='uncertain',error=? WHERE id=?", (type(exc).__name__, delivery_id))
+                self._finish_token(token, 'uncertain')
+            else:
+                self.record(source, packet, 'failed', type(exc).__name__)
+                self._finish_token(token, 'failed')
+            if isinstance(exc, asyncio.CancelledError):
+                raise
 
     @staticmethod
     def output_route(invocation=None, *, run_id='', delivery_target='', send_to_source=None):
         if invocation is not None:
             return {'run_id': invocation.run_id, 'delivery_target': invocation.metadata.get('reply_target', ''),
                     'send_to_source': invocation.send_result_to_source if send_to_source is None else send_to_source,
-                    'position': invocation.metadata.get('_reply_location')}
+                    'position': invocation.metadata.get('_reply_location'),
+                    'fallback_disabled': (invocation.metadata.get('_manual_source_change') is True
+                        or isinstance(invocation.metadata.get('_temporary_wake'), dict))}
         return {'run_id': run_id, 'delivery_target': delivery_target,
-                'send_to_source': True if send_to_source is None else send_to_source, 'position': None}
+                'send_to_source': True if send_to_source is None else send_to_source, 'position': None,
+                'fallback_disabled': False}
 
     @staticmethod
     def ignored_text(part):
@@ -314,9 +530,121 @@ class Conversation:
         self.runtime.store.kv_set(self.TEXT_DELIVERY_KEY, {'text': text, 'at': now})
         return False
 
-    def deliver(self, parts, response_id, route, *, exclude=()):
+    def _publish_parts(self, parts, response_id, route, exclude, *, wait=False):
+        results = []
+        for index, part in enumerate(parts):
+            location = {'_reply_location': route['position']} if route['position'] is not None else {}
+            values = self.publish(part['type'], response_id=response_id, run_id=route['run_id'], exclude=exclude,
+                                  part_index=index, final=True, wait=wait, **location,
+                                  **{key: value for key, value in part.items() if key != 'type'})
+            if wait and values:
+                results.extend(values)
+        return results
+
+    async def _settle(self, results):
+        statuses = []
+        for value in results:
+            if isinstance(value, asyncio.Future):
+                try:
+                    statuses.append(await value)
+                except Exception:
+                    statuses.append('failed')
+            else:
+                statuses.append(value)
+        return statuses
+
+    def _delivery_round(self, route, response_id):
+        current = self.runtime.current_run
+        run_id = route.get('run_id') or ''
+        if isinstance(current, dict) and (not run_id or current.get('id') == run_id):
+            return current, None
+        return None, run_id or ('response:' + response_id)
+
+    def first_delivery_pending(self, route, response_id):
+        current, key = self._delivery_round(route, response_id)
+        if current is not None:
+            return not current.get('_first_delivery_attempted')
+        return key not in self._first_delivery_rounds
+
+    def mark_first_delivery(self, route, response_id):
+        current, key = self._delivery_round(route, response_id)
+        if current is not None:
+            current['_first_delivery_attempted'] = True
+            return
+        self._first_delivery_rounds[key] = True
+        while len(self._first_delivery_rounds) > 256:
+            self._first_delivery_rounds.pop(next(iter(self._first_delivery_rounds)))
+
+    def delivery_target(self, route):
+        position = route.get('position')
+        if position is not None:
+            return position.get('source_id', '')
+        targets = self.targets()
+        return targets[0] if targets else ''
+
+    def fallback_disabled(self, route):
+        if route.get('fallback_disabled') is True:
+            return True
+        current = self.runtime.current_run
+        return (isinstance(current, dict)
+                and (not route.get('run_id') or current.get('id') == route.get('run_id'))
+                and (current.get('_manual_source_change') is True or current.get('_temporary_wake') is True))
+
+    def fallback_candidates(self, attempted):
+        usage = self.source_usage()
+        legacy = self.legacy_usage()
+        candidates = [key for key in self.sources
+            if self.is_fallback(key) and key not in attempted and key not in self._invalid_sources]
+        def order(key):
+            value = self.last_used_at(key, usage=usage, legacy=legacy)
+            return (not self.is_builtin(key), value is not None, value if value is not None else 0.0)
+        candidates.sort(key=order, reverse=True)
+        return candidates
+
+    def switch_fallback_source(self, identifier, route):
+        self.select(identifier, restoring=not identifier)
+        position = route.get('position')
+        if position is not None:
+            position.clear()
+            position.update(source_id=identifier, context={})
+
+    async def fallback_delivery(self, parts, response_id, route, exclude, failed_source):
+        attempted = {failed_source} if failed_source else set()
+        for identifier in self.fallback_candidates(attempted):
+            source = self.sources.get(identifier)
+            if not source:
+                continue
+            if identifier in set(exclude):
+                continue
+            availability = self.status(source)
+            if not availability['available']:
+                self.runtime.store.log('info', 'conversation', 'source.fallback.skipped', run_id=route.get('run_id', ''),
+                    data={'source_id': identifier, 'reason': availability['reason']})
+                continue
+            self.switch_fallback_source(identifier, route)
+            self.runtime.store.log('warning', 'conversation', 'source.fallback.switched', run_id=route.get('run_id', ''),
+                data={'previous': failed_source, 'current': identifier})
+            results = self._publish_parts(parts, response_id, route, exclude, wait=True)
+            statuses = await self._settle(results)
+            if any(status == 'sent' for status in statuses):
+                return
+            if not statuses:
+                continue
+            attempted.add(identifier)
+            if any(status != 'unavailable' for status in statuses):
+                self._invalid_sources.add(identifier)
+            self.runtime.store.log('warning', 'conversation', 'source.fallback.failed', run_id=route.get('run_id', ''),
+                data={'source_id': identifier, 'statuses': statuses})
+            failed_source = identifier
+        self.switch_fallback_source('', route)
+        self.runtime.store.log('warning', 'conversation', 'source.fallback.exhausted', run_id=route.get('run_id', ''),
+            data={'previous': failed_source})
+
+    async def deliver(self, parts, response_id, route, *, exclude=()):
         """One delivery path for replies, explicit sends and framework notices."""
         if not route['send_to_source']:
+            return
+        if self.is_sink(route['delivery_target'] or self.delivery_target(route)):
             return
         settings = self.runtime.config.settings.conversation
         if settings.ignore_parenthesized_messages and any(
@@ -324,14 +652,26 @@ class Conversation:
             return
         if settings.ignore_similar_messages and self.ignore_similar_delivery(parts, settings):
             return
-        for index, part in enumerate(parts):
-            if route['delivery_target']:
+        if route['delivery_target']:
+            for index, part in enumerate(parts):
                 self.runtime.deliveries.enqueue_part(route['delivery_target'], part, 'response:' + response_id + ':' + str(index))
-            else:
-                location = {'_reply_location': route['position']} if route['position'] is not None else {}
-                self.publish(part['type'], response_id=response_id, run_id=route['run_id'], exclude=exclude,
-                             part_index=index, final=True, **location,
-                             **{key: value for key, value in part.items() if key != 'type'})
+            return
+        if not self.first_delivery_pending(route, response_id):
+            self._publish_parts(parts, response_id, route, exclude, wait=False)
+            return
+        failed_source = self.delivery_target(route)
+        results = self._publish_parts(parts, response_id, route, exclude, wait=True)
+        if not results:
+            return
+        self.mark_first_delivery(route, response_id)
+        statuses = await self._settle(results)
+        if any(status == 'sent' for status in statuses):
+            return
+        if failed_source and failed_source in self.sources:
+            self._invalid_sources.add(failed_source)
+        if self.fallback_disabled(route):
+            return
+        await self.fallback_delivery(parts, response_id, route, exclude, failed_source)
 
     def persona_meta(self, invocation):
         if invocation is None:
@@ -362,7 +702,7 @@ class Conversation:
                   'run_id': route['run_id'], 'response_id': response_id,
                   'delivery_target': route['delivery_target'], 'send_result_to_source': route['send_to_source'],
                   **self.persona_meta(invocation)})
-        self.deliver([{'type': 'text', 'text': text}], response_id, route)
+        await self.deliver([{'type': 'text', 'text': text}], response_id, route)
         return row
 
     async def respond(self, parts, *, run_id='', response_id=None, exclude=(), delivery_target='', send_to_source=None, invocation=None):
@@ -389,7 +729,7 @@ class Conversation:
             meta={'role': 'assistant', 'run_id': route['run_id'], 'response_id': response_id, 'parts': parts,
                   'delivery_target': route['delivery_target'], 'send_result_to_source': route['send_to_source'],
                   **self.persona_meta(invocation)})
-        self.deliver(parts, response_id, route, exclude=exclude)
+        await self.deliver(parts, response_id, route, exclude=exclude)
         return response_id
 
     def process(self, kind, *, publish_live=True, **data):
@@ -411,4 +751,10 @@ class Conversation:
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
+        for source in list(self.sources.values()):
+            self._abandon_queue(source, 'failed')
+        for future in list(self._pending_results.values()):
+            if not future.done():
+                future.set_result('failed')
+        self._pending_results.clear()
         self.sources.clear()

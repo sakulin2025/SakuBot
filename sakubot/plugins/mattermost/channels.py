@@ -17,14 +17,20 @@ class ChannelSources(ChannelManagement):
         wanted = {row['id'] for row in self.config.get('channels',[]) if row['mode']!='event'}
         if self.config.get('respond_all_direct'):
             wanted.update(key for key in self.dynamic_channels if self.channel_mode(key)!='event')
+        fallbacks = getattr(self, 'declared_channel_fallbacks', {})
         for channel in self.declared_channels - wanted:
             self.remove_conversation_source(self.source_id(channel))
-        for channel in wanted - self.declared_channels:
-            self.conversation_source(self.source_id(channel), 'Mattermost · ' + channel,
-                handlers={**{kind: partial(self.deliver, channel_id=channel) for kind in ('text', 'image', 'video', 'audio', 'file')},
-                    'tool': partial(self.tool_event, channel_id=channel)},
-                availability=self.availability, timeout=None)
+            fallbacks.pop(channel, None)
+        for channel in wanted:
+            fallback = self.channel_mode(channel) == 'manual'
+            if channel not in self.declared_channels or fallbacks.get(channel) != fallback:
+                self.conversation_source(self.source_id(channel), 'Mattermost · ' + channel,
+                    handlers={**{kind: partial(self.deliver, channel_id=channel) for kind in ('text', 'image', 'video', 'audio', 'file')},
+                        'tool': partial(self.tool_event, channel_id=channel)},
+                    availability=self.availability, timeout=None, fallback=fallback)
+                fallbacks[channel] = fallback
         self.declared_channels = wanted
+        self.declared_channel_fallbacks = fallbacks
 
     def cursor_for(self, channel):
         key = hashlib.sha256((self.config['base_url'].rstrip('/') + '\n' + self.bot_id + '\nchannel:' + channel).encode()).hexdigest()[:24]

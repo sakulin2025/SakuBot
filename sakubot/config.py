@@ -256,6 +256,7 @@ class Settings(BaseModel):
     conversation: ConversationSettings = Field(default_factory=ConversationSettings)
     conversation_source_trust: dict[str, bool] = Field(default_factory=dict)
     conversation_source_tool_events: dict[str, bool] = Field(default_factory=dict)
+    conversation_source_fallback: dict[str, bool] = Field(default_factory=dict)
     arrangement_schedule: ArrangementScheduleSettings | None = None
     web_search: WebSearchSettings = Field(default_factory=WebSearchSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
@@ -434,6 +435,7 @@ class Config:
         data["main_session"] = {"type": "main"}
         data.pop('conversation_source_trust')
         data.pop('conversation_source_tool_events')
+        data.pop('conversation_source_fallback')
         schedule = data['arrangement_schedule']
         data['arrangement_schedule'] = schedule['data'] if schedule else None
         data['web_search'] = self.settings.web_search.public()

@@ -44,6 +44,7 @@ class Extension(Reactions, Threads, ChannelSources, MattermostTools, Plugin):
         self.online = False
         self.error = '尚未连接'
         self.declared_channels = set()
+        self.declared_channel_fallbacks = {}
         self.channel_info = {}
         self.dynamic_channels = set()
         self.bot_id = ''

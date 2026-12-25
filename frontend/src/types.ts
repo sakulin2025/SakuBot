@@ -86,6 +86,13 @@ export interface ToolInfo {
   name: string
   description: string
 }
+export interface FunctionInfo extends ToolInfo {
+  source_label?: string
+  exposure: 'core' | 'deferred' | 'internal'
+  audience: 'main' | 'all'
+  parameters: Record<string, unknown>
+  available: boolean
+}
 export interface ArrangementFrequency {
   enabled: boolean
   interval_minutes: number

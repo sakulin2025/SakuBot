@@ -60,6 +60,8 @@ const visible = computed(() =>
   ),
 )
 const providerName = (id: string) => providers.value.find((item) => item.id === id)?.name || id
+const providerEnabled = (id: string) => providers.value.find((item) => item.id === id)?.enabled === true
+const modelEnabled = (model: ModelEntry) => model.enabled && providerEnabled(model.provider_id)
 const formatWindow = (window: number) => (window ? window.toLocaleString('en-US') : '未知')
 const draftProvider = computed(() => providers.value.find((provider) => provider.id === draft.provider_id))
 const voiceCapable = computed(() => draft.capabilities.tts || draft.capabilities.asr)
@@ -192,7 +194,7 @@ async function save() {
   }
 }
 async function toggle(model: ModelEntry) {
-  if (model.managed_by) return
+  if (model.managed_by || !providerEnabled(model.provider_id)) return
   saving.value = true
   try {
     await api('models', {
@@ -404,8 +406,8 @@ onMounted(async () => {
               <UiBadge v-if="model.managed_by" status="enabled" :label="`插件管理 · ${model.managed_by}`" />
               <SSwitch
                 v-else
-                :model-value="model.enabled"
-                :disabled="saving"
+                :model-value="modelEnabled(model)"
+                :disabled="saving || !providerEnabled(model.provider_id)"
                 :aria-label="model.name || model.model_id"
                 @change="toggle(model)"
               />

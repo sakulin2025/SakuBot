@@ -762,9 +762,10 @@ class Runtime:
                 await inv.instance.dispatch("started", {"run_id": run_id, "started_at": started_at, "invocation": inv})
                 profile = self.prepare_agent(inv)
                 persona = self.persona_chat_fields(profile)
+                from .wake_routing import activate, begin_temporary, restore_temporary
+                begin_temporary(self, event, inv)
                 messages = self.failed_requests.restore(event, inv)
                 if messages is None:
-                    from .wake_routing import activate
                     event = activate(self, event, inv)
                     inv.metadata['wake_events'][0] = copy.deepcopy(event)
                 self.conversation.process("run.started", run_id=run_id, event_id=event["id"], agent_id="main",
@@ -815,6 +816,8 @@ class Runtime:
             finally:
                 finished_at = time.time()
                 self.store.execute('UPDATE runs SET finished=? WHERE id=?', (finished_at, run_id))
+                from .wake_routing import restore_temporary
+                restore_temporary(self, inv)
                 self.current_run = None
                 self.main_activity.finish(run_id, status, finished_at)
                 await inv.instance.dispatch('finished', {

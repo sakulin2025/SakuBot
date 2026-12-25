@@ -258,14 +258,14 @@ class Plugin:
         finally:
             self.runtime.agents.remove_fork(identifier)
 
-    def conversation_source(self, identifier, name, *, handlers=None, availability=None, timeout=30):
-        return self.runtime.conversation.declare(self.id, identifier, name, handlers or {}, availability, timeout)
+    def conversation_source(self, identifier, name, *, handlers=None, availability=None, timeout=30, fallback=False):
+        return self.runtime.conversation.declare(self.id, identifier, name, handlers or {}, availability, timeout, fallback=fallback)
 
     def remove_conversation_source(self, identifier):
         self.runtime.conversation.remove(self.id, identifier)
 
-    async def receive_main(self, identifier, content, **kwargs):
-        return await self.runtime.conversation.receive(self.id, identifier, content, **kwargs)
+    async def receive_main(self, identifier, content, *, temporary=False, **kwargs):
+        return await self.runtime.conversation.receive(self.id, identifier, content, temporary=temporary, **kwargs)
 
     async def respond_main(self, parts, *, invocation=None, response_id=None, send_to_source=None):
         if invocation and invocation.origin != 'script':

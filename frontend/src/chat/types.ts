@@ -1,6 +1,7 @@
 export interface Message {
   id: number
   uid: string
+  client_id?: string
   at: number
   source: string
   label: string

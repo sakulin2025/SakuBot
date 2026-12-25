@@ -44,9 +44,11 @@ class MainSources:
             self.remove_conversation_source(self.source_identifier(target))
         for target in targets - self.declared_main_targets:
             kind, number = target.split(':', 1)
-            self.conversation_source(self.source_identifier(target), 'QQ · ' + ('群组 ' if kind == 'group' else '私聊 ') + number,
+            name = 'QQ · ' + ('群组 ' if kind == 'group' else '私聊 ') + number
+            self.conversation_source(self.source_identifier(target), name,
                 handlers={**{kind: partial(self.main_response, target=target) for kind in ('text', 'image', 'video', 'file', 'audio')},
-                    'tool': partial(self.main_tool_event, target=target)}, availability=self.availability, timeout=None)
+                    'tool': partial(self.main_tool_event, target=target)}, availability=self.availability, timeout=None,
+                fallback=kind == 'private')
         self.declared_main_targets = targets
         # Old owner routing remains valid after its source ID changes.
         target = 'private:' + self.settings.owner_id

@@ -590,7 +590,7 @@ QQ 已采用此接口，断线时从全部 Agent 的工具列表撤下。QQ 不�
 
 ## 主对话源
 
-主对话仍只有一份上下文，网页始终同步。插件可以声明多个主对话源；普通消息订阅不会自动成为主对话输入。对话源卸载时由框架撤销声明并取消其投递任务。当前选择仍被保留，不会自动改选其他源。
+主对话仍只有一份上下文，网页始终同步。插件可以声明多个主对话源；普通消息订阅不会自动成为主对话输入。对话源卸载时由框架撤销声明并取消其投递任务。当前选择仍被保留，卸载本身不会自动改选其他源。
 
 ```python
 from sakubot.plugin import Plugin
@@ -626,6 +626,14 @@ class Extension(Plugin):
 
 声明 ID 为 `<plugin_id>.<identifier>`。`receive_main()` 会以 `wake` 进入主对话，UID 在该源内去重。只应将用户希望交给主 Agent 的输入送入此接口；普通群消息由平台插件自行处理。来源下线不会阻止网页发言或主 Agent 运行。可在运行时调用 `remove_conversation_source(identifier)` 撤销本插件的单个源，重新声明即可恢复。
 
+`receive_main(..., temporary=True)` 声明仅本次的临时唤醒：事件强制排入队列且不参与其他运行的唤醒吸收；激活后切到该源，本轮全程禁用自动降级。运行完成、失败或中断后静默恢复原响应源与 `last_wake_source` 基线，不产生恢复提醒，也不刷新原源的 `last_used_at`；原源已卸载时恢复为空源。若期间 Agent 通过 `message_select_source` 手动更换了响应源，则保留手动选择和本轮回复位置，但仍恢复原 `last_wake_source` 基线。
+
+框架内置固定空壳源 `messaging.web`（显示名“网页”），由必载系统能力 `sakubot/system/messaging/__init__.py` 在 `setup()` 中声明。它始终可用、固定可信、固定同步工具事件、固定作为自动降级目标且排在所有普通降级候选之后；信任、工具同步和降级开关接口均拒绝修改它，普通插件声明接口也不能声明空壳/内置源、伪造或覆盖它，或移除它。该源不排队、不调用外部处理器、不写投递记录、不更新相似消息基线、不标记失效或触发自动降级：`publish()` 对最终内容块返回 `sent` 且实际为空操作，`deliver()` 以它为目标时直接返回。网页 `POST /api/chat` 通过 `messaging.web` 发起 `temporary=True` 临时唤醒，使网页自动输出、`message_send` 和工具过程都留在本地网页历史而不会落到此前的外部响应源；该内置网页临时唤醒不注入主会话源变更提醒。网页消息在消息接口顶层暴露稳定的 `client_id`（新消息来自事件 `meta.client_id`，旧 `web-chat:` 历史由服务端兼容提取），网页视图仅按它与本地乐观气泡对账、发送去重也不再依赖事件 UID 的来源前缀格式。
+
+`conversation.catalog()` / `message_sources` 的每个源返回 `last_used_at`（Unix 秒，无记录时为 `null`），表示该源最近一次被选为响应源、激活主唤醒或实际投递最终内容块的时间，持久化在 `conversation.source_last_used`。旧数据从最近一次已激活主唤醒及成功投递推断；Mattermost 与 QQ 源 ID 迁移时同步映射该时间，管理端来源表显示该值。
+
+`conversation.catalog()` / `message_sources` 的每个源还返回 `available`、`reason` 和 `fallback`：`available=false` 表示源当前不可用；`fallback=true` 表示该源可作为本轮首次投递失败后的自动降级目标。降级目标设置优先级为管理端显式设置（`conversation_source_fallback`，持久化且不出现在公开配置）> 插件声明默认值 `conversation_source(..., fallback=...)` > `false`。QQ 仅 `private` 主会话源默认启用降级，Mattermost 仅 `mode="manual"` 主会话源默认启用，其余默认关闭。管理端来源表显示可用性、最近使用和降级目标开关。
+
 运行设置 → 主对话：
 
 - 智能：源收到新输入时立即持久化切换当前响应源。不等任务结束；排队任务、正在执行的后续输出、定时任务、网页发言都使用当前源。重复输入不会再次切换。首次尚未选择来源时，仅网页接收。
@@ -633,7 +641,7 @@ class Extension(Plugin):
 - 网页：两种模式下均同步，不参与响应源切换，也不受勾选影响。
 - 工具调用过程：按来源单独配置（`conversation_source_tool_events`），已声明来源默认关闭；仅控制源的 `tool` 接口，不支持 `tool` 的源不显示开关，网页过程面板始终保留。
 
-切换不撤回已发送内容；已经开始的网络请求也不能转向。尚未发出的最终消息在智能模式下会转向当前源，旧源积压的流式片段和过程事件丢弃。源不可用或缺少接口时不补发、不自动切换来源。
+切换不撤回已发送内容；已经开始的网络请求也不能转向。尚未发出的最终消息在智能模式下会转向当前源，旧源积压的流式片段和过程事件丢弃。后续投递中源不可用或缺少接口时不补发、不自动切换来源；本轮首次实际投递的自动降级规则见下文。
 
 所有处理器接收一个字典，公共字段是 `type`、`response_id`、`run_id`、`delivery_id`。处理器可以同步或异步，异步投递超时 30 秒，每个源串行，各源并行。请使用 `async def` 进行网络 IO，避免阻塞框架。
 
@@ -653,7 +661,9 @@ class Extension(Plugin):
 
 主会话输出统一通过 Conversation.deliver：Agent 最终回复和 message_send 先由 respond 保存正文；供应商重试／失败和常规阈值压缩提醒由 notify 保存通知，默认 exclude_context=true。两者共用发送开关、显式回复目标、源内回复位置、消息能力和投递记录，网页总是保留。开启 `conversation.ignore_parenthesized_messages` 后，任一 text 内容块修剪后若被一对匹配的 `()` 或 `（）` 完整包裹且内部不含括号，则整次 deliver 直接忽略，包括 `（睡着了）` 等提示文字，也不产生投递记录；网页记录仍在。开启 `conversation.ignore_similar_messages` 后，完全由 text 块组成的投递会与 kv `conversation.last_text_delivery` 中保存的上一次已接受文字投递比较，使用 SequenceMatcher 相似度百分比；距离不超过 `similar_message_window_seconds`（默认 60 秒）且达到 `similar_message_threshold`（默认 80%，范围 1–100）时整次 deliver 跳过且不产生投递记录，网页记录仍在。非文字投递会清空相邻基线；只有放行的文字投递才更新文本和时间。框架通知使用 notify(text, source=..., invocation=inv, response_id=...)，不要直接 publish('text') 绕过路由；未绑定 Invocation 的全局通知跟随当前主会话源。流式与工具事件仍通过 process，并按源支持的接口发送。手动与闲时压缩仅向网页发布状态，不向源发送提醒或维护过程事件。
 
-管理接口：`GET /api/conversation-sources` 返回动态声明、能力、可用性、持久化当前源及每源的 `trusted`、`tool_events`；`PUT /api/conversation-sources/trust` 接收 `{"source_id":"example.owner","trusted":true}`；`PUT /api/conversation-sources/tool-events` 接收 `{"source_id":"example.owner","tool_events":true}` 且仅对声明了 `tool` 的源生效；`PUT /api/conversation-sources/current` 接收 `{"id":"example.owner"}` 可手动选择；`PATCH /api/config` 的 `conversation` 分区保存 `conversation={mode,targets,ignore_parenthesized_messages,ignore_similar_messages,similar_message_threshold,similar_message_window_seconds}`，即时生效且不重启 Agent。
+本轮自动降级只发生在该轮第一次实际向主会话源投递最终内容块时；`send_to_source=false`、固定 `delivery_target`（如脚本 `reply_target`）以及被括号或相似消息规则整次过滤的投递不参与判定，也不消耗首次。临时唤醒整个运行期间禁用自动降级。若 Agent 在该轮首次实际投递前通过 `message_select_source` 手动更换了响应源，本轮不进行自动降级，也不清空手动选择的源和回复位置（投递失败仍按源失效规则记录）。多内容块投递只要至少一个块成功即视为首次投递成功，本轮之后失败不切换；全部块失败时按降级目标重投整组内容块。降级候选为本轮尚未尝试且进程内未失效的 `fallback` 源，按 `last_used_at` 从新到旧排序，无记录排最后，同值保持声明顺序。`available=false` 的候选直接跳过且不标记失效。首个失败源及失败的降级候选记入进程内失效集合（不持久化）；失效不阻止正常唤醒、`message_select_source` 或管理端手动选择，该源下一次成功投递时清除失效。全部候选均不可用、跳过或失败后，当前响应源置为空 `""` 并清空本轮回复位置，不向 Agent 抛错；自动降级切源不产生主会话源变更提醒，也不更新 `last_wake_source`。
+
+管理接口：`GET /api/conversation-sources` 返回动态声明、能力、`available`/`reason`、`last_used_at`、降级目标 `fallback`、持久化当前源及每源的 `trusted`、`tool_events`；`PUT /api/conversation-sources/trust` 接收 `{"source_id":"example.owner","trusted":true}`；`PUT /api/conversation-sources/tool-events` 接收 `{"source_id":"example.owner","tool_events":true}` 且仅对声明了 `tool` 的源生效；`PUT /api/conversation-sources/fallback` 接收 `{"source_id":"example.owner","fallback":true}`；`PUT /api/conversation-sources/current` 接收 `{"id":"example.owner"}` 可手动选择；`PATCH /api/config` 的 `conversation` 分区保存 `conversation={mode,targets,ignore_parenthesized_messages,ignore_similar_messages,similar_message_threshold,similar_message_window_seconds}`，即时生效且不重启 Agent。
 
 ## 自管理人格与运行时 Agent 声明
 
@@ -855,7 +865,7 @@ QQ 的 `main_sessions` 为 `{type: "group" | "private", number: "数字号码"}`
 
 主对话自动响应仅跟随当前源，不再支持广播。消息进入接收队列时不切换响应源；框架开始处理该唤醒或在安全点认领消息时，才激活其 `conversation_source`。网页、定时任务等没有声明对话源的唤醒保留当前响应源。来源被卸载时不自动切到其他源。
 
-运行设置支持 `queue`、`next_boundary`、`same_source_boundary`。最后一种只用于主智能体：新消息先留在当前运行的候选队列，安全点须与当时正在处理的会话源相同才可吸收，异源保持排队。吸收按待处理消息到达顺序取连续前缀，不跳过排队消息或异源边界去抽取后面的同源消息。不同 QQ 群/私聊、Mattermost 频道和网页分别视为不同源。`next_boundary` 仍可接受其他来源，但一次吸收批次只包含相邻的同源消息，消息正文也不跨源合并。
+运行设置支持 `queue`、`next_boundary`、`same_source_boundary`。最后一种只用于主智能体：新消息先留在当前运行的候选队列，安全点须与当时正在处理的会话源相同才可吸收，异源保持排队。吸收按待处理消息到达顺序取连续前缀，不跳过排队消息或异源边界去抽取后面的同源消息。不同 QQ 群/私聊、Mattermost 频道和网页分别视为不同源。`next_boundary` 仍可接受其他来源，但一次吸收批次只包含相邻的同源消息，消息正文也不跨源合并。临时唤醒事件始终排队，不会被普通运行吸收，临时运行也不吸收其他待处理唤醒。
 
 `conversation.source_change_enabled` 控制源变更提醒，默认关闭；`source_change_mode` 为 `context`（默认）或 `temporary`；`source_change_template` 为 Jinja 模板。除本轮环境变量外，提供 `previous_source.id/name/available` 与 `current_source.id/name/available`。提醒以上一次实际主唤醒所在的会话源为基准，而不是当前持久化响应源：上次唤醒在 A，后台或副作用临时把响应源改到 B（未唤醒）后再由 A 唤醒，不提醒，但响应路由仍切回 A；随后由 B 唤醒则提醒，`previous_source` 为 A。即使实际路由此前已被改到 B，只要 B 与上次唤醒源不同，仍会生成提醒。显式 `message_select_source` 沿用同一提醒判断，但不更新「上一次唤醒源」；仅在实际主唤醒激活且来源有效时更新该状态，网页唤醒、后台事件和工具切源不更新。缺少该状态的旧数据从最近已激活的主唤醒推断，无法推断时回退当前响应源；Mattermost 与 QQ 旧源 ID 迁移时同步映射该状态。只在上次唤醒源与本次源不同时渲染，不另建 wake、不自动发送通知；上下文模式持久保留，临时模式仅本轮有效。提醒不会改变本轮 `send_result_to_source`。
 
