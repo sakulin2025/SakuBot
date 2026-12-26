@@ -1,6 +1,6 @@
 ---
 name: system-control
-description: 管理 SakuBot、动态加载或重载插件、开发和发布第三方插件，以及安排重启后继续任务。
+description: 管理 SakuBot、动态加载或重载插件、导入导出插件包、从 Git 安装或手动更新第三方插件、开发和发布第三方插件，以及安排重启后继续任务。
 # generated skill entries
 functions: {"plugin_project": {"backend": "plugin_project", "timeout": 120}, "system_config": {"backend": "system_config", "timeout": 120}, "system_operations": {"backend": "system_operations", "timeout": 120}, "system_plugins": {"backend": "system_plugins", "timeout": 120}, "system_restart": {"backend": "system_restart", "timeout": 120}, "system_startup_wake": {"backend": "system_startup_wake", "timeout": 120}, "system_status": {"backend": "system_status", "timeout": 120}}
 # end generated skill entries
@@ -22,7 +22,16 @@ functions: {"plugin_project": {"backend": "plugin_project", "timeout": 120}, "sy
 
 变更通过框架持久化队列执行，返回 operation_id 只代表已接收，不代表成功。主智能体提交的变更在本轮结束且记录保存后执行，不能在当前轮循环等待。操作结束后会自动唤醒主智能体回报操作 ID 与状态，再用 system_operations 查询结果和日志。停用系统管理会取消尚未执行的 Agent 管理请求，当前正在执行的操作仍会收尾。
 
-插件扫描只发现程序，不会执行；明确指定 enable 才启用。重载会清理插件的工具、页面、触发源和声明的智能体。默认等目标插件任务完成，force=true 会中断任务，须有明确理由。基础能力不能单独停用或重载，需要时安排系统重启。
+插件扫描只发现程序，不会执行；明确指定 enable 才启用。重载会清理插件的工具、页面、触发源和声明的智能体。默认等目标插件任务完成，force=true 会中断任务，须有明确理由。基础能力不能单独停用或重载，需要时安排系统重启。`list`、`scan` 和 `git_check` 是即时读取，不进入队列；其余动作会排队执行。
+
+## 插件包与 Git 安装/更新
+
+- 导入使用 `action=import`，`path` 为 ZIP 插件包的容器内路径，例如上传文件路径或导出产物的 `/data/workspace/artifacts/...zip`；默认不启用也不导入配置数据，`include_data=true` 才恢复包内数据。同名插件存在时拒绝覆盖。
+- 导出使用 `action=export` 和 `id`，结果在 `/data/workspace/artifacts/plugin-<id>-<operation>.zip`；默认只含程序，`include_data=true` 才包含配置与业务数据，可能含密钥，只在用户要求时导出并按指定目标交付。
+- Git 安装使用 `action=git_install`，支持 `url`、`ref`、`subdir`、`enable`。默认不启用；`url` 不能内嵌账号或令牌；`ref` 留空时在安装时解析并固定默认分支，后续检查和更新不重新解析远程 HEAD；`subdir` 留空时使用根目录或自动识别唯一子包，多包必须指定。
+- Git 安装与更新只接受包含 `plugin.json` 和 `__init__.py` 的包目录，先在暂存目录克隆、校验语法/清单/依赖/`requires.sakubot` 兼容范围与符号链接，再发布程序或替换旧版。页面源码会在暂存目录用当前镜像内置 SDK 构建；不执行 `npm install`、插件安装脚本或自动安装依赖，缺少依赖或构建失败会拒绝并保持旧版。
+- 更新前可先调用 `action=git_check` 同步只读检查，返回远程 commit 差异、SDK 页面重建需求（`sdk_changed`/`page_rebuild_required`）和本地改动状态；它不会自动更新。确认后使用 `action=git_update` 和 `id` 排队更新，只使用已记录来源，不能原地更换仓库或分支，需要更换时先删除再重装。
+- 更新在暂存目录完成拉取、校验和页面重建后才等待插件空闲并替换，失败恢复旧程序、来源记录和原启用状态。默认保留 `plugin_data`、KV 业务数据和启用状态；依赖声明变化时结果会标记 `restart_recommended`，应按提示安排重启。`list` 返回的 `source` 是脱敏 Git 来源；删除插件或从开发项目发布会清除来源绑定。
 
 ## 开发与发布
 

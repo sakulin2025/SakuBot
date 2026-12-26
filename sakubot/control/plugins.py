@@ -1,33 +1,20 @@
 """Plugin lifecycle transactions without HTTP or Agent-specific dependencies."""
 import asyncio
-import hashlib
+import copy
 import json
+import os
 import shutil
+import tempfile
+import time
+import uuid
 from pathlib import Path
 
+from .. import plugin_git
 from ..components import canonical, required
-from ..plugin_packages import export_package, import_package, program_path
-
-
-def tree_version(path):
-    if not path.exists():
-        raise ValueError('插件程序不存在')
-    digest = hashlib.sha256()
-    total = 0
-    files = [path] if path.is_file() else sorted(path.rglob('*'))
-    for file in files:
-        if file.is_symlink():
-            raise ValueError('插件程序不能包含符号链接')
-        if not file.is_file() or any(part in ('__pycache__', '.git', 'node_modules') for part in file.relative_to(path.parent if path.is_file() else path).parts):
-            continue
-        digest.update(str(file.relative_to(path.parent if path.is_file() else path)).encode())
-        total += file.stat().st_size
-        if total > 150 * 1024 * 1024:
-            raise ValueError('插件程序超过 150 MiB')
-        with file.open('rb') as source:
-            while chunk := source.read(512 * 1024):
-                digest.update(chunk)
-    return digest.hexdigest()
+from ..plugin_git import (clone_ref, load_sources, page_rebuild_required, prepare_program, public_source,
+                          public_url, remote_commit, resolve_remote_ref, save_sources,
+                          validate_ref, validate_subdir, validate_url)
+from ..plugin_packages import export_package, import_package, program_path, tree_version
 
 
 class Plugins:
@@ -142,6 +129,10 @@ class Plugins:
                 program.unlink()
                 program.with_suffix('.json').unlink(missing_ok=True)
             store = self.runtime.store
+            sources = load_sources(store)
+            if identifier in sources:
+                sources.pop(identifier, None)
+                save_sources(store, sources)
             preinstalled = store.kv_get('preinstalled:state', {})
             if identifier in preinstalled.get('ids', []):
                 preinstalled['ids'].remove(identifier)
@@ -158,6 +149,263 @@ class Plugins:
             self.runtime.registry.errors.pop(identifier, None)
             store.log('warning', identifier, 'plugin.deleted', data={'purge': purge})
             return {'deleted': identifier, 'data_removed': purge}
+
+    def _git_log(self, operation_id):
+        if not operation_id:
+            return None
+        return lambda message: self.control.operations.log(operation_id, message)
+
+    @staticmethod
+    def _requirements_text(path):
+        file = path / 'requirements.txt'
+        if not file.is_file() or file.is_symlink():
+            return ''
+        try:
+            lines = file.read_text(encoding='utf-8-sig').splitlines()
+        except (OSError, UnicodeError):
+            return ''
+        return '\n'.join(line.strip() for line in lines if line.strip() and not line.strip().startswith('#'))
+
+    async def install_git(self, url, ref='', subdir='', enable=False, operation_id=''):
+        if type(enable) is not bool:
+            raise ValueError('插件启用状态无效')
+        url = validate_url(url)
+        ref = validate_ref(ref)
+        subdir = validate_subdir(subdir)
+        async with self.control.lock:
+            root = self.runtime.config.root
+            staging_root = root / 'temp'
+            staging_root.mkdir(parents=True, exist_ok=True)
+            log = self._git_log(operation_id)
+            with tempfile.TemporaryDirectory(dir=staging_root, prefix='plugin-git-') as tmp:
+                stage = Path(tmp)
+                resolved = await resolve_remote_ref(url, ref)
+                commit = await clone_ref(url, resolved, stage / 'repo', log=log)
+                prepared = await prepare_program(stage / 'repo', subdir, stage / 'program', log=log)
+                name = prepared['name']
+                destination = root / 'plugins' / name
+                single = destination.with_suffix('.py')
+                if destination.exists() or destination.is_symlink() or single.exists() or single.is_symlink():
+                    raise ValueError('同名插件已存在')
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(stage / 'program', destination)
+                now = time.time()
+                resolved_subdir = prepared['subdir']
+                record = {
+                    'url': url, 'ref': resolved['ref'], 'ref_kind': resolved['ref_kind'],
+                    'subdir': resolved_subdir, 'commit': commit,
+                    'installed_at': now, 'updated_at': now,
+                    'program_hash': prepared['program_hash'], 'page': prepared['page'],
+                }
+                store = self.runtime.store
+                sources = load_sources(store)
+                try:
+                    sources[name] = record
+                    save_sources(store, sources)
+                    if enable:
+                        await self._toggle(name, True)
+                except BaseException:
+                    if enable:
+                        try:
+                            await self.runtime.registry.disable(name)
+                        except Exception:
+                            pass
+                    sources.pop(name, None)
+                    try:
+                        save_sources(store, sources)
+                    except Exception:
+                        pass
+                    if destination.is_dir() and not destination.is_symlink():
+                        shutil.rmtree(destination, ignore_errors=True)
+                    elif destination.exists() or destination.is_symlink():
+                        destination.unlink(missing_ok=True)
+                    raise
+                self.runtime.registry.errors.pop(name, None)
+                self.runtime.registry.revision = uuid.uuid4().hex
+                store.log('info', name, 'plugin.git.installed', data={
+                    'url': public_url(url), 'ref': resolved['ref'], 'ref_kind': resolved['ref_kind'],
+                    'subdir': resolved_subdir, 'commit': commit, 'enabled': enable,
+                })
+                return {
+                    'name': name, 'commit': commit, 'ref': resolved['ref'],
+                    'ref_kind': resolved['ref_kind'], 'subdir': resolved_subdir,
+                    'enabled': enable, 'installed': True, 'source': public_source(record),
+                }
+
+    async def check_git(self, identifier):
+        store = self.runtime.store
+        record = load_sources(store).get(identifier)
+        if not isinstance(record, dict):
+            raise ValueError('该插件不是通过 Git 安装的')
+        target = await remote_commit(record)
+        current_sdk = plugin_git.sdk_version()
+        page = record.get('page') if isinstance(record.get('page'), dict) else {}
+        sdk_changed = page_rebuild_required(record, current_sdk)
+        try:
+            program = program_path(self.runtime.config.root, identifier)
+            local_modified = tree_version(program) != record.get('program_hash', '')
+        except (OSError, ValueError):
+            local_modified = True
+        return {
+            'name': identifier,
+            'source': public_source(record),
+            'url': public_url(record.get('url', '')),
+            'ref': record.get('ref', ''),
+            'ref_kind': record.get('ref_kind', 'branch'),
+            'subdir': record.get('subdir', ''),
+            'commit': record.get('commit', ''),
+            'remote_commit': target,
+            'update_available': target != record.get('commit', ''),
+            'sdk_changed': sdk_changed,
+            'page_rebuild_required': sdk_changed,
+            'page_mode': page.get('mode', 'none'),
+            'sdk_version': page.get('sdk_version', ''),
+            'current_sdk_version': current_sdk,
+            'local_modified': local_modified,
+            'checked_at': time.time(),
+        }
+
+    async def update_git(self, identifier, *, force=False, operation_id=''):
+        async with self.control.lock:
+            store = self.runtime.store
+            root = self.runtime.config.root
+            sources = load_sources(store)
+            record = sources.get(identifier)
+            if not isinstance(record, dict):
+                raise ValueError('该插件不是通过 Git 安装的')
+            old_program = program_path(root, identifier)
+            if not old_program.is_dir() or old_program.is_symlink():
+                raise ValueError('Git 安装的插件程序目录无效')
+            url = validate_url(record.get('url'))
+            ref = validate_ref(record.get('ref'))
+            subdir = validate_subdir(record.get('subdir', ''))
+            kind = record.get('ref_kind') or 'branch'
+            if kind not in ('branch', 'tag', 'commit'):
+                raise ValueError('Git 来源类型无效')
+            ref_info = {'ref': ref, 'ref_kind': kind, 'commit': record.get('commit', '')}
+            target = await remote_commit(record)
+            sdk_changed = page_rebuild_required(record, plugin_git.sdk_version())
+            was_loaded = self.runtime.registry.loaded(identifier)
+            try:
+                current_hash = tree_version(old_program)
+            except (OSError, ValueError):
+                current_hash = ''
+            local_modified = current_hash != record.get('program_hash', '')
+            if target == record.get('commit') and not sdk_changed and not local_modified:
+                return {
+                    'name': identifier, 'updated': False, 'commit': record.get('commit', ''),
+                    'enabled': was_loaded, 'message': '已是最新版本',
+                    'source': public_source(record),
+                }
+            staging_root = root / 'temp'
+            staging_root.mkdir(parents=True, exist_ok=True)
+            log = self._git_log(operation_id)
+            old_requirements = self._requirements_text(old_program)
+            with tempfile.TemporaryDirectory(dir=staging_root, prefix='plugin-git-update-') as tmp:
+                stage = Path(tmp)
+                commit = await clone_ref(url, ref_info, stage / 'repo', log=log)
+                prepared = await prepare_program(
+                    stage / 'repo', subdir, stage / 'program', expected_name=identifier, log=log)
+                new_hash = prepared['program_hash']
+                if commit == record.get('commit') and new_hash == record.get('program_hash', '') and not sdk_changed and not local_modified:
+                    return {
+                        'name': identifier, 'updated': False, 'commit': record.get('commit', ''),
+                        'enabled': was_loaded, 'message': '已是最新版本',
+                        'source': public_source(record),
+                    }
+                new_requirements = self._requirements_text(stage / 'program')
+                dependencies_changed = old_requirements != new_requirements
+                await self.idle(identifier, force)
+                previous_revision = self.control.projects.save_revision(identifier, old_program)
+                previous_record = copy.deepcopy(record)
+                plugins_root = root / 'plugins'
+                plugins_root.mkdir(parents=True, exist_ok=True)
+                publish_stage = plugins_root / ('.publish-' + uuid.uuid4().hex)
+                os.rename(stage / 'program', publish_stage)
+                old_backup = plugins_root / ('.previous-' + uuid.uuid4().hex)
+                now = time.time()
+                new_record = {
+                    **record, 'url': url, 'ref': ref, 'ref_kind': kind,
+                    'subdir': prepared['subdir'], 'commit': commit, 'updated_at': now,
+                    'installed_at': record.get('installed_at', now),
+                    'program_hash': new_hash, 'page': prepared['page'],
+                }
+                backup_moved = swapped = False
+                try:
+                    await self.runtime.registry.disable(identifier)
+                    os.rename(old_program, old_backup)
+                    backup_moved = True
+                    try:
+                        os.rename(publish_stage, old_program)
+                        swapped = True
+                    except BaseException:
+                        os.rename(old_backup, old_program)
+                        backup_moved = False
+                        raise
+                    current_sources = load_sources(store)
+                    current_sources[identifier] = new_record
+                    save_sources(store, current_sources)
+                    if was_loaded:
+                        await self._toggle(identifier, True, force=force)
+                except BaseException as exc:
+                    try:
+                        await self.runtime.registry.disable(identifier)
+                    except Exception:
+                        pass
+                    try:
+                        if swapped and (old_program.exists() or old_program.is_symlink()):
+                            if old_program.is_dir() and not old_program.is_symlink():
+                                shutil.rmtree(old_program)
+                            else:
+                                old_program.unlink(missing_ok=True)
+                        if backup_moved and (old_backup.exists() or old_backup.is_symlink()):
+                            os.rename(old_backup, old_program)
+                        elif not old_program.exists() and previous_revision:
+                            self.control.projects.restore(identifier, previous_revision)
+                    except Exception as rollback_error:
+                        store.log('error', identifier, 'plugin.git.rollback_failed', data={
+                            'error': type(rollback_error).__name__})
+                    if publish_stage.exists() or publish_stage.is_symlink():
+                        if publish_stage.is_dir() and not publish_stage.is_symlink():
+                            shutil.rmtree(publish_stage, ignore_errors=True)
+                        else:
+                            publish_stage.unlink(missing_ok=True)
+                    try:
+                        current_sources = load_sources(store)
+                        current_sources[identifier] = previous_record
+                        save_sources(store, current_sources)
+                    except Exception:
+                        pass
+                    if was_loaded:
+                        try:
+                            await self.runtime.registry.enable(identifier, start=self.runtime.sources_started)
+                        except Exception as rollback_error:
+                            store.log('error', identifier, 'plugin.git.rollback_failed', data={
+                                'error': type(rollback_error).__name__})
+                    raise
+                else:
+                    if old_backup.is_dir() and not old_backup.is_symlink():
+                        shutil.rmtree(old_backup, ignore_errors=True)
+                    elif old_backup.exists() or old_backup.is_symlink():
+                        old_backup.unlink(missing_ok=True)
+                    self.runtime.registry.errors.pop(identifier, None)
+                    self.runtime.registry.revision = uuid.uuid4().hex
+                    store.log('info', identifier, 'plugin.git.updated', data={
+                        'url': public_url(url), 'ref': ref, 'ref_kind': kind,
+                        'subdir': prepared['subdir'], 'commit': commit,
+                        'previous_commit': record.get('commit', ''), 'enabled': was_loaded,
+                    })
+                    return {
+                        'name': identifier, 'updated': True, 'commit': commit,
+                        'previous_commit': record.get('commit', ''), 'enabled': was_loaded,
+                        'ref': ref, 'ref_kind': kind, 'subdir': prepared['subdir'],
+                        'dependencies_changed': dependencies_changed,
+                        'restart_recommended': dependencies_changed,
+                        'previous_version': previous_revision,
+                        'page': {'mode': prepared['page'].get('mode', 'none'),
+                                 'sdk_version': prepared['page'].get('sdk_version', '')},
+                        'source': public_source(new_record),
+                    }
 
     async def import_archive(self, path, include_data=False):
         async with self.control.lock:

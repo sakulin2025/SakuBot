@@ -1,7 +1,9 @@
 """Plugin-owned main conversation sources with per-wake reply routing."""
 import asyncio
 from difflib import SequenceMatcher
+import hashlib
 import inspect
+import json
 import re
 import time
 import uuid
@@ -16,6 +18,10 @@ BUILTIN_WEB_SOURCE = 'messaging.web'
 
 def is_builtin_web_source(identifier):
     return identifier == BUILTIN_WEB_SOURCE
+
+
+class DeliveryRejected(Exception):
+    """The handler guarantees that no message was accepted by the destination."""
 
 
 class Conversation:
@@ -230,14 +236,14 @@ class Conversation:
 
     LAST_WAKE_SOURCE_KEY = 'conversation.last_wake_source'
 
-    def last_wake_source(self):
+    def last_wake_source(self, *, exclude_event=None):
         stored = self.runtime.store.kv_get(self.LAST_WAKE_SOURCE_KEY, None)
         if isinstance(stored, str):
             return stored
-        inferred = self.infer_last_wake_source()
+        inferred = self.infer_last_wake_source(exclude_event=exclude_event)
         return inferred if inferred else self.current_source()
 
-    def infer_last_wake_source(self):
+    def infer_last_wake_source(self, *, exclude_event=None):
         row = self.runtime.store.one("""
             SELECT json_extract(e.meta, '$.conversation_source') AS source
             FROM events e
@@ -247,6 +253,7 @@ class Conversation:
                 ORDER BY r2.started DESC LIMIT 1
             )
             WHERE e.kind='wake' AND e.target='main'
+              AND e.id != ? AND coalesce(json_extract(e.meta, '$.temporary_wake'), 0) = 0
               AND typeof(json_extract(e.meta, '$.conversation_source'))='text'
               AND json_extract(e.meta, '$.conversation_source')<>''
               AND e.status NOT IN ('pending','cancelled','expired','recorded')
@@ -254,7 +261,7 @@ class Conversation:
                    OR json_extract(e.meta, '$.wake_run_id') IS NOT NULL
                    OR json_extract(e.meta, '$.absorbed_run_id') IS NOT NULL)
             ORDER BY coalesce(r.started, e.at) DESC, e.id DESC LIMIT 1
-        """)
+        """, (exclude_event or 0,))
         return row['source'] if row else ''
 
     def set_last_wake_source(self, identifier):
@@ -471,8 +478,9 @@ class Conversation:
             self._finish_token(token, 'sent')
         except BaseException as exc:
             if durable:
-                self.runtime.store.execute("UPDATE deliveries SET status='uncertain',error=? WHERE id=?", (type(exc).__name__, delivery_id))
-                self._finish_token(token, 'uncertain')
+                status = 'failed' if isinstance(exc, DeliveryRejected) else 'uncertain'
+                self.runtime.store.execute("UPDATE deliveries SET status=?,error=? WHERE id=?", (status, type(exc).__name__, delivery_id))
+                self._finish_token(token, status)
             else:
                 self.record(source, packet, 'failed', type(exc).__name__)
                 self._finish_token(token, 'failed')
@@ -501,34 +509,79 @@ class Conversation:
 
     TEXT_DELIVERY_KEY = 'conversation.last_text_delivery'
 
-    @staticmethod
-    def text_similarity(left, right):
-        if left == right:
-            return 100.0
-        if not left or not right:
-            return 0.0
-        return SequenceMatcher(None, left, right, autojunk=False).ratio() * 100
+    MAX_FUZZY_CHARS = 512
+    MAX_TEXT_DESTINATIONS = 128
+
+    def delivery_scope(self, route):
+        if route['delivery_target']:
+            destination = ['adapter', route['delivery_target']]
+        else:
+            position = route.get('position')
+            current = self.runtime.current_run
+            if position is None and current and current['id'] == route['run_id']:
+                position = current.get('_reply_location')
+            source = position['source_id'] if position else self.delivery_target(route)
+            context = position.get('context', {}) if position else {}
+            if context.get('kind') in ('mattermost_channel', 'mattermost_thread'):
+                context = [context.get('channel_id'), context.get('root_id')]
+            destination = ['source', source, context]
+        return hashlib.sha256(json.dumps(destination, sort_keys=True).encode()).hexdigest()
 
     @staticmethod
     def delivery_text(parts):
         if not parts or any(part.get('type') != 'text' for part in parts):
             return None
-        return '\n'.join(str(part.get('text', '')).strip() for part in parts).strip()
+        return '\n'.join(part['text'].strip() for part in parts).strip()
 
-    def ignore_similar_delivery(self, parts, settings):
+    def text_signature(self, parts):
         text = self.delivery_text(parts)
         if text is None:
-            self.runtime.store.kv_set(self.TEXT_DELIVERY_KEY, None)
+            return None
+        if len(text) > self.MAX_FUZZY_CHARS:
+            return {'digest': hashlib.sha256(text.encode()).hexdigest()}
+        return {'text': text}
+
+    def text_history(self):
+        history = self.runtime.store.kv_get(self.TEXT_DELIVERY_KEY)
+        # The legacy global record has no identifiable recipient.
+        return history if isinstance(history, dict) and 'at' not in history else {}
+
+    def remember_delivery(self, scope, signature, ids=None):
+        history = self.text_history()
+        history.pop(scope, None)
+        if signature is not None:
+            entry = {**signature, 'at': time.time()}
+            if ids:
+                entry['ids'] = ids
+            history[scope] = entry
+            while len(history) > self.MAX_TEXT_DESTINATIONS:
+                history.pop(next(iter(history)))
+        self.runtime.store.kv_set(self.TEXT_DELIVERY_KEY, history)
+
+    def ignore_similar_delivery(self, scope, signature, settings):
+        if signature is None:
             return False
-        now = time.time()
-        previous = self.runtime.store.kv_get(self.TEXT_DELIVERY_KEY, None)
-        if (isinstance(previous, dict) and isinstance(previous.get('text'), str)
-                and isinstance(previous.get('at'), (int, float))
-                and 0 <= now - previous['at'] <= settings.similar_message_window_seconds
-                and self.text_similarity(previous['text'], text) >= settings.similar_message_threshold):
+        previous = self.text_history().get(scope)
+        if not previous or not 0 <= time.time() - previous['at'] <= settings.similar_message_window_seconds:
+            return False
+        # Explicit targets are dispatched by a separate durable worker.
+        ids = previous.get('ids')
+        if ids:
+            placeholders = ','.join('?' for _ in ids)
+            sent = self.runtime.store.one(
+                f"SELECT count(*) AS n FROM deliveries WHERE status='sent' AND id IN ({placeholders})", ids)
+            if sent['n'] != len(ids):
+                return False
+        if 'digest' in signature:
+            return signature['digest'] == previous.get('digest')
+        left, right = previous.get('text', ''), signature['text']
+        if left == right:
             return True
-        self.runtime.store.kv_set(self.TEXT_DELIVERY_KEY, {'text': text, 'at': now})
-        return False
+        threshold = settings.similar_message_threshold
+        if (max(len(left), len(right)) > self.MAX_FUZZY_CHARS
+                or 200 * min(len(left), len(right)) < threshold * (len(left) + len(right))):
+            return False
+        return SequenceMatcher(None, left, right, autojunk=False).ratio() * 100 >= threshold
 
     def _publish_parts(self, parts, response_id, route, exclude, *, wait=False):
         results = []
@@ -548,10 +601,15 @@ class Conversation:
                 try:
                     statuses.append(await value)
                 except Exception:
-                    statuses.append('failed')
+                    statuses.append('uncertain')
             else:
                 statuses.append(value)
         return statuses
+
+    @staticmethod
+    def can_fallback(statuses):
+        # Retry only when every part is known not to have reached the recipient.
+        return bool(statuses) and all(status in ('failed', 'unsupported', 'unavailable') for status in statuses)
 
     def _delivery_round(self, route, response_id):
         current = self.runtime.current_run
@@ -624,12 +682,17 @@ class Conversation:
             self.switch_fallback_source(identifier, route)
             self.runtime.store.log('warning', 'conversation', 'source.fallback.switched', run_id=route.get('run_id', ''),
                 data={'previous': failed_source, 'current': identifier})
+            settings = self.runtime.config.settings.conversation
+            scope = self.delivery_scope(route) if settings.ignore_similar_messages and not self.is_sink(identifier) else None
+            signature = self.text_signature(parts) if scope else None
+            if scope and self.ignore_similar_delivery(scope, signature, settings):
+                return
             results = self._publish_parts(parts, response_id, route, exclude, wait=True)
             statuses = await self._settle(results)
-            if any(status == 'sent' for status in statuses):
+            if scope and statuses and all(status == 'sent' for status in statuses) and scope == self.delivery_scope(route):
+                self.remember_delivery(scope, signature)
+            if not self.can_fallback(statuses):
                 return
-            if not statuses:
-                continue
             attempted.add(identifier)
             if any(status != 'unavailable' for status in statuses):
                 self._invalid_sources.add(identifier)
@@ -650,22 +713,30 @@ class Conversation:
         if settings.ignore_parenthesized_messages and any(
                 self.ignored_text(part) for part in parts):
             return
-        if settings.ignore_similar_messages and self.ignore_similar_delivery(parts, settings):
+        scope = self.delivery_scope(route) if settings.ignore_similar_messages else None
+        signature = self.text_signature(parts) if scope else None
+        if scope and self.ignore_similar_delivery(scope, signature, settings):
             return
         if route['delivery_target']:
+            ids = []
             for index, part in enumerate(parts):
-                self.runtime.deliveries.enqueue_part(route['delivery_target'], part, 'response:' + response_id + ':' + str(index))
+                uid = 'response:' + response_id + ':' + str(index)
+                self.runtime.deliveries.enqueue_part(route['delivery_target'], part, uid)
+                ids.append(uid)
+            if scope:
+                self.remember_delivery(scope, signature, ids)
             return
-        if not self.first_delivery_pending(route, response_id):
-            self._publish_parts(parts, response_id, route, exclude, wait=False)
-            return
+        first = self.first_delivery_pending(route, response_id)
         failed_source = self.delivery_target(route)
-        results = self._publish_parts(parts, response_id, route, exclude, wait=True)
+        results = self._publish_parts(parts, response_id, route, exclude, wait=first or bool(scope))
         if not results:
             return
-        self.mark_first_delivery(route, response_id)
+        if first:
+            self.mark_first_delivery(route, response_id)
         statuses = await self._settle(results)
-        if any(status == 'sent' for status in statuses):
+        if scope and all(status == 'sent' for status in statuses) and scope == self.delivery_scope(route):
+            self.remember_delivery(scope, signature)
+        if not first or not self.can_fallback(statuses):
             return
         if failed_source and failed_source in self.sources:
             self._invalid_sources.add(failed_source)

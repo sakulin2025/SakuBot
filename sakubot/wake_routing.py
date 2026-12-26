@@ -84,13 +84,13 @@ def absorbable_wakes(runtime, invocation):
     return result
 
 
-def change_source(runtime, key, invocation, *, explicit=False, restoring=False, announce=True):
+def change_source(runtime, key, invocation, *, explicit=False, restoring=False, announce=True, event_id=None):
     """Switch routing immediately and compare this wake with the last wake source."""
     from .wake_prompt import CHANGE_DEFAULT, context, render
     conversation = runtime.conversation
     if not restoring and key not in conversation.sources:
         raise ValueError('对话源未声明，请先调用 message_sources 获取有效 ID')
-    previous = conversation.last_wake_source()
+    previous = conversation.last_wake_source(exclude_event=event_id)
     current = conversation.current_source()
     routing_changed = key != current
     if explicit or routing_changed:
@@ -159,7 +159,7 @@ def begin_temporary(runtime, event, invocation):
     target = data.get('conversation_source', '')
     invocation.metadata['_temporary_wake'] = {
         'return_source': conversation.current_source(),
-        'last_wake_source': conversation.last_wake_source(),
+        'last_wake_source': conversation.last_wake_source(exclude_event=event['id']),
         'target': target if isinstance(target, str) else '',
     }
     current = runtime.current_run
@@ -184,6 +184,11 @@ def restore_temporary(runtime, invocation):
     if identifier and identifier not in conversation.sources:
         identifier = ''
     if not manual:
+        # Queued packets still own the temporary cell. Restore into a fresh one.
+        position = {'source_id': identifier, 'context': {}}
+        invocation.metadata['_reply_location'] = position
+        if current and current.get('id') == invocation.run_id:
+            current['_reply_location'] = position
         conversation.select(identifier, restoring=True, touch=False)
     baseline = state.get('last_wake_source', '')
     runtime.store.kv_set(conversation.LAST_WAKE_SOURCE_KEY, baseline if isinstance(baseline, str) else '')
@@ -205,7 +210,7 @@ def activate(runtime, event, invocation):
     if restoring or (isinstance(key, str) and key and key in runtime.conversation.sources):
         announce = not (not restoring and data.get('temporary_wake') is True
                         and is_builtin_web_source(key))
-        _, notice = change_source(runtime, key, invocation, restoring=restoring, announce=announce)
+        _, notice = change_source(runtime, key, invocation, restoring=restoring, announce=announce, event_id=event["id"])
         if notice:
             data['source_change_notice'] = notice
             runtime.store.execute('UPDATE events SET meta=? WHERE id=?', (json.dumps(data, ensure_ascii=False), event['id']))

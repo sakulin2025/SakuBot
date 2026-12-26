@@ -18,6 +18,7 @@ from .tool_display import ToolDisplay
 from .store import encode
 from .components import BUILTIN_ROOT, RETIRED, required, builtin, canonical, system_ids
 from .injections import injection
+from .plugin_git import load_sources, public_source
 
 _ACTIVE_TOOL_CALL = ContextVar('active_tool_call', default=None)
 
@@ -828,6 +829,7 @@ class Registry:
     def installed_catalog(self):
         definitions = {}
         preinstalled = set(self.runtime.store.kv_get('preinstalled:state', {}).get('ids', []))
+        git_sources = load_sources(self.runtime.store)
         for root in (BUILTIN_ROOT, self.runtime.config.root / "plugins"):
             if not root.is_dir():
                 continue
@@ -848,7 +850,7 @@ class Registry:
                     metadata = {}
                 if name in definitions:
                     continue
-                definitions[name] = {"builtin": root == BUILTIN_ROOT, "name": name, "label": str(metadata.get("label") or name),
+                entry = {"builtin": root == BUILTIN_ROOT, "name": name, "label": str(metadata.get("label") or name),
                     "preinstalled": root == self.runtime.config.root / 'plugins' and name in preinstalled,
                     "required": False, "version": str(metadata.get("version") or ""),
                     "program_path": str(path),
@@ -856,6 +858,11 @@ class Registry:
                         if root == BUILTIN_ROOT and (self.runtime.config.root / "plugins" / name).exists() else [],
                     **self.availability(name), "icon": str(metadata.get("icon") or "plugins"),
                     "selected": name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
+                if root != BUILTIN_ROOT and name in git_sources:
+                    source = public_source(git_sources[name])
+                    if source:
+                        entry['source'] = source
+                definitions[name] = entry
         from .plugin_settings import declaration, configuration, missing
         for item in definitions.values():
             spec = declaration(self.runtime, item['name']) if not item['builtin'] else None

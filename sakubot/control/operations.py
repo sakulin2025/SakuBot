@@ -1,14 +1,30 @@
 import json
+import re
 import time
 import uuid
 
 from ..store import encode
 
 
+def _redact_url(value):
+    if not isinstance(value, str):
+        return value
+    text = re.sub(r'([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@', r'\1', value)
+    return re.sub(r'^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+:.+)$', r'\1', text)
+
+
 def redact(value):
     if isinstance(value, dict):
-        return {key: ('***' if (key.lower() in ('authorization','token','secret','password','api_key') or key.lower().endswith(('_token','_secret','_password','_api_key')))
-                      else redact(item)) for key, item in value.items()}
+        result = {}
+        for key, item in value.items():
+            lower = key.lower()
+            if lower in ('authorization','token','secret','password','api_key') or lower.endswith(('_token','_secret','_password','_api_key')):
+                result[key] = '***'
+            elif lower == 'url' or lower.endswith('_url'):
+                result[key] = _redact_url(item)
+            else:
+                result[key] = redact(item)
+        return result
     if isinstance(value, list):
         return [redact(item) for item in value]
     return value

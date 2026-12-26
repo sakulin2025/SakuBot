@@ -53,6 +53,8 @@ import {
   Monitor,
   Star,
   PackageOpen,
+  GitBranch,
+  CloudDownload,
 } from '@lucide/vue'
 const props = withDefaults(defineProps<{ name: string; size?: number; strokeWidth?: number }>(), {
   size: 19,
@@ -61,6 +63,8 @@ const props = withDefaults(defineProps<{ name: string; size?: number; strokeWidt
 const icons = {
   star: Star,
   package: PackageOpen,
+  git: GitBranch,
+  gitUpdate: CloudDownload,
   sun: Sun,
   code: Terminal,
   play: Play,

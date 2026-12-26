@@ -2,7 +2,6 @@
 import ast
 import asyncio
 import hashlib
-import importlib.metadata
 import json
 import os
 import shutil
@@ -10,9 +9,9 @@ import time
 import uuid
 from pathlib import Path
 
-from ..plugin_packages import identifier, program_path
+from ..plugin_git import load_sources, save_sources
+from ..plugin_packages import check_requirements, identifier, program_path, tree_version
 from ..automation.repository import atomic
-from .plugins import tree_version
 
 SDK = Path('/app/plugin-sdk')
 
@@ -156,26 +155,7 @@ class Projects:
                     json.loads(file.read_text())
                 except json.JSONDecodeError as exc:
                     raise ValueError(f'JSON 格式错误 {file.relative_to(root)}:{exc.lineno}:{exc.colno}：{exc.msg}') from None
-        dependencies = []
-        requirements = root/'requirements.txt'
-        if requirements.is_file():
-            from packaging.requirements import Requirement, InvalidRequirement
-            for line in requirements.read_text().splitlines():
-                line = line.strip()
-                if not line or line.startswith('#'): continue
-                try:
-                    requirement=Requirement(line)
-                except InvalidRequirement:
-                    raise ValueError('依赖须为 PyPI 包名和版本声明') from None
-                if requirement.url:
-                    raise ValueError('依赖不支持外部 URL')
-                applicable=not requirement.marker or requirement.marker.evaluate()
-                try:
-                    installed=importlib.metadata.version(requirement.name)
-                except importlib.metadata.PackageNotFoundError:
-                    installed=''
-                satisfied=not applicable or bool(installed and requirement.specifier.contains(installed,prereleases=True))
-                dependencies.append({'requirement':line,'installed':installed,'satisfied':satisfied,'applicable':applicable})
+        dependencies = check_requirements(root)
         return {'id':name,'version':version,'python_syntax':'valid','dependencies':dependencies,
                 'page_build_required':(root/'web/index.html').is_file() and (not (root/'web/dist/index.html').is_file() or self.runtime.store.kv_get('control:project-build:'+name) != self.source_version(name))}
 
@@ -285,4 +265,9 @@ class Projects:
                     if dest.exists(): shutil.rmtree(dest)
                 if loaded: await self.runtime.registry.enable(name,start=self.runtime.sources_started)
                 raise
+            store = self.runtime.store
+            sources = load_sources(store)
+            if name in sources:
+                sources.pop(name, None)
+                save_sources(store, sources)
             return {'name':name,'published':True,'enabled':enable or loaded,'previous_version':previous}

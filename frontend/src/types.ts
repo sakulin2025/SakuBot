@@ -254,6 +254,20 @@ export interface Delivery {
   at: number
 }
 
+export interface PluginSource {
+  type: 'git'
+  url: string
+  ref: string
+  ref_kind: 'branch' | 'tag' | 'commit' | string
+  subdir: string
+  commit: string
+  installed_at: number
+  updated_at: number
+  page?: {
+    mode: 'source' | 'prebuilt' | 'none' | string
+    sdk_version?: string
+  }
+}
 export interface PluginInfo {
   preinstalled?: boolean
   has_settings?: boolean
@@ -268,6 +282,44 @@ export interface PluginInfo {
   available: boolean
   reason: string
   icon: string
+  version?: string
+  source?: PluginSource
+}
+export interface PluginGitCheck {
+  name: string
+  source: PluginSource
+  url: string
+  ref: string
+  ref_kind: string
+  subdir: string
+  commit: string
+  remote_commit: string
+  update_available: boolean
+  sdk_changed: boolean
+  page_rebuild_required: boolean
+  page_mode: string
+  sdk_version: string
+  current_sdk_version: string
+  local_modified: boolean
+  checked_at: number
+}
+export interface SystemOperation {
+  id: string
+  action: string
+  status: string
+  error: string
+  result: {
+    name?: string
+    commit?: string
+    previous_commit?: string
+    updated?: boolean
+    installed?: boolean
+    enabled?: boolean
+    message?: string
+    dependencies_changed?: boolean
+    [key: string]: unknown
+  }
+  logs?: string
 }
 export interface PluginPage {
   plugin_id: string

@@ -36,6 +36,27 @@ data/
 
 `plugins` 目录可以手动创建。文件放入后刷新插件管理页，在列表中启用；放入目录不会自行启用。插件启用状态保存到 `config.json`，重启后恢复选中的插件。
 
+Git 安装只接受包目录（不支持单文件插件），推荐仓库根目录即插件：
+
+```text
+plugin-repo/
+├── plugin.json              # 清单，name/version 等
+├── __init__.py              # 必须导出 Extension
+├── requirements.txt         # 可选，仅 PyPI 包名与版本/环境条件
+├── skills/                  # 可选
+└── web/
+    ├── index.html           # 页面源码入口（安装时由内置 SDK 构建）
+    ├── src/
+    └── dist/index.html      # 或仅提供预构建页面
+```
+
+- `subdir` 为空时使用根目录包；根目录不是包但仓库只有一个合法子包时自动识别；多个子包必须指定 `subdir`。
+- `ref` 可为分支、标签或 commit；留空时安装时解析并固定默认分支名，后续检查/更新不重新解析远程 HEAD。更新只能沿用已记录来源，更换仓库或分支需删除后重装。
+- `plugin.json` 的 `name` 必须匹配 ID 规则且不与系统能力、内置、保留别名或已移除插件冲突；`version` 若提供须为 SemVer；可用 `requires.sakubot` 声明兼容版本范围。
+- `requirements.txt` 仅允许 PyPI 包名与版本/环境条件，禁止 URL、VCS、本地路径和 `-e`；依赖不满足时拒绝安装/更新，不自动安装依赖，需由镜像或 `data/plugin_dependencies` 提供。
+- 安装/更新忽略 `.git`、`node_modules`、`.venv`、`__pycache__`、`.env` 等，拒绝符号链接、越界子目录、超限体积/文件数，不运行 `setup.py`、仓库安装脚本或 `npm install`。
+- 更新只替换程序目录，保留 `plugin_data` 与 KV 业务数据；删除插件或从开发项目发布会清除 Git 来源绑定。仓库地址不能内嵌账号、密码、令牌、查询参数或片段，私有仓库沿用容器 SSH key 或 Git 凭据。
+
 插件 ID 必须匹配 `[a-z][a-z0-9_]{0,40}`，例如 `notebook`。单文件名称或包目录名就是 ID，类中的 `name` 也应保持一致。不要同时放置同名文件和包，也不要与内置插件重名；内置实现优先加载。
 
 内置插件位于镜像 `/app/sakubot/plugins`，源码位于 `sakubot/plugins`。它们通过相同的 `Plugin`、工具、Agent、页面和事件接口注册，并未复制到 `/data/plugins`。替换镜像不会删除外部插件文件。
@@ -447,7 +468,7 @@ onMounted(async () => { rows.value = await host.api<string[]>('records') })
 
 ### 外部页面构建
 
-`frontend/build-plugins.mjs` 默认扫描源码 `sakubot/plugins/*/web`；可指定目录，例如 `node frontend/build-plugins.mjs extensions`，不会自动扫描 volume。外部插件发布时需要自行构建并带上 `web/dist`。在本项目中可用以下 Vite 配置，放到 `frontend/vite.external-plugin.config.ts`，仅作为开发示例：
+`frontend/build-plugins.mjs` 默认扫描源码 `sakubot/plugins/*/web`；可指定目录，例如 `node frontend/build-plugins.mjs extensions`，不会自动扫描 volume。手动放置或 ZIP 导入的外部插件需自行构建并带上 `web/dist`；Git 安装的仓库可只提供 `web/index.html` 等页面源码，在暂存目录由运行镜像内置的 `/app/plugin-sdk/build-page.mjs` 构建，也可仅提供 `web/dist/index.html` 作为预构建页面（两者都有时从源码重建，标记 `source` 或 `prebuilt`）。服务端构建不执行 `npm install`，也不支持自定义 npm 依赖，只在安装或手动更新操作中于服务端暂存目录构建，不在后台自动重建。手动构建参考以下 Vite 配置，放到 `frontend/vite.external-plugin.config.ts`，仅作为开发示例：
 
 ```ts
 import { defineConfig } from 'vite'
@@ -481,6 +502,9 @@ export default defineConfig({
 | `GET /api/plugin-registry` | 发现内置及外部插件、已声明页面 |
 | `PATCH /api/plugins/{id}`，body `{"enabled": true}` | 启用，false 停用；立即生效并持久化 |
 | `POST /api/plugins/{id}/reload` | 重载已启用插件 |
+| `POST /api/plugin-git/install` | 排队从 Git 安装包目录插件，默认不启用 |
+| `GET /api/plugins/{id}/git-check` | 手动只读检查远程提交与 SDK 页面重建需求 |
+| `POST /api/plugins/{id}/git-update` | 排队按已记录 Git 来源更新，暂存构建后替换 |
 | `DELETE /api/plugins/{id}` | 停用并删除外部插件文件；内置插件不可删除 |
 | `GET /api/functions?agent_id=main` | 查看 Agent 的可用函数及来源 |
 | `GET /api/agents` | 查看动态 Agent 声明和有效配置 |
@@ -495,12 +519,12 @@ export default defineConfig({
 
 ## 12. 当前边界
 
-已实现的是外部 Python 插件发现与加载、公共插件 API、动态工具与 Agent、预构建页面、即时启停、入口重载和外部插件删除。
+已实现的是外部 Python 插件发现与加载、公共插件 API、动态工具与 Agent、预构建及 Git 安装页面构建、即时启停、入口重载、外部插件删除和 Git 来源安装/手动检查更新。
 
 以下能力尚未实现：
 
-- 插件市场、上传安装、Git 安装和依赖自动安装。
-- 外部插件前端自动构建、独立发布的 Python / npm SDK。
+- 插件市场、仓库索引、自动后台更新/启动自动更新和依赖自动安装。
+- 自定义 npm 依赖安装、独立发布的 Python / npm SDK。
 - 插件配置 Schema 和自动生成配置页面。
 - 本地模型文件管理与统一模型目录。
 - 运行任务与待确认 Future 跨进程恢复。
@@ -626,7 +650,7 @@ class Extension(Plugin):
 
 声明 ID 为 `<plugin_id>.<identifier>`。`receive_main()` 会以 `wake` 进入主对话，UID 在该源内去重。只应将用户希望交给主 Agent 的输入送入此接口；普通群消息由平台插件自行处理。来源下线不会阻止网页发言或主 Agent 运行。可在运行时调用 `remove_conversation_source(identifier)` 撤销本插件的单个源，重新声明即可恢复。
 
-`receive_main(..., temporary=True)` 声明仅本次的临时唤醒：事件强制排入队列且不参与其他运行的唤醒吸收；激活后切到该源，本轮全程禁用自动降级。运行完成、失败或中断后静默恢复原响应源与 `last_wake_source` 基线，不产生恢复提醒，也不刷新原源的 `last_used_at`；原源已卸载时恢复为空源。若期间 Agent 通过 `message_select_source` 手动更换了响应源，则保留手动选择和本轮回复位置，但仍恢复原 `last_wake_source` 基线。
+`receive_main(..., temporary=True)` 声明仅本次的临时唤醒：事件强制排入队列且不参与其他运行的唤醒吸收；激活后切到该源，本轮全程禁用自动降级。运行完成、失败或中断后静默恢复原响应源与 `last_wake_source` 基线，已排队的回复保留临时会话的回复位置，不产生恢复提醒，也不刷新原源的 `last_used_at`；原源已卸载时恢复为空源。若期间 Agent 通过 `message_select_source` 手动更换了响应源，则保留手动选择和本轮回复位置，但仍恢复原 `last_wake_source` 基线。
 
 框架内置固定空壳源 `messaging.web`（显示名“网页”），由必载系统能力 `sakubot/system/messaging/__init__.py` 在 `setup()` 中声明。它始终可用、固定可信、固定同步工具事件、固定作为自动降级目标且排在所有普通降级候选之后；信任、工具同步和降级开关接口均拒绝修改它，普通插件声明接口也不能声明空壳/内置源、伪造或覆盖它，或移除它。该源不排队、不调用外部处理器、不写投递记录、不更新相似消息基线、不标记失效或触发自动降级：`publish()` 对最终内容块返回 `sent` 且实际为空操作，`deliver()` 以它为目标时直接返回。网页 `POST /api/chat` 通过 `messaging.web` 发起 `temporary=True` 临时唤醒，使网页自动输出、`message_send` 和工具过程都留在本地网页历史而不会落到此前的外部响应源；该内置网页临时唤醒不注入主会话源变更提醒。网页消息在消息接口顶层暴露稳定的 `client_id`（新消息来自事件 `meta.client_id`，旧 `web-chat:` 历史由服务端兼容提取），网页视图仅按它与本地乐观气泡对账、发送去重也不再依赖事件 UID 的来源前缀格式。
 
@@ -659,9 +683,13 @@ class Extension(Plugin):
 
 `respond_main()` 默认生成响应 ID，也可提供 `response_id` 做幂等输出；同一 ID 不重复发送。传入 `invocation` 时仅接受主 Agent；协作 Agent 应返回结果，由主 Agent 决定输出。框架普通最终文本仍正常投递，工具输出附件后应告知 Agent 避免重复输出相同内容。
 
-主会话输出统一通过 Conversation.deliver：Agent 最终回复和 message_send 先由 respond 保存正文；供应商重试／失败和常规阈值压缩提醒由 notify 保存通知，默认 exclude_context=true。两者共用发送开关、显式回复目标、源内回复位置、消息能力和投递记录，网页总是保留。开启 `conversation.ignore_parenthesized_messages` 后，任一 text 内容块修剪后若被一对匹配的 `()` 或 `（）` 完整包裹且内部不含括号，则整次 deliver 直接忽略，包括 `（睡着了）` 等提示文字，也不产生投递记录；网页记录仍在。开启 `conversation.ignore_similar_messages` 后，完全由 text 块组成的投递会与 kv `conversation.last_text_delivery` 中保存的上一次已接受文字投递比较，使用 SequenceMatcher 相似度百分比；距离不超过 `similar_message_window_seconds`（默认 60 秒）且达到 `similar_message_threshold`（默认 80%，范围 1–100）时整次 deliver 跳过且不产生投递记录，网页记录仍在。非文字投递会清空相邻基线；只有放行的文字投递才更新文本和时间。框架通知使用 notify(text, source=..., invocation=inv, response_id=...)，不要直接 publish('text') 绕过路由；未绑定 Invocation 的全局通知跟随当前主会话源。流式与工具事件仍通过 process，并按源支持的接口发送。手动与闲时压缩仅向网页发布状态，不向源发送提醒或维护过程事件。
+主会话输出统一通过 Conversation.deliver：Agent 最终回复和 message_send 先由 respond 保存正文；供应商重试／失败和常规阈值压缩提醒由 notify 保存通知，默认 exclude_context=true。两者共用发送开关、显式回复目标、源内回复位置、消息能力和投递记录，网页总是保留。开启 `conversation.ignore_parenthesized_messages` 后，任一 text 内容块修剪后若被一对匹配的 `()` 或 `（）` 完整包裹且内部不含括号，则整次 deliver 直接忽略，包括 `（睡着了）` 等提示文字，也不产生投递记录；网页记录仍在。
 
-本轮自动降级只发生在该轮第一次实际向主会话源投递最终内容块时；`send_to_source=false`、固定 `delivery_target`（如脚本 `reply_target`）以及被括号或相似消息规则整次过滤的投递不参与判定，也不消耗首次。临时唤醒整个运行期间禁用自动降级。若 Agent 在该轮首次实际投递前通过 `message_select_source` 手动更换了响应源，本轮不进行自动降级，也不清空手动选择的源和回复位置（投递失败仍按源失效规则记录）。多内容块投递只要至少一个块成功即视为首次投递成功，本轮之后失败不切换；全部块失败时按降级目标重投整组内容块。降级候选为本轮尚未尝试且进程内未失效的 `fallback` 源，按 `last_used_at` 从新到旧排序，无记录排最后，同值保持声明顺序。`available=false` 的候选直接跳过且不标记失效。首个失败源及失败的降级候选记入进程内失效集合（不持久化）；失效不阻止正常唤醒、`message_select_source` 或管理端手动选择，该源下一次成功投递时清除失效。全部候选均不可用、跳过或失败后，当前响应源置为空 `""` 并清空本轮回复位置，不向 Agent 抛错；自动降级切源不产生主会话源变更提醒，也不更新 `last_wake_source`。
+开启 `conversation.ignore_similar_messages` 后，框架按对话源和回复位置或固定目标分别记录最近一次文字投递，最多保留 128 个目标。Mattermost 按频道和话题区分。仅当所有块均已确认送达时才用该记录过滤重复文字，固定目标会核对异步投递回执。非文字投递只重置对应目标的记录。旧版全局记录因无法确定收件人而忽略。两条文字均不超过 512 字符时使用 SequenceMatcher，比对前先按长度排除无法达到阈值的消息。更长的文字仅做精确去重。时间窗口由 `similar_message_window_seconds` 设置（默认 60 秒），相似度阈值由 `similar_message_threshold` 设置（默认 80%，范围 1–100）。被过滤的消息仍保留在网页历史中。
+
+框架通知使用 notify(text, source=..., invocation=inv, response_id=...)，不要直接 publish('text') 绕过路由；未绑定 Invocation 的全局通知跟随当前主会话源。流式与工具事件仍通过 process，并按源支持的接口发送。手动与闲时压缩仅向网页发布状态，不向源发送提醒或维护过程事件。
+
+本轮自动降级只发生在该轮第一次实际向主会话源投递最终内容块时；`send_to_source=false`、固定 `delivery_target`（如脚本 `reply_target`）以及被括号或相似消息规则整次过滤的投递不参与判定，也不消耗首次。临时唤醒整个运行期间禁用自动降级。若 Agent 在该轮首次实际投递前通过 `message_select_source` 手动更换了响应源，本轮不进行自动降级，也不清空手动选择的源和回复位置（投递失败仍按源失效规则记录）。多内容块投递只要至少一个块成功即视为首次投递成功，本轮之后失败不切换；只有全部块都明确未送达（`failed`、`unsupported` 或 `unavailable`）时才向下一候选源重投整组内容。处理器能确认目标未接收消息时可抛出 `sakubot.conversation.DeliveryRejected`，框架将其记为 `failed`。超时或其他处理器异常记为 `uncertain`，立即停止跨源重投。已改投的 `superseded` 也不再触发降级。降级候选为本轮尚未尝试且进程内未失效的 `fallback` 源，按 `last_used_at` 从新到旧排序，无记录排最后，同值保持声明顺序。`available=false` 的候选直接跳过且不标记失效。首个失败源及失败的降级候选记入进程内失效集合（不持久化）；失效不阻止正常唤醒、`message_select_source` 或管理端手动选择，该源下一次成功投递时清除失效。全部候选均不可用、跳过或失败后，当前响应源置为空 `""` 并清空本轮回复位置，不向 Agent 抛错；自动降级切源不产生主会话源变更提醒，也不更新 `last_wake_source`。
 
 管理接口：`GET /api/conversation-sources` 返回动态声明、能力、`available`/`reason`、`last_used_at`、降级目标 `fallback`、持久化当前源及每源的 `trusted`、`tool_events`；`PUT /api/conversation-sources/trust` 接收 `{"source_id":"example.owner","trusted":true}`；`PUT /api/conversation-sources/tool-events` 接收 `{"source_id":"example.owner","tool_events":true}` 且仅对声明了 `tool` 的源生效；`PUT /api/conversation-sources/fallback` 接收 `{"source_id":"example.owner","fallback":true}`；`PUT /api/conversation-sources/current` 接收 `{"id":"example.owner"}` 可手动选择；`PATCH /api/config` 的 `conversation` 分区保存 `conversation={mode,targets,ignore_parenthesized_messages,ignore_similar_messages,similar_message_threshold,similar_message_window_seconds}`，即时生效且不重启 Agent。
 

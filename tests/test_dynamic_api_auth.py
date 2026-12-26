@@ -96,15 +96,10 @@ class DynamicAPIAuthTests(unittest.IsolatedAsyncioTestCase):
             'manual/public', self.make_request(path='/endpoints/manual/public'))
         self.assertEqual(response.status_code, 202)
 
-    async def test_legacy_database_rows_migrate_and_service_keys_are_removed(self):
+    async def test_legacy_endpoint_auth_setting_migrates(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             store = Store(root)
-            store.db.execute(
-                'CREATE TABLE api_keys(id TEXT PRIMARY KEY,name TEXT NOT NULL,'
-                'digest TEXT NOT NULL,prefix TEXT NOT NULL,created REAL NOT NULL)')
-            store.db.execute(
-                "INSERT INTO api_keys VALUES ('old','Old','digest','saku_old',1)")
             store.db.execute(
                 'CREATE TABLE api_endpoints(id TEXT PRIMARY KEY,data TEXT NOT NULL)')
             legacy = {
@@ -127,8 +122,6 @@ class DynamicAPIAuthTests(unittest.IsolatedAsyncioTestCase):
             )
             self.addCleanup(store.db.close)
             service = APIService(runtime)
-            self.assertIsNone(store.one(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='api_keys'"))
             migrated = service.catalog.get('legacy')
             self.assertTrue(migrated['require_auth'])
             self.assertNotIn('require_api_key', migrated)

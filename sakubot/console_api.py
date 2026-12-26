@@ -76,6 +76,34 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
         await runtime.control.plugins.reload(identifier)
         return await plugin_registry()
 
+    @app.post('/api/plugin-git/install', dependencies=auth)
+    async def install_git_plugin(request: Request):
+        try:
+            data = await request.json()
+        except Exception:
+            data = None
+        if not isinstance(data, dict):
+            raise HTTPException(422, '请求格式无效')
+        payload = {key: data[key] for key in ('url', 'ref', 'subdir', 'enable') if key in data}
+        return runtime.control.submit('plugin.git_install', payload)
+
+    @app.get('/api/plugins/{identifier}/git-check', dependencies=auth)
+    async def check_git_plugin(identifier: str):
+        return await runtime.control.plugins.check_git(identifier)
+
+    @app.post('/api/plugins/{identifier}/git-update', dependencies=auth)
+    async def update_git_plugin(identifier: str, request: Request):
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        payload = {'id': identifier}
+        if 'force' in data:
+            payload['force'] = data['force']
+        return runtime.control.submit('plugin.git_update', payload)
+
     @app.delete("/api/plugins/{identifier}", dependencies=auth)
     async def delete_plugin(identifier: str, purge: bool = Query(False), confirm: bool = Query(False)):
         await runtime.control.plugins.delete(identifier, purge=purge, confirm=confirm)

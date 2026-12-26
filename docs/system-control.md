@@ -9,7 +9,8 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | 模块 | 职责 |
 | --- | --- |
 | `control/operations.py` | SQLite 操作队列、状态、脱敏结果、构建日志 |
-| `control/plugins.py` | 发现、启停、重载、删除、导入导出 |
+| `control/plugins.py` | 发现、启停、重载、删除、导入导出、Git 安装/检查/更新 |
+| `plugin_git.py` | Git 地址与引用校验、浅克隆、包校验、页面构建、来源记录脱敏 |
 | `control/configuration.py` | 配置验证、增量应用，不再全量停止 Runtime |
 | `control/projects.py` | 开发项目、版本检查、静态检查、Vue 构建、发布和代码回滚 |
 | `control/restart.py` | 重启意图、监督进程通信、恢复唤醒 |
@@ -26,7 +27,7 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | 函数 | 功能 |
 | --- | --- |
 | `system_status` | 版本、平台、运行状态、重启支持、插件和脱敏配置 |
-| `system_plugins` | 列表、增量扫描、启用、停用、重载、删除、ZIP 导入导出 |
+| `system_plugins` | 列表、增量扫描、启用、停用、重载、删除、ZIP 导入导出、Git 安装与手动检查/更新 |
 | `system_config` | 读取或更新框架 Settings |
 | `plugin_project` | 创建、签出、编辑、检查、构建页面、发布、历史版本和回滚 |
 | `system_operations` | 查询结果、构建日志，取消尚未执行的操作 |
@@ -44,6 +45,10 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 重载清理目标插件的注册项和 Python 子模块缓存，再执行入口与启动钩子。默认等目标插件的工具与智能体任务结束，最多等待五分钟；`force=true` 才中断任务。基础能力不能单独停用、删除或重载，需要时重启系统。
 
 代码回滚仅恢复程序，不回滚数据迁移、已发消息、SSH 命令或外部设备操作。Python 依赖的已导入模块不能靠单插件重载可靠替换，依赖变化后应重启。
+
+`system_plugins` 的插件包动作也复用操作队列：`import` 传 `path`（容器内 ZIP 路径）和可选 `include_data`，排队暂存校验后发布，默认不启用、不恢复数据；`export` 传 `id` 和可选 `include_data`，结果写入 `/data/workspace/artifacts/plugin-<id>-<operation>.zip`，含数据时可能包含密钥。`list` 对 Git 安装插件返回脱敏 `source`。
+
+Git 安装与更新复用同一操作队列：`git_install`（参数 `url`、`ref`、`subdir`、`enable`）与 `git_update`（`id`，可选 `force`）返回 `operation_id`，日志和结果脱敏；`git_check` 为只读同步检查，返回远程提交与 SDK 页面重建需求，不排队也不自动触发更新。安装默认不启用，`ref` 留空时固定安装时解析的默认分支；更新只能使用原来源，不能原地改仓库或分支。更新在暂存目录完成拉取、校验与页面构建后才停启替换，失败恢复旧程序与来源记录，保留 `plugin_data`/KV 数据和原启用状态，依赖声明变化时标记建议重启。源码页面构建依赖运行镜像内置 `/app/plugin-sdk`，不运行 `npm install` 或插件安装脚本；容器未内置 SDK 时构建失败并保持旧版。删除插件或开发项目发布后清除 Git 来源绑定。
 
 ## 开发目录与流程
 
@@ -119,5 +124,8 @@ operation = runtime.control.operations.get(receipt['operation_id'])
 - `GET /api/system-operations/{id}`
 - `POST /api/system-operations`，正文 `{"action":"...","payload":{...}}`
 - `DELETE /api/system-operations/{id}`，仅取消排队项
+- `POST /api/plugin-git/install`，Git 安装入口
+- `GET /api/plugins/{id}/git-check`，手动只读检查
+- `POST /api/plugins/{id}/git-update`，Git 更新入口
 
 工具声明支持 `self.tool(..., audience='main')`，仅主智能体及 main_fork_tools_enabled 允许的主副本直接模型调用可用。模型工具和原生技能共用调用范围、可见性与实时撤权策略；Plugin.call_tool、脚本及插件智能体不能调用专属功能。开关默认开启，关闭即时撤权，重新开启从新的唤醒轮生效。默认 all 为通用，已获授权的插件智能体可以使用自动化编排。

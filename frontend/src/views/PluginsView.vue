@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import { api } from '../api'
+import { ref, computed, reactive } from 'vue'
+import { api, formatDate } from '../api'
 import { useConsole } from '../stores/console'
 import { sessionToken, unauthorized } from '../credentials'
 import UiIcon from '../components/UiIcon.vue'
@@ -8,7 +8,7 @@ import UiBadge from '../components/UiBadge.vue'
 import UiModal from '../components/UiModal.vue'
 import UiEmpty from '../components/UiEmpty.vue'
 import PluginSettingsDialog from '../components/PluginSettingsDialog.vue'
-import type { PluginInfo } from '../types'
+import type { PluginInfo, PluginGitCheck, SystemOperation } from '../types'
 const store = useConsole()
 const search = ref('')
 const builtinsOpen = ref(false)
@@ -29,8 +29,129 @@ const exporting = ref<PluginInfo | null>(null),
   exportData = ref(false)
 const deleting = ref<PluginInfo | null>(null),
   purge = ref(false)
+const gitInstalling = ref(false),
+  gitError = ref('')
+const gitDraft = reactive({ url: '', ref: '', subdir: '', enable: false })
+const gitSourcePlugin = ref<PluginInfo | null>(null),
+  gitCheck = ref<PluginGitCheck | null>(null),
+  gitCheckError = ref(''),
+  gitUpdateError = ref(''),
+  gitChecking = ref(false),
+  gitUpdating = ref(false)
+let gitSession = 0
 function fail(error: unknown, fallback: string) {
   store.toast(error instanceof Error ? error.message : fallback, true)
+}
+function openGitInstall() {
+  gitInstalling.value = true
+  gitError.value = ''
+  Object.assign(gitDraft, { url: '', ref: '', subdir: '', enable: false })
+}
+async function waitOperation(identifier: string) {
+  const deadline = Date.now() + 600000
+  while (Date.now() < deadline) {
+    const operation = await api<SystemOperation>('system-operations/' + identifier, { timeout: 15000 })
+    if (operation.status === 'done') return operation
+    if (['failed', 'interrupted', 'cancelled'].includes(operation.status)) {
+      throw new Error(operation.error || '操作未完成')
+    }
+    await new Promise((resolve) => setTimeout(resolve, 800))
+  }
+  throw new Error('操作仍在执行，请稍后刷新')
+}
+async function installGit() {
+  const url = gitDraft.url.trim()
+  if (!url || busy.value) return
+  busy.value = true
+  gitError.value = ''
+  try {
+    const receipt = await api<{ operation_id: string }>('plugin-git/install', {
+      method: 'POST',
+      body: {
+        url,
+        ref: gitDraft.ref.trim(),
+        subdir: gitDraft.subdir.trim(),
+        enable: gitDraft.enable,
+      },
+      timeout: 30000,
+    })
+    const operation = await waitOperation(receipt.operation_id)
+    await store.refresh()
+    gitInstalling.value = false
+    store.toast(operation.result?.name ? '已安装 ' + operation.result.name : '已安装')
+  } catch (error) {
+    gitError.value = error instanceof Error ? error.message : '安装失败'
+  } finally {
+    busy.value = false
+  }
+}
+function openGit(plugin: PluginInfo) {
+  gitSession++
+  gitSourcePlugin.value = plugin
+  gitCheck.value = null
+  gitCheckError.value = ''
+  gitUpdateError.value = ''
+  void checkGit()
+}
+function closeGit() {
+  gitSession++
+  gitSourcePlugin.value = null
+  gitChecking.value = false
+  gitUpdating.value = false
+}
+async function checkGit() {
+  const plugin = gitSourcePlugin.value
+  if (!plugin) return
+  const session = gitSession
+  gitChecking.value = true
+  gitCheckError.value = ''
+  try {
+    const result = await api<PluginGitCheck>('plugins/' + plugin.name + '/git-check', {
+      timeout: 45000,
+    })
+    if (session === gitSession) gitCheck.value = result
+  } catch (error) {
+    if (session === gitSession) {
+      gitCheckError.value = error instanceof Error ? error.message : '检查更新失败'
+    }
+  } finally {
+    if (session === gitSession) gitChecking.value = false
+  }
+}
+async function updateGit() {
+  const plugin = gitSourcePlugin.value
+  if (!plugin || gitUpdating.value) return
+  gitUpdating.value = true
+  gitUpdateError.value = ''
+  try {
+    const receipt = await api<{ operation_id: string }>('plugins/' + plugin.name + '/git-update', {
+      method: 'POST',
+      body: {},
+      timeout: 30000,
+    })
+    const operation = await waitOperation(receipt.operation_id)
+    await store.refresh()
+    if (gitSourcePlugin.value?.name === plugin.name) {
+      gitSourcePlugin.value = store.plugins.find((item) => item.name === plugin.name) || null
+    }
+    const message = operation.result?.updated
+      ? '已更新到 ' + String(operation.result.commit || '').slice(0, 7)
+      : operation.result?.message || '已是最新版本'
+    store.toast(
+      operation.result?.dependencies_changed ? message + '；依赖声明已变化，建议重启系统' : message,
+    )
+    if (gitSourcePlugin.value?.name === plugin.name) await checkGit()
+  } catch (error) {
+    gitUpdateError.value = error instanceof Error ? error.message : '更新失败'
+  } finally {
+    gitUpdating.value = false
+  }
+}
+function refKindLabel(kind?: string) {
+  return kind === 'tag' ? '标签' : kind === 'commit' ? '提交' : '分支'
+}
+function pageModeLabel(mode?: string) {
+  return mode === 'source' ? '源码构建' : mode === 'prebuilt' ? '预构建' : '无'
 }
 async function toggle(name: string, enabled: boolean) {
   try {
@@ -138,6 +259,7 @@ async function removePlugin() {
       <UiIcon name="search" :size="17" />
       <SInput v-model="search" placeholder="搜索插件" aria-label="搜索插件" />
     </div>
+    <SButton icon="git" :disabled="busy" @click="openGitInstall">Git 安装</SButton>
     <SButton icon="upload" :disabled="busy" @click="openImport">导入</SButton>
   </div>
   <div v-for="group in groups" :key="group.id" class="plugin-section">
@@ -162,6 +284,7 @@ async function removePlugin() {
         <h2>{{ plugin.label }}</h2>
         <UiBadge v-if="plugin.required" status="enabled" label="基础能力" class="plugin-core-tag" />
         <UiBadge v-else-if="plugin.preinstalled" status="neutral" label="预装插件" class="plugin-core-tag" />
+        <UiBadge v-if="plugin.source" status="accent" label="Git" class="plugin-core-tag" :title="plugin.source.url" />
       </div>
       <span class="plugin-id mono">{{ plugin.name }}</span>
       <div class="plugin-card-bottom">
@@ -193,6 +316,15 @@ async function removePlugin() {
             title="插件设置"
             aria-label="插件设置"
             @click="settingsPlugin = plugin"
+          />
+          <SButton
+            v-if="plugin.source"
+            class="plugin-action"
+            icon="git"
+            :disabled="busy"
+            title="Git 来源与更新"
+            aria-label="Git 来源与更新"
+            @click="openGit(plugin)"
           />
           <SButton
             v-if="!plugin.builtin"
@@ -259,6 +391,126 @@ async function removePlugin() {
     <template #footer>
       <SButton :disabled="busy" @click="deleting = null">取消</SButton>
       <SButton variant="danger" :loading="busy" @click="removePlugin">确认删除</SButton>
+    </template>
+  </UiModal>
+  <UiModal :open="gitInstalling" title="Git 安装" @close="!busy && (gitInstalling = false)">
+    <form id="git-install-form" class="git-form" @submit.prevent="installGit">
+      <SFormItem label="仓库地址" for="git-url" required>
+        <SInput
+          id="git-url"
+          v-model="gitDraft.url"
+          required
+          maxlength="2000"
+          placeholder="https://example.com/plugin.git"
+          :disabled="busy"
+        />
+      </SFormItem>
+      <SFormItem label="分支或标签" for="git-ref">
+        <SInput
+          id="git-ref"
+          v-model="gitDraft.ref"
+          maxlength="200"
+          placeholder="默认分支"
+          :disabled="busy"
+        />
+      </SFormItem>
+      <SFormItem label="子目录" for="git-subdir">
+        <SInput
+          id="git-subdir"
+          v-model="gitDraft.subdir"
+          maxlength="300"
+          placeholder="可选"
+          :disabled="busy"
+        />
+      </SFormItem>
+      <label class="check-label">
+        <SCheckbox v-model="gitDraft.enable" :disabled="busy" />
+        安装后启用
+      </label>
+      <p class="git-warning">第三方插件将在 SakuBot 进程中执行代码。</p>
+      <p v-if="gitError" class="git-message error" role="alert">{{ gitError }}</p>
+    </form>
+    <template #footer>
+      <SButton :disabled="busy" @click="gitInstalling = false">取消</SButton>
+      <SButton
+        variant="primary"
+        form="git-install-form"
+        type="submit"
+        :loading="busy"
+        :disabled="!gitDraft.url.trim()"
+      >
+        安装
+      </SButton>
+    </template>
+  </UiModal>
+  <UiModal :open="!!gitSourcePlugin" title="Git 来源" @close="!gitUpdating && closeGit()">
+    <div v-if="gitSourcePlugin?.source" class="git-details">
+      <div class="git-detail-row">
+        <span>仓库</span>
+        <code>{{ gitSourcePlugin.source.url }}</code>
+      </div>
+      <div class="git-detail-row">
+        <span>分支/标签</span>
+        <code>{{ gitSourcePlugin.source.ref }}</code>
+        <UiBadge status="neutral" :label="refKindLabel(gitSourcePlugin.source.ref_kind)" />
+      </div>
+      <div v-if="gitSourcePlugin.source.subdir" class="git-detail-row">
+        <span>子目录</span>
+        <code>{{ gitSourcePlugin.source.subdir }}</code>
+      </div>
+      <div class="git-detail-row">
+        <span>当前提交</span>
+        <code>{{ gitSourcePlugin.source.commit }}</code>
+      </div>
+      <div class="git-detail-row">
+        <span>更新时间</span>
+        <span>{{ formatDate(gitSourcePlugin.source.updated_at) }}</span>
+      </div>
+      <div class="git-detail-row">
+        <span>页面</span>
+        <span>{{ pageModeLabel(gitSourcePlugin.source.page?.mode) }}</span>
+      </div>
+    </div>
+    <div class="git-check-card">
+      <div class="git-check-head">
+        <strong>更新检查</strong>
+        <UiBadge v-if="gitChecking" status="running" label="检查中" />
+        <UiBadge v-else-if="gitCheckError" status="error" label="检查失败" />
+        <UiBadge v-else-if="gitCheck?.update_available" status="warning" label="可更新" />
+        <UiBadge v-else-if="gitCheck" status="done" label="已是最新" />
+      </div>
+      <p v-if="gitCheckError" class="git-message error" role="alert">{{ gitCheckError }}</p>
+      <template v-if="gitCheck">
+        <div v-if="gitCheck.update_available" class="git-detail-row">
+          <span>远程提交</span>
+          <code>{{ gitCheck.remote_commit }}</code>
+        </div>
+        <p v-if="gitCheck.page_rebuild_required || gitCheck.sdk_changed" class="git-warning">
+          SDK {{ gitCheck.sdk_version || '—' }} → {{ gitCheck.current_sdk_version || '—' }}，页面需重新构建
+        </p>
+        <p v-if="gitCheck.local_modified" class="git-warning">本地程序文件已修改，更新会覆盖本地修改。</p>
+      </template>
+    </div>
+    <p v-if="gitUpdateError" class="git-message error" role="alert">{{ gitUpdateError }}</p>
+    <template #footer>
+      <SButton :disabled="gitUpdating" @click="closeGit()">关闭</SButton>
+      <SButton :loading="gitChecking" :disabled="gitChecking || gitUpdating" @click="checkGit">
+        检查更新
+      </SButton>
+      <SButton
+        variant="primary"
+        :loading="gitUpdating"
+        :disabled="
+          gitChecking ||
+          gitUpdating ||
+          (gitCheck
+            ? !gitCheck.update_available && !gitCheck.sdk_changed && !gitCheck.local_modified
+            : true)
+        "
+        @click="updateGit"
+      >
+        拉取更新
+      </SButton>
     </template>
   </UiModal>
 </template>
@@ -348,6 +600,59 @@ async function removePlugin() {
 .plugin-action:disabled {
   cursor: not-allowed;
   opacity: 0.45;
+}
+.git-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.git-details, .git-check-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.git-check-card {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-alt);
+}
+.git-check-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.git-detail-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.git-detail-row > span:first-child {
+  flex: 0 0 72px;
+}
+.git-detail-row code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 12px;
+}
+.git-warning {
+  margin: 0;
+  color: var(--warning);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.git-message {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.git-message.error {
+  color: var(--negative);
 }
 @media (max-width: 420px) {
   .plugin-actions {

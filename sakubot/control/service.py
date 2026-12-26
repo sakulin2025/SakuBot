@@ -14,6 +14,7 @@ from .restart import Restart
 from .startup_wake import StartupWake
 
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
+           'plugin.git_install','plugin.git_update',
            'project.build','project.publish','project.rollback','config.patch','system.restart'}
 
 
@@ -90,6 +91,11 @@ class Control:
             'plugin.delete':({**base,'purge':boolean,'confirm':{'const':True}},('id','confirm')),
             'plugin.import':({'path':{'type':'string','minLength':1},'include_data':boolean},('path',)),
             'plugin.export':({'id':base['id'],'include_data':boolean},('id',)),
+            'plugin.git_install':({'url':{'type':'string','minLength':1,'maxLength':2000},
+                                   'ref':{'type':'string','maxLength':200},
+                                   'subdir':{'type':'string','maxLength':300},
+                                   'enable':boolean},('url',)),
+            'plugin.git_update':(base,('id',)),
             'project.build':({'id':base['id']},('id',)),
             'project.publish':({**base,'version':{'type':'string','minLength':64,'maxLength':64},'enable':boolean},('id','version')),
             'project.rollback':({**base,'revision':{'type':'string','pattern':'^[0-9a-f-]+$'},'enable':boolean},('id','revision')),
@@ -105,6 +111,11 @@ class Control:
             jsonschema.validate(payload, object_schema(properties,required))
         except jsonschema.ValidationError as exc:
             raise ValueError('管理操作参数无效：'+'.'.join(str(item) for item in exc.absolute_path)) from None
+        if action == 'plugin.git_install':
+            from ..plugin_git import validate_ref, validate_subdir, validate_url
+            validate_url(payload['url'])
+            validate_ref(payload.get('ref', ''))
+            validate_subdir(payload.get('subdir', ''))
 
     async def notify_completed(self):
         if not self.runtime.config.settings.ready(): return
@@ -128,6 +139,11 @@ class Control:
         if action == 'plugin.reload': return await self.plugins.reload(p['id'],force=p.get('force',False))
         if action == 'plugin.delete': return await self.plugins.delete(p['id'],purge=p.get('purge',False),confirm=p.get('confirm',False),force=p.get('force',False))
         if action == 'plugin.import': return await self.plugins.import_archive(p['path'],p.get('include_data',False))
+        if action == 'plugin.git_install':
+            return await self.plugins.install_git(p['url'], p.get('ref',''), p.get('subdir',''),
+                                                  enable=p.get('enable',False), operation_id=op['id'])
+        if action == 'plugin.git_update':
+            return await self.plugins.update_git(p['id'], force=p.get('force',False), operation_id=op['id'])
         if action == 'plugin.export':
             path = await self.plugins.export_archive(p['id'],p.get('include_data',False))
             target = self.runtime.config.root/'workspace'/'artifacts'/('plugin-'+p['id']+'-'+op['id'][:8]+'.zip')

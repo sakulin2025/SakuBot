@@ -173,6 +173,23 @@ class WakeRoutingTests(unittest.TestCase):
         self.assertEqual(notice['text'], 'chat.alpha -> chat.bravo')
         self.assertEqual(notice['mode'], 'temporary')
 
+    def test_first_claim_does_not_become_its_own_previous_source(self):
+        from sakubot.wake_routing import restore_temporary
+        self.conversation.select('chat.alpha')
+        self.wake('chat.bravo', status='pending', temporary_wake=True)
+        event = self.store.claim()
+        inv = self.invoke(event, 'first')
+        activated = activate(self.runtime, event, inv)
+        self.assertEqual(json.loads(activated['meta'])['source_change_notice']['previous'], 'chat.alpha')
+        restore_temporary(self.runtime, inv)
+        self.assertEqual(self.conversation.last_wake_source(), 'chat.alpha')
+
+    def test_first_regular_wake_uses_previous_persistent_event(self):
+        self.wake('chat.alpha', status='done')
+        self.wake('chat.charlie', status='done', temporary_wake=True)
+        event, _ = self.activate_wake('chat.bravo', 'first')
+        self.assertEqual(json.loads(event['meta'])['source_change_notice']['previous'], 'chat.alpha')
+
     def test_legacy_state_infers_latest_activated_external_wake(self):
         self.conversation.select('chat.bravo')
         later_id = self.wake('chat.bravo', status='done')

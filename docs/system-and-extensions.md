@@ -4,7 +4,7 @@
 
 基础能力放在 sakubot/system：workspace、memory、skills、utilities、messaging。它们使用统一注册接口，但由系统独立发现和加载，不依赖 settings.plugins 的可选启用列表。基础能力无法停用、删除或单独重载，基础加载失败会暂停运行并显示错误。函数保留原名、工具追踪来源保留内部模块 ID，函数目录 API 显示“系统”来源。
 
-系统内置标签列出基础能力（锁定勾选）及可选内置插件 qq、team、timers、web、office。第三方标签只列出 data/plugins 中的扩展；第三方可以即时启停、重载、导入、导出和确认删除。新部署不预先选择可选插件，基础网页聊天能力自动可用。
+系统内置标签列出基础能力（锁定勾选）及可选内置插件 qq、team、timers、web、office。第三方标签只列出 data/plugins 中的扩展；第三方可以即时启停、重载、导入、导出、从 Git 安装并手动检查/更新，以及确认删除。新部署不预先选择可选插件，基础网页聊天能力自动可用。
 
 人格可见性只管理可选扩展，基础函数总是可用。系统声明的管理页面放“系统”，第三方声明的管理页面放“插件”；分组在后端页面声明时依据代码归属确定，前端按 manifest 分组，不写插件 ID 路由开关判断。
 
@@ -27,6 +27,22 @@ office 内部组合原 PDF、documents、spreadsheets 实现，保持16个函数
 格式：sakubot-plugin.json（format=sakubot-plugin, version=1, id, state_included）、plugin/ 程序、可选 plugin_data/ 与 state.json。压缩包上限50 MiB，展开上限150 MiB，最多5000项，导出使用相同上限。
 
 删除：先点击删除，再在显式关闭的确认框中确认（DELETE 接口同时要求 confirm=true）；默认只删除程序，勾选“清除配置与数据”才删除插件目录数据及其 KV、Agent 历史/待注入上下文。删除时停止插件，解除工具/页面/订阅/Agent，取消该插件仍在排队的 wake。框架审计记录和插件自建的未知共享 SQL 表保留，不推测它们可以删除。
+
+## Git 安装与更新
+
+首期支持可信管理员从 HTTP(S)、SSH、git 或 file Git 仓库安装与更新第三方插件，只执行显式操作：不自动后台更新、不在启动时更新，也不支持原地更换仓库或分支，来源变更需删除后重装。`ref` 留空时在安装时解析并固定记录默认分支名，后续检查、更新使用已记录的分支，不会重新解析远程 HEAD。私有仓库沿用容器已有 SSH key 或 Git 凭据，不接受 URL 内嵌账号、密码、令牌、查询参数或片段。
+
+接口：
+
+- `POST /api/plugin-git/install`，正文 `{url, ref?, subdir?, enable?}`，默认 `enable=false`；参数先校验再进入系统管理操作队列，返回 `operation_id`。
+- `GET /api/plugins/{id}/git-check`，只读同步检查远程提交和页面 SDK 版本差异，返回 `commit`、`remote_commit`、`update_available`、`page_rebuild_required`/`sdk_changed`、`local_modified`、`sdk_version`、`current_sdk_version` 等。
+- `POST /api/plugins/{id}/git-update`，仅使用已记录来源排队更新，显式触发，可选 `force` 沿用任务等待/中断语义。
+
+安装与更新先在 `data/temp` 暂存目录浅克隆，解析精确 commit，定位根目录或唯一子包（多包必须指定 `subdir`），校验 `plugin.json`、`__init__.py`、Python/JSON 语法、符号链接、路径、文件数（上限 5000）、展开体积（上限 150 MiB）、`requirements.txt` 依赖和 `requires.sakubot` 兼容范围。仅接受包目录，不支持单文件插件；忽略 `.git`、`node_modules`、`.venv`、`__pycache__`、`.env` 等。同名程序、系统能力、内置或已移除插件 ID 会被拒绝。
+
+页面处理采用混合方式：仓库包含 `web/index.html` 时在暂存目录使用运行镜像内置的 `/app/plugin-sdk/build-page.mjs` 构建页面并记录为 `source`；仅包含 `web/dist/index.html` 时接受预构建结果并记录为 `prebuilt`；两者都存在时从源码重新构建。安装或更新不会执行 `npm install`、`setup.py`、仓库安装脚本或自动安装 Python/系统依赖；依赖不满足或框架版本不兼容会拒绝操作并列出原因。缺少运行镜像 SDK 时源码页面构建失败，旧版插件保持不动。
+
+安装默认不启用，启用失败会移除新程序与来源记录。更新先完成拉取、校验和页面构建，再等待旧插件任务结束、保存旧版到 `plugin_revisions` 并替换程序；替换或加载失败恢复旧程序、旧来源记录与原启用状态。更新只替换程序目录，保留 `plugin_data`、KV 业务数据和原启用状态；依赖声明变化时提示重启。删除插件或从开发项目重新发布时清除 Git 来源绑定。来源记录保存在控制 KV，不写入插件目录；界面、日志、操作结果和公开 API 仅展示脱敏仓库地址。
 
 ## 本次交付
 

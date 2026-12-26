@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from sakubot.config import Settings
-from sakubot.conversation import Conversation
+from sakubot.conversation import Conversation, DeliveryRejected
 from sakubot.plugin import Invocation
 from sakubot.store import Store
 from sakubot.system.messaging import Extension as Messaging
@@ -43,7 +43,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
                 if source in self.fail_sources or (source, packet['type']) in self.fail_parts:
                     self.failed_deliveries.append((source, packet['type'],
                         packet.get('text', packet.get('url', '')), packet['reply_context']))
-                    raise RuntimeError('delivery failed')
+                    raise DeliveryRejected('delivery failed')
                 if field == 'received' and packet['text'] == 'hold':
                     self.blocked.set()
                     await self.release.wait()
@@ -83,7 +83,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
             if identifier in self.fail_sources or (identifier, packet['type']) in self.fail_parts:
                 self.failed_deliveries.append((identifier, packet['type'],
                     packet.get('text', packet.get('url', '')), packet['reply_context']))
-                raise RuntimeError('delivery failed')
+                raise DeliveryRejected('delivery failed')
             if packet['type'] == 'image':
                 self.image_received.append((identifier, packet['url'], packet['reply_context']))
             elif packet['type'] == 'text':
@@ -318,9 +318,10 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.store.one('SELECT count(*) AS n FROM deliveries')['n'], 2)
         for uid in ('response:first', 'response:similar', 'similar-notify', 'response:similar-target', 'response:different'):
             self.assertIsNotNone(self.runtime.store.one('SELECT id FROM events WHERE uid=?', (uid,)))
-        self.runtime.deliveries.enqueue_part.assert_not_called()
-        stored = self.runtime.store.kv_get(self.conversation.TEXT_DELIVERY_KEY)
-        self.assertEqual(stored, {'text': '现在需要检查这个问题', 'at': 1000.0})
+        self.runtime.deliveries.enqueue_part.assert_called_once_with(
+            'chat:chosen', {'type': 'text', 'text': '任务已经完成了'}, 'response:similar-target:0')
+        scope = self.conversation.delivery_scope(self.conversation.output_route(invocation))
+        self.assertEqual(self.conversation.text_history()[scope], {'text': '现在需要检查这个问题', 'at': 1000.0})
 
     async def test_similar_message_threshold_and_time_window_are_configurable(self):
         self.settings.conversation.ignore_similar_messages = True
@@ -379,11 +380,11 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         invocation = Invocation('run', 'main', metadata={'_reply_location': position})
         with patch('sakubot.conversation.time.time', return_value=1000.0):
             await self.conversation.respond('持久化消息', invocation=invocation, response_id='persisted')
-        self.assertEqual(self.runtime.store.kv_get(self.conversation.TEXT_DELIVERY_KEY),
-                         {'text': '持久化消息', 'at': 1000.0})
+        scope = self.conversation.delivery_scope(self.conversation.output_route(invocation))
+        self.assertEqual(self.conversation.text_history()[scope], {'text': '持久化消息', 'at': 1000.0})
 
         reloaded = Conversation(self.runtime)
-        reloaded.publish = Mock()
+        reloaded.publish = Mock(return_value=['sent'])
         route = {'run_id': 'run', 'delivery_target': '', 'send_to_source': True, 'position': None}
         with patch('sakubot.conversation.time.time', return_value=1005.0):
             await reloaded.deliver([{'type': 'text', 'text': '持久化消息'}], 'reloaded-skip', route)
@@ -391,6 +392,113 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         with patch('sakubot.conversation.time.time', return_value=1061.0):
             await reloaded.deliver([{'type': 'text', 'text': '持久化消息'}], 'reloaded-keep', route)
         reloaded.publish.assert_called_once()
+
+    async def test_temporary_restore_does_not_redirect_queued_replies(self):
+        from sakubot.wake_routing import activate, restore_temporary
+        self.conversation.select('chat.alpha')
+        event = self.runtime.store.event('wake', 'chat', 'temp', target='main',
+            meta={'conversation_source': 'chat.bravo', 'temporary_wake': True,
+                  'reply_context': {'root_id': 'thread'}})
+        inv = Invocation('temp', 'main', metadata={'wake_events': [event]})
+        self.runtime.current_run = {'id': 'temp'}
+        activate(self.runtime, event, inv)
+        for text in ('first', 'second'):
+            await self.conversation.respond(text, invocation=inv)
+        restore_temporary(self.runtime, inv)
+        await self.flush()
+        self.assertEqual(self.received, [('chat.bravo', text, {'root_id': 'thread'})
+                                        for text in ('first', 'second')])
+        self.assertEqual(self.conversation.current_source(), 'chat.alpha')
+
+    async def test_similarity_scoped_by_source_and_thread(self):
+        self.settings.conversation.ignore_similar_messages = True
+        self.runtime.store.kv_set(self.conversation.TEXT_DELIVERY_KEY, {'text': 'same', 'at': 1})
+        for source, root in [('alpha', 'one'), ('bravo', 'one'), ('alpha', 'two'), ('alpha', 'one')]:
+            position = self.activate('run', 'chat.' + source, root)
+            inv = Invocation('run', 'main', metadata={'_reply_location': position})
+            await self.conversation.respond('same', invocation=inv)
+        self.assertEqual([(s, c['root_id']) for s, _, c in self.received],
+                         [('chat.alpha', 'one'), ('chat.bravo', 'one'), ('chat.alpha', 'two')])
+
+    async def test_explicit_target_requires_confirmed_delivery(self):
+        from sakubot.delivery import Deliveries
+        self.runtime.deliveries = Deliveries(self.runtime)
+        self.settings.conversation.ignore_similar_messages = True
+        for i, target in enumerate(['a', 'a', 'b', 'a']):
+            await self.conversation.respond('same', delivery_target=target, response_id=str(i))
+            status = 'uncertain' if i == 0 else 'sent'
+            self.runtime.store.execute('UPDATE deliveries SET status=? WHERE id=?',
+                                       (status, f'response:{i}:0'))
+        self.assertEqual([row['target'] for row in self.runtime.store.rows(
+            'SELECT target FROM deliveries ORDER BY rowid')], ['a', 'a', 'b'])
+
+    async def test_long_text_only_filters_exact_matches(self):
+        self.settings.conversation.ignore_similar_messages = True
+        self.conversation.select('chat.alpha')
+        text = 'a' * 6000
+        with patch('sakubot.conversation.SequenceMatcher') as matcher:
+            for value in (text, text, text + 'b', 'a', 'a' * 100):
+                await self.conversation.respond(value)
+            matcher.assert_not_called()
+        self.assertEqual([v for _, v, _ in self.received], [text, text + 'b', 'a', 'a' * 100])
+
+    async def test_uncertain_does_not_fallback_or_suppress_retry(self):
+        self.settings.conversation.ignore_similar_messages = True
+        self.enable_fallback('chat.bravo')
+        self.conversation.select('chat.alpha')
+        handlers = self.conversation.sources['chat.alpha']['handlers']
+        with patch.dict(handlers, text=AsyncMock(side_effect=TimeoutError())):
+            await self.conversation.respond('retry')
+        self.assertEqual(self.conversation.current_source(), 'chat.alpha')
+        self.assertEqual(self.runtime.store.one('SELECT status FROM deliveries')['status'], 'uncertain')
+        await self.conversation.respond('retry')
+        self.assertEqual(self.received, [('chat.alpha', 'retry', {})])
+
+    async def test_rejected_delivery_only_records_successful_fallback_scope(self):
+        self.settings.conversation.ignore_similar_messages = True
+        self.enable_fallback('chat.bravo')
+        self.conversation.select('chat.alpha')
+        self.fail_sources.add('chat.alpha')
+        await self.conversation.respond('same')
+        await self.conversation.respond('same')
+        self.fail_sources.clear()
+        self.conversation.select('chat.alpha')
+        await self.conversation.respond('same')
+        self.assertEqual(self.received, [('chat.bravo', 'same', {}), ('chat.alpha', 'same', {})])
+
+    async def test_thread_identity_ignores_mattermost_post_id(self):
+        self.settings.conversation.ignore_similar_messages = True
+        position = self.activate('run', 'chat.alpha', 'thread')
+        inv = Invocation('run', 'main', metadata={'_reply_location': position})
+        for post_id in ('one', 'two'):
+            position['context'].update(kind='mattermost_thread', channel_id='channel', post_id=post_id)
+            await self.conversation.respond('same', invocation=inv)
+        self.assertEqual(len(self.received), 1)
+
+    async def test_mixed_rejected_and_uncertain_parts_stop_fallback(self):
+        self.enable_fallback('chat.bravo')
+        self.conversation.select('chat.alpha')
+        self.fail_parts.add(('chat.alpha', 'image'))
+        handlers = self.conversation.sources['chat.alpha']['handlers']
+        with patch.dict(handlers, text=AsyncMock(side_effect=TimeoutError())):
+            await self.conversation.respond([{'type': 'text', 'text': 'test'},
+                                             {'type': 'image', 'url': 'https://example.com/image'}])
+        self.assertEqual(self.conversation.current_source(), 'chat.alpha')
+        self.assertEqual([r['status'] for r in self.runtime.store.rows(
+            'SELECT status FROM deliveries ORDER BY rowid')], ['uncertain', 'failed'])
+
+    async def test_uncertain_fallback_stops_chain(self):
+        self.fail_sources.add('chat.alpha')
+        self.enable_fallback('chat.bravo')
+        self.declare_extra('charlie', fallback=True)
+        self.conversation.select('chat.alpha')
+        handlers = self.conversation.sources['chat.bravo']['handlers']
+        with patch.dict(handlers, text=AsyncMock(side_effect=RuntimeError())):
+            await self.conversation.respond('retry')
+        self.assertEqual(self.received, [])
+        self.assertEqual(self.conversation.current_source(), 'chat.bravo')
+        self.assertEqual([r['status'] for r in self.runtime.store.rows(
+            'SELECT status FROM deliveries ORDER BY rowid')], ['failed', 'uncertain'])
 
     async def test_builtin_web_source_is_fixed_and_cannot_be_faked(self):
         from sakubot.conversation import BUILTIN_WEB_SOURCE
@@ -498,7 +606,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue({'chat.alpha', 'chat.bravo', 'chat.charlie'} <= self.conversation._invalid_sources)
         rows = self.runtime.store.rows('SELECT target,status FROM deliveries ORDER BY rowid')
         self.assertEqual([(row['target'], row['status']) for row in rows],
-                         [('chat.alpha', 'uncertain'), ('chat.charlie', 'uncertain'), ('chat.bravo', 'uncertain')])
+                         [('chat.alpha', 'failed'), ('chat.charlie', 'failed'), ('chat.bravo', 'failed')])
 
     async def test_web_chat_send_uses_builtin_temporary_wake_and_isolates_external_source(self):
         from sakubot.chat import Chat
@@ -595,7 +703,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.store.rows("SELECT id FROM events WHERE kind='source_change'"), [])
         rows = self.runtime.store.rows("SELECT target,status FROM deliveries ORDER BY rowid")
         self.assertEqual([(row['target'], row['status']) for row in rows],
-                         [('chat.alpha', 'uncertain'), ('chat.bravo', 'sent')])
+                         [('chat.alpha', 'failed'), ('chat.bravo', 'sent')])
 
     async def test_fallback_candidates_order_by_last_used_desc_with_unknown_last(self):
         for name in ('charlie', 'delta', 'echo'):
@@ -702,7 +810,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.runtime.store.one("SELECT id FROM events WHERE uid='response:exhausted'"))
         rows = self.runtime.store.rows('SELECT target,status FROM deliveries ORDER BY rowid')
         self.assertEqual([(row['target'], row['status']) for row in rows],
-                         [('chat.alpha', 'uncertain'), ('chat.bravo', 'uncertain')])
+                         [('chat.alpha', 'failed'), ('chat.bravo', 'failed')])
 
     async def test_manual_source_switch_before_first_delivery_disables_fallback(self):
         self.enable_fallback('chat.alpha')
@@ -772,8 +880,8 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         invocation = Invocation('run-filter', 'main', metadata={'_reply_location': position})
         self.runtime.deliveries = Mock()
         with patch('sakubot.conversation.time.time', return_value=1000.0):
-            self.runtime.store.kv_set(self.conversation.TEXT_DELIVERY_KEY,
-                                      {'text': '重复内容', 'at': 1000.0})
+            scope = self.conversation.delivery_scope(self.conversation.output_route(invocation))
+            self.conversation.remember_delivery(scope, {'text': '重复内容'})
             await self.conversation.respond('隐藏', invocation=invocation,
                                             send_to_source=False, response_id='silent')
             await self.conversation.respond('（忽略）', invocation=invocation, response_id='paren')

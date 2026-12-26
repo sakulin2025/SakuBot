@@ -59,97 +59,128 @@
     }
   },
   "system_plugins": {
-    "returns": "返回值（分支1）: object\n返回值（分支1）.operation_id: string（可省略）；排队管理操作 ID\n返回值（分支1）.id: string（可省略）；操作 ID\n返回值（分支1）.status: string；管理操作状态\n返回值（分支1）.execution: string（可省略）；after_current_wake 表示本轮结束后执行\n返回值（分支1）.action: string（可省略）；管理动作\n返回值（分支1）.payload: object（可省略）；操作请求\n返回值（分支1）.payload 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值（分支1）.result（分支1）: object（可省略）\n返回值（分支1）.result（分支1） 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值（分支1）.result（分支2）: array（可省略）\n返回值（分支1）.result（分支2）[]: 任意JSON\n返回值（分支1）.result（分支3）: string（可省略）\n返回值（分支1）.result（分支4）: integer（可省略）\n返回值（分支1）.result（分支5）: number（可省略）\n返回值（分支1）.result（分支6）: boolean（可省略）\n返回值（分支1）.result（分支7）: null（可省略）\n返回值（分支1）.error: string（可省略）；失败说明\n返回值（分支2）: object\n返回值（分支2）.plugins: array；扫描后的插件目录\n返回值（分支2）.plugins[]: object；动态字段映射；具体键和值由所选远端 API、实体属性或扩展决定，须查对应接口文档，不猜字段\n返回值（分支2）.plugins[] 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值（分支2）.added: array；新发现插件 ID\n返回值（分支2）.added[]: string\n返回值（分支2）.removed: array（可省略）；已不存在的插件 ID\n返回值（分支2）.removed[]: string\n返回值（分支2）.changed: array（可省略）；发生变化的插件 ID\n返回值（分支2）.changed[]: string\n返回值（分支3）: array\n返回值（分支3）[]: object；动态字段映射；具体键和值由所选远端 API、实体属性或扩展决定，须查对应接口文档，不猜字段\n返回值（分支3）[] 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。",
+    "returns": "按动作返回不同结构：list 返回已安装插件数组；scan 返回增量扫描对象；git_check 返回同步只读检查对象；enable/disable/reload/delete/import/export/git_install/git_update 返回排队回执 {operation_id, status, execution}，实际执行结果和日志用 system_operations 查询。",
     "actions": {
       "list": {
         "parameters": {},
-        "returns": "array[插件清单]，当前安装信息。",
+        "returns": "array[object]：当前已安装插件清单，含 name、label、version、builtin、program_path、loaded、selected、availability 等；Git 安装的第三方插件带脱敏 source（type、url、ref、ref_kind、subdir、commit、installed_at、updated_at、page），不返回原始凭据。",
         "example": {
           "action": "list"
         },
-        "example_note": "动作选择示例；必需的目标ID、路径和参数须按parameters补齐，从当前目录读取，不能照抄虚构值执行。"
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       },
       "scan": {
         "parameters": {},
-        "returns": "插件增量扫描结果object，供发现新增插件。",
+        "returns": "object：plugins 为扫描后的插件清单，added 为新发现插件 ID，changed 为程序内容变化的插件 ID，removed 为已不存在的插件 ID。只读取文件与哈希，不自动执行或启用插件。",
         "example": {
           "action": "scan"
         },
-        "example_note": "动作选择示例；必需的目标ID、路径和参数须按parameters补齐，从当前目录读取，不能照抄虚构值执行。"
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       },
       "enable": {
         "parameters": {
-          "id": "操作已有插件时必填；import用path",
-          "path": "import必填工作空间包路径",
-          "force": "可选boolean"
+          "id": "必填插件 ID",
+          "force": "可选 boolean，仅在明确允许中断运行任务时为 true"
         },
-        "returns": "Operation object，含操作ID和状态；为后台操作提交结果，不代表操作完成，使用system_operations查询。",
+        "returns": "排队回执。任务结果 {name, enabled:true}；启用失败会使插件保持停用并记录错误，基础能力不能用于此动作。",
         "example": {
           "action": "enable"
         },
-        "example_note": "动作选择示例；必需的目标ID、路径和参数须按parameters补齐，从当前目录读取，不能照抄虚构值执行。"
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       },
       "disable": {
         "parameters": {
-          "id": "操作已有插件时必填；import用path",
-          "path": "import必填工作空间包路径",
-          "force": "可选boolean"
+          "id": "必填插件 ID",
+          "force": "可选 boolean，仅在明确允许中断运行任务时为 true"
         },
-        "returns": "Operation object，含操作ID和状态；为后台操作提交结果，不代表操作完成，使用system_operations查询。",
+        "returns": "排队回执。任务结果 {name, enabled:false}；默认等待插件任务结束，force=true 才中断任务，基础能力不能停用。",
         "example": {
           "action": "disable"
         },
-        "example_note": "动作选择示例；必需的目标ID、路径和参数须按parameters补齐，从当前目录读取，不能照抄虚构值执行。"
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       },
       "reload": {
         "parameters": {
-          "id": "操作已有插件时必填；import用path",
-          "path": "import必填工作空间包路径",
-          "force": "可选boolean"
+          "id": "必填插件 ID",
+          "force": "可选 boolean，仅在明确允许中断运行任务时为 true"
         },
-        "returns": "Operation object，含操作ID和状态；为后台操作提交结果，不代表操作完成，使用system_operations查询。",
+        "returns": "排队回执。任务结果 {name, reloaded:true}；重载会清理插件的工具、页面、触发源和声明的智能体，默认等待插件任务结束，失败时尝试恢复上一版。",
         "example": {
           "action": "reload"
         },
-        "example_note": "动作选择示例；必需的目标ID、路径和参数须按parameters补齐，从当前目录读取，不能照抄虚构值执行。"
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       },
       "delete": {
         "parameters": {
-          "id": "操作已有插件时必填；import用path",
-          "path": "import必填工作空间包路径",
-          "force": "可选boolean"
+          "id": "必填第三方插件 ID",
+          "confirm": "删除时必须为 true，须在用户明确确认后提供",
+          "purge": "可选 boolean，是否同时删除插件配置与业务数据，默认 false",
+          "force": "可选 boolean，仅在明确允许中断运行任务时为 true"
         },
-        "returns": "Operation object，含操作ID和状态；为后台操作提交结果，不代表操作完成，使用system_operations查询。",
+        "returns": "排队回执。任务结果 {deleted, data_removed}；删除会停用并移除程序、清除 Git 来源绑定，purge=true 才删除 plugin_data、该插件 KV 及 Agent 历史/待注入上下文。内置基础能力不可删除。",
         "example": {
           "action": "delete"
         },
-        "example_note": "动作选择示例；必需的目标ID、路径和参数须按parameters补齐，从当前目录读取，不能照抄虚构值执行。"
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       },
       "import": {
         "parameters": {
-          "id": "操作已有插件时必填；import用path",
-          "path": "import必填工作空间包路径",
-          "force": "可选boolean"
+          "path": "必填 ZIP 插件包的容器内路径（可位于 /data/workspace/artifacts 或其他容器内目录）",
+          "include_data": "可选 boolean，是否恢复包内配置与业务数据，默认 false"
         },
-        "returns": "Operation object，含操作ID和状态；为后台操作提交结果，不代表操作完成，使用system_operations查询。",
+        "returns": "排队回执。任务结果 {name, enabled:false, state_imported}；导入后不自动启用。同名插件已存在时拒绝覆盖；include_data=true 且包内带状态时才恢复数据，替换前备份现有状态。",
         "example": {
           "action": "import"
         },
-        "example_note": "动作选择示例；必需的目标ID、路径和参数须按parameters补齐，从当前目录读取，不能照抄虚构值执行。"
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       },
       "export": {
         "parameters": {
-          "id": "操作已有插件时必填；import用path",
-          "path": "import必填工作空间包路径",
-          "force": "可选boolean"
+          "id": "必填第三方插件 ID",
+          "include_data": "可选 boolean，是否打包配置与业务数据，默认 false"
         },
-        "returns": "Operation object，含操作ID和状态；为后台操作提交结果，不代表操作完成，使用system_operations查询。",
+        "returns": "排队回执。任务结果 {path} 为容器内导出 ZIP 路径（/data/workspace/artifacts/plugin-<id>-<operation>.zip）。默认只含程序与静态资源；include_data=true 才包含 plugin_data 和该插件 KV，可能含密钥，按用户要求处理，勿发送给无关目标。",
         "example": {
           "action": "export"
         },
-        "example_note": "动作选择示例；必需的目标ID、路径和参数须按parameters补齐，从当前目录读取，不能照抄虚构值执行。"
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
+      },
+      "git_install": {
+        "parameters": {
+          "url": "必填 Git 仓库地址；不能内嵌账号、令牌、查询参数或片段，私有仓库沿用容器 Git 凭据",
+          "ref": "可选分支、标签或 commit；留空时安装时解析并固定默认分支，后续检查和更新不重新解析远程 HEAD",
+          "subdir": "可选仓库内插件包子目录；留空使用根目录或自动识别唯一合法子包，多包时必填",
+          "enable": "可选 boolean，安装完成后是否启用，默认 false"
+        },
+        "returns": "排队回执。任务结果 {name, commit, ref, ref_kind, subdir, enabled, installed, source}；先在暂存目录克隆、校验清单/入口/语法/依赖/兼容范围与符号链接，并按需构建页面，再发布程序并记录来源。不执行 npm install、setup.py 或安装脚本；依赖不满足或 requires.sakubot 不兼容会拒绝。",
+        "example": {
+          "action": "git_install"
+        },
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
+      },
+      "git_check": {
+        "parameters": {
+          "id": "必填通过 Git 安装的插件 ID"
+        },
+        "returns": "同步只读对象，不进入队列：name、source、url（脱敏）、ref、ref_kind、subdir、commit、remote_commit、update_available、sdk_changed、page_rebuild_required、page_mode、sdk_version、current_sdk_version、local_modified、checked_at。仅使用已记录来源，不自动更新。",
+        "example": {
+          "action": "git_check"
+        },
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
+      },
+      "git_update": {
+        "parameters": {
+          "id": "必填通过 Git 安装的插件 ID",
+          "force": "可选 boolean，仅在明确允许中断运行任务时为 true"
+        },
+        "returns": "排队回执，只能使用已记录来源，不能原地更换仓库或分支。无更新且无需修复时结果 {name, updated:false, commit, enabled, message, source}；更新结果 {name, updated:true, commit, previous_commit, enabled, ref, ref_kind, subdir, dependencies_changed, restart_recommended, previous_version, page, source}。先在暂存目录拉取、校验并重建页面，再等待插件空闲并替换；失败恢复旧程序、来源记录和原启用状态，保留业务数据。",
+        "example": {
+          "action": "git_update"
+        },
+        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       }
-    }
+    },
+    "errors": "非 Git 安装的插件不能 git_check 或 git_update；git_install/git_update 参数无效、依赖不满足、框架版本不兼容、ID 冲突或页面构建失败时拒绝操作。git_check 同步抛错；排队操作将失败记录在 system_operations。"
   },
   "system_restart": {
     "returns": "返回值: object\n返回值.operation_id: string（可省略）；排队管理操作 ID\n返回值.id: string（可省略）；操作 ID\n返回值.status: string；管理操作状态\n返回值.execution: string（可省略）；after_current_wake 表示本轮结束后执行\n返回值.action: string（可省略）；管理动作\n返回值.payload: object（可省略）；操作请求\n返回值.payload 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值.result（分支1）: object（可省略）\n返回值.result（分支1） 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值.result（分支2）: array（可省略）\n返回值.result（分支2）[]: 任意JSON\n返回值.result（分支3）: string（可省略）\n返回值.result（分支4）: integer（可省略）\n返回值.result（分支5）: number（可省略）\n返回值.result（分支6）: boolean（可省略）\n返回值.result（分支7）: null（可省略）\n返回值.error: string（可省略）；失败说明"

@@ -1,5 +1,7 @@
 """Portable third-party packages. Archives are staged before publication."""
 import ast
+import hashlib
+import importlib.metadata
 import io
 import json
 import os
@@ -15,6 +17,7 @@ from .components import ALIASES, RETIRED, builtin
 
 MAX_ARCHIVE = 50 * 1024 * 1024
 MAX_EXPANDED = 150 * 1024 * 1024
+MAX_FILES = 5000
 IGNORED = {'__pycache__', '.git', '.venv', 'node_modules', '.DS_Store', '.env'}
 
 
@@ -39,6 +42,57 @@ def program_path(root, name):
 def owned_state(store, name):
     return {row['key']: json.loads(row['value']) for row in store.rows(
         "SELECT key,value FROM kv WHERE substr(key,1,?)=?", (len(name) + 1, name + ':'))}
+
+
+def tree_version(path):
+    if not path.exists():
+        raise ValueError('插件程序不存在')
+    digest = hashlib.sha256()
+    total = 0
+    files = [path] if path.is_file() else sorted(path.rglob('*'))
+    for file in files:
+        if file.is_symlink():
+            raise ValueError('插件程序不能包含符号链接')
+        if not file.is_file() or any(part in ('__pycache__', '.git', 'node_modules') for part in file.relative_to(path.parent if path.is_file() else path).parts):
+            continue
+        digest.update(str(file.relative_to(path.parent if path.is_file() else path)).encode())
+        total += file.stat().st_size
+        if total > MAX_EXPANDED:
+            raise ValueError('插件程序超过 150 MiB')
+        with file.open('rb') as source:
+            while chunk := source.read(512 * 1024):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
+def check_requirements(root):
+    dependencies = []
+    requirements = root / 'requirements.txt'
+    if not requirements.is_file():
+        return dependencies
+    from packaging.requirements import Requirement, InvalidRequirement
+    try:
+        lines = requirements.read_text(encoding='utf-8-sig').splitlines()
+    except UnicodeError:
+        raise ValueError('requirements.txt 编码无效') from None
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        try:
+            requirement = Requirement(line)
+        except InvalidRequirement:
+            raise ValueError('依赖须为 PyPI 包名和版本声明') from None
+        if requirement.url:
+            raise ValueError('依赖不支持外部 URL')
+        applicable = not requirement.marker or requirement.marker.evaluate()
+        try:
+            installed = importlib.metadata.version(requirement.name)
+        except importlib.metadata.PackageNotFoundError:
+            installed = ''
+        satisfied = not applicable or bool(installed and requirement.specifier.contains(installed, prereleases=True))
+        dependencies.append({'requirement': line, 'installed': installed, 'satisfied': satisfied, 'applicable': applicable})
+    return dependencies
 
 
 def add_tree(archive, folder, prefix):
