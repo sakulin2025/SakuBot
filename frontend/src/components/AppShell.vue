@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BrandLogo from './BrandLogo.vue'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { buildNavigation } from '../navigation'
@@ -27,16 +28,7 @@ const arrangementSchedule = computed(() => store.status?.arrangement_schedule)
     ></SButton>
     <aside class="sidebar" :class="{ 'mobile-open': mobileOpen }">
       <RouterLink to="/" class="brand" @click="mobileOpen = false">
-        <span class="brand-logo">
-          <svg width="25" height="25" viewBox="0 0 32 32" fill="none">
-            <path
-              d="M24 8H13a5 5 0 000 10h6a4 4 0 010 8H8"
-              stroke="currentColor"
-              stroke-width="3.4"
-              stroke-linecap="round"
-            />
-          </svg>
-        </span>
+        <BrandLogo />
         <span>SakuBot</span>
         <span class="version-tag">{{ store.status?.version }}</span>
       </RouterLink>

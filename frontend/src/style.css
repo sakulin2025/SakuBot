@@ -136,19 +136,6 @@ h3 {
   letter-spacing: -0.6px;
   white-space: nowrap;
 }
-.brand-logo {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--s-radius);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 22px;
-  font-weight: 700;
-  box-shadow: none;
-}
 .version-tag {
   font-size: 9px;
   letter-spacing: 0;
@@ -1060,10 +1047,6 @@ details summary {
   flex-direction: column;
   gap: 25px;
   color: var(--accent);
-}
-.boot-screen .brand-logo {
-  width: 44px;
-  height: 44px;
 }
 .login-page {
   min-height: 100vh;
@@ -2025,11 +2008,6 @@ details summary {
   background: var(--surface);
   border-right: 1px solid var(--border);
   box-shadow: none;
-}
-.brand-logo {
-  background: var(--accent);
-  box-shadow: none;
-  border-radius: var(--s-radius);
 }
 .nav-item {
   border-radius: var(--s-control-radius);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BrandLogo from './components/BrandLogo.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useConsole } from './stores/console'
 import AppShell from './components/AppShell.vue'
@@ -79,14 +80,14 @@ onUnmounted(() => {
 </script>
 <template>
   <div v-if="loading" class="boot-screen">
-    <span class="brand-logo">S</span>
+    <BrandLogo :size="44" />
     <UiIcon name="loading" class="spinning" />
   </div>
   <div v-else-if="!store.authenticated" class="login-page">
     <div class="login-decoration"></div>
     <form class="login-card" @submit.prevent="login">
       <div class="login-brand">
-        <span class="brand-logo">S</span>
+        <BrandLogo />
         <span>SakuBot</span>
       </div>
       <h1>登录控制台</h1>

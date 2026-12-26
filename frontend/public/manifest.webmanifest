@@ -1,0 +1,37 @@
+{
+  "id": "/",
+  "name": "SakuBot",
+  "short_name": "SakuBot",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f5fa",
+  "theme_color": "#6249cc",
+  "icons": [
+    {
+      "src": "icons/sakubot-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/sakubot-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/sakubot-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "主对话",
+      "url": "/chat"
+    }
+  ]
+}

@@ -1,4 +1,8 @@
-# SakuBot 0.23.0
+<h1 align="center">
+  <img src="docs/assets/sakubot.svg" alt="SakuBot" width="408" />
+</h1>
+
+<p align="center">v0.23.0</p>
 
 [MCP 客户端](docs/mcp-client.md)：插件页的 MCP 标签页管理外部服务和插件自管理来源，支持 stdio、Streamable HTTP、SSE 及 SSH 中介；Agent 可通过工具配置并当轮加载能力。
 

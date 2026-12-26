@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BrandLogo from '../../components/BrandLogo.vue'
 import { computed } from 'vue'
 import {
   DropdownMenuContent,
@@ -40,16 +41,7 @@ function changeTheme(value: unknown) {
   <header class="chat-header">
     <div class="chat-header-inner">
       <a class="chat-brand" href="/chat" aria-label="SakuBot 主对话">
-        <span class="chat-brand-logo" aria-hidden="true">
-          <svg width="21" height="21" viewBox="0 0 32 32" fill="none">
-            <path
-              d="M24 8H13a5 5 0 000 10h6a4 4 0 010 8H8"
-              stroke="currentColor"
-              stroke-width="3.4"
-              stroke-linecap="round"
-            />
-          </svg>
-        </span>
+        <BrandLogo :size="32" />
         <span class="chat-brand-name">SakuBot</span>
       </a>
 

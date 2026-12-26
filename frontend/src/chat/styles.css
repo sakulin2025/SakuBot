@@ -189,18 +189,6 @@ kbd {
   letter-spacing: -0.3px;
 }
 
-.chat-brand-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  flex: 0 0 auto;
-}
-
 .login-card h1 {
   margin: 26px 0 8px;
   font-size: 24px;
@@ -366,12 +354,6 @@ kbd {
   gap: 9px;
   color: var(--ink);
   white-space: nowrap;
-}
-
-.chat-brand .chat-brand-logo {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
 }
 
 .chat-brand-name {
