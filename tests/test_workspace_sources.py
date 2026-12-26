@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from tests.plugin_repositories import repository
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -27,7 +28,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.store.db.close)
         self.runtime = Runtime(Config(), self.store)
         self.runtime.registry.runtime = self.runtime
-        extension_dir = Path(__file__).resolve().parents[1] / 'extensions' / 'ssh_devices'
+        extension_dir = repository('ssh_devices')
         shutil.copytree(extension_dir, self.root / 'plugins' / 'ssh_devices',
                         ignore=shutil.ignore_patterns('__pycache__', 'web'))
         await self.runtime.registry.enable('workspace')

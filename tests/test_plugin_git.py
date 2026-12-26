@@ -130,6 +130,27 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
     def url(self):
         return self.repo.as_uri()
 
+    async def test_bundled_plugin_tracks_main_and_updates_without_reinstall(self):
+        from sakubot import preinstalled
+        packages = self.root / 'bundles'
+        write_plugin(self.repo, 'qq')
+        first = commit(self.repo, 'initial')
+        write_plugin(packages / 'qq', 'qq')
+        (packages / 'sources.json').write_text(json.dumps({'qq': {
+            'url': self.url(), 'ref': 'main', 'ref_kind': 'branch', 'commit': first, 'subdir': ''}}))
+        with patch.object(preinstalled, 'PACKAGES', packages), patch.object(preinstalled, 'IDS', ('qq',)):
+            preinstalled.bootstrap(self.config, self.store)
+            self.assertFalse((await self.control.plugins.check_git('qq'))['update_available'])
+            self.store.kv_set('qq:setting', 'keep')
+            write_plugin(self.repo, 'qq', version='1.1.0')
+            latest = commit(self.repo, 'upgrade')
+            self.assertTrue((await self.control.plugins.check_git('qq'))['update_available'])
+            self.assertEqual((await self.control.plugins.update_git('qq'))['commit'], latest)
+            preinstalled.bootstrap(self.config, self.store)
+            self.assertEqual(load_sources(self.store)['qq']['commit'], latest)
+            self.assertEqual(self.store.kv_get('qq:setting'), 'keep')
+            self.assertFalse((await self.control.plugins.check_git('qq'))['local_modified'])
+
     async def test_validation_rejects_credentials_options_and_unsafe_paths(self):
         for bad in ('https://user:pass@example.com/repo.git', 'https://token@example.com/repo.git',
                     'https://example.com/repo.git?token=secret', 'https://example.com/repo.git#secret',
@@ -349,7 +370,7 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, '体积'):
                 await self.control.plugins.install_git(limits.as_uri())
 
-        for name, message in (('qq', 'ID 无效或与系统能力重名'), ('team', '插件功能已移除')):
+        for name, message in (('office', 'ID 无效或与系统能力重名'), ('team', '插件功能已移除')):
             conflict = self.root / 'source' / ('conflict-' + name)
             init_repo(conflict)
             write_plugin(conflict, name, '1.0.0')

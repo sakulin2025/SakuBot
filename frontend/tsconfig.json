@@ -20,6 +20,10 @@
     "src/**/*.ts",
     "src/**/*.vue",
     "vite.config.ts",
+    "../../sakubot-plugins/sbp-qq/web/src/**/*.ts",
+    "../../sakubot-plugins/sbp-qq/web/src/**/*.vue",
+    "../../sakubot-plugins/sbp-mattermost/web/src/**/*.ts",
+    "../../sakubot-plugins/sbp-mattermost/web/src/**/*.vue",
     "../sakubot/plugins/*/web/src/**/*.ts",
     "../sakubot/plugins/*/web/src/**/*.vue"
   ]

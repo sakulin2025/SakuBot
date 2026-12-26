@@ -1,14 +1,70 @@
-"""Install bundled third-party plugins once into a fresh data volume."""
+"""Install bundled third-party plugins once on first deployment or conversion from built-in."""
 import io
 import json
+import time
 import zipfile
 from pathlib import Path
 
-from .plugin_packages import add_tree, import_package, program_path
+from . import plugin_git
+from .plugin_packages import add_tree, import_package, program_path, tree_version
 
-IDS = ('ssh_devices', 'qweather', 'deepseek_balance', 'alist_manage', 'ha_control', 'minecraft_status')
+FORMER_BUILTINS = ('qq', 'mattermost')
+IDS = FORMER_BUILTINS + ('ssh_devices', 'qweather', 'deepseek_balance', 'alist_manage', 'ha_control', 'minecraft_status')
 PACKAGES = Path(__file__).resolve().parent.parent / 'preinstalled'
 KEY = 'preinstalled:state'
+
+
+def matches_bundle(program, directory):
+    # The old importer reformatted plugin.json. Repository ignore rules and
+    # SDK-generated assets do not identify the plugin source revision.
+    def files(root):
+        return {path for path in plugin_git.scan_tree(root)
+                if path.parts[:2] != ('web', 'dist') and path.name != '.gitignore'}
+    paths = files(directory)
+    if not program.is_dir() or files(program) != paths:
+        return False
+    for path in paths:
+        left, right = program / path, directory / path
+        if path.name == 'plugin.json':
+            if json.loads(left.read_text()) != json.loads(right.read_text()):
+                return False
+        elif left.read_bytes() != right.read_bytes():
+            return False
+    return True
+
+
+def bind_repositories(config, store, names):
+    manifest = PACKAGES / 'sources.json'
+    if not manifest.is_file():
+        return False
+    bundles = json.loads(manifest.read_text())
+    sources = plugin_git.load_sources(store)
+    sdk = plugin_git.sdk_version()
+    for name in names:
+        if name in sources or name not in bundles:
+            continue
+        try:
+            program = program_path(config.root, name)
+            if not program.is_dir():
+                continue
+            bundle = PACKAGES / name
+            matched = matches_bundle(program, bundle)
+            version = tree_version(program)
+        except (ValueError, OSError):
+            continue
+        web = program / 'web'
+        mode = 'source' if (web / 'index.html').is_file() else (
+            'prebuilt' if (web / 'dist/index.html').is_file() else 'none')
+        record = bundles[name]
+        now = time.time()
+        sources[name] = {
+            **record, 'commit': record['commit'] if matched else '',
+            'program_hash': version if matched else '', 'installed_at': now, 'updated_at': now,
+            'page': {'mode': mode, 'sdk_version': sdk if mode == 'source' and matched else '',
+                     'source_hash': plugin_git.hash_web(web, mode)},
+        }
+    plugin_git.save_sources(store, sources)
+    return True
 
 
 def bootstrap(config, store):
@@ -16,37 +72,23 @@ def bootstrap(config, store):
         return
     state = store.kv_get(KEY)
     if state is None:
-        ids = []
-        for name in IDS:
-            try:
-                program_path(config.root, name)
-                ids.append(name)
-            except ValueError:
-                pass
-        state = {'status': 'installing' if config.fresh_install else 'complete', 'ids': ids}
+        state = {'status': 'installing' if config.fresh_install else 'complete', 'ids': []}
         store.kv_set(KEY, state)
-    if state.get('status') != 'installing':
-        # Label newly bundled plugins already installed on an existing deployment,
-        # without installing absent plugins or restoring deliberately removed ones.
-        changed = False
-        for name in IDS:
-            if name in state.get('ids', []):
-                continue
-            try:
-                program_path(config.root, name)
-            except ValueError:
-                continue
-            state.setdefault('ids', []).append(name)
-            changed = True
-        if changed:
-            store.kv_set(KEY, state)
-        return
+    # Old installations may still list Mattermost after its program was removed.
+    # Keep conversion independent of the removable catalog labels.
+    fresh = state.get('status') == 'installing'
+    convert = not state.get('messaging_converted')
+    ids = state.setdefault('ids', [])
+    candidates = set(ids)
     for name in IDS:
-        if name in state['ids']:
+        install = fresh or (convert and name in FORMER_BUILTINS)
+        if not install and name in ids:
             continue
         try:
             program_path(config.root, name)
         except ValueError:
+            if not install:
+                continue
             directory = PACKAGES / name
             web = directory / 'web'
             has_page_source = (web / 'index.html').is_file()
@@ -57,7 +99,11 @@ def bootstrap(config, store):
                 archive.writestr('sakubot-plugin.json', json.dumps({'format': 'sakubot-plugin', 'version': 1, 'id': name, 'state_included': False}))
                 add_tree(archive, directory, 'plugin')
             import_package(config, store, data.getvalue())
-        state['ids'].append(name)
+            candidates.add(name)
+        if name not in ids:
+            ids.append(name)
+    if not state.get('repositories_bound') and bind_repositories(config, store, sorted(candidates)):
+        state['repositories_bound'] = True
+    state.update(status='complete', messaging_converted=True)
+    if state != store.kv_get(KEY):
         store.kv_set(KEY, state)
-    state['status'] = 'complete'
-    store.kv_set(KEY, state)

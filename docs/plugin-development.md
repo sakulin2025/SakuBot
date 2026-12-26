@@ -770,7 +770,7 @@ QQ 只声明一个 manage 页面，内部使用 NapCat、人物、外部消息�
 
 外部消息回应位于 QQ 插件的 `external_reply.py` 模块，使用 `external/*` 插件 API；模板、会话绑定和启用状态保存在 `qq:external_reply`。两个声明 Agent 为 `qq:judge`、`qq:summarizer`。回应总开关即时更新消息订阅，不重载 QQ 连接或其他 Agent。停用整个 QQ 插件则按统一生命周期撤销消息订阅、页面和声明 Agent。
 
-部署迁移脚本 `sakubot/plugins/qq/merge_external.py` 负责移除旧插件选择，迁移模板、会话绑定、Agent 人格与模型覆盖、持久上下文和可见插件引用；保留原功能启用状态。配置和数据库备份在 `data/migrations/before-qq-merge-*`。
+部署迁移脚本 `../sakubot-plugins/sbp-qq/merge_external.py` 负责移除旧插件选择，迁移模板、会话绑定、Agent 人格与模型覆盖、持久上下文和可见插件引用；保留原功能启用状态。配置和数据库备份在 `data/migrations/before-qq-merge-*`。
 
 ## 显式事件响应目标（0.15.5）
 

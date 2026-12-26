@@ -2,6 +2,7 @@ import asyncio
 import json
 import tempfile
 import unittest
+from tests.plugin_repositories import plugin as fixture_plugin
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -959,7 +960,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.received[-1], ('chat.bravo', '再次', {}))
 
     async def test_mattermost_manual_sources_default_to_fallback_and_redeclare_on_mode_change(self):
-        from sakubot.plugins.mattermost.channels import ChannelSources
+        ChannelSources = fixture_plugin('mattermost', 'channels').ChannelSources
         conversation = self.conversation
 
         class Dummy(ChannelSources):
@@ -1012,7 +1013,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(catalog['mattermost.' + source_b]['fallback'])
 
     async def test_qq_private_main_source_defaults_to_fallback(self):
-        from sakubot.plugins.qq.main_sources import MainSources
+        MainSources = fixture_plugin('qq', 'main_sources').MainSources
         conversation = self.conversation
 
         class Dummy(MainSources):

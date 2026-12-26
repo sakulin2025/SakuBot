@@ -283,7 +283,7 @@ async function removePlugin() {
       <div class="plugin-name-row">
         <h2>{{ plugin.label }}</h2>
         <UiBadge v-if="plugin.required" status="enabled" label="基础能力" class="plugin-core-tag" />
-        <UiBadge v-else-if="plugin.preinstalled" status="neutral" label="预装插件" class="plugin-core-tag" />
+        <UiBadge v-else-if="plugin.preinstalled && !plugin.source" status="neutral" label="预装插件" class="plugin-core-tag" />
         <UiBadge v-if="plugin.source" status="accent" label="Git" class="plugin-core-tag" :title="plugin.source.url" />
       </div>
       <span class="plugin-id mono">{{ plugin.name }}</span>
@@ -460,7 +460,7 @@ async function removePlugin() {
       </div>
       <div class="git-detail-row">
         <span>当前提交</span>
-        <code>{{ gitSourcePlugin.source.commit }}</code>
+        <code>{{ gitSourcePlugin.source.commit || '旧版安装，版本未确认' }}</code>
       </div>
       <div class="git-detail-row">
         <span>更新时间</span>

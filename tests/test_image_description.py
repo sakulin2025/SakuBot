@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from tests.plugin_repositories import plugin as fixture_plugin
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,8 +12,8 @@ from PIL import Image
 from sakubot.config import Config, Settings
 from sakubot.model import Model
 from sakubot.plugin import Invocation
-from sakubot.plugins.mattermost import Extension as Mattermost
-from sakubot.plugins.qq.messages import Messages
+Mattermost = fixture_plugin('mattermost').Extension
+Messages = fixture_plugin('qq', 'messages').Messages
 from sakubot.runtime import Runtime
 from sakubot.store import Store
 

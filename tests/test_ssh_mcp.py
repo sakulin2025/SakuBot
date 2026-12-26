@@ -3,12 +3,13 @@ import asyncio
 import contextlib
 import json
 import unittest
+from tests.plugin_repositories import plugin as fixture_plugin
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from extensions.ssh_devices import Extension
-from extensions.ssh_devices.client import PluginError
-from extensions.ssh_devices.mcp_sources import MCPSources
+Extension = fixture_plugin('ssh_devices').Extension
+PluginError = fixture_plugin('ssh_devices', 'client').PluginError
+MCPSources = fixture_plugin('ssh_devices', 'mcp_sources').MCPSources
 from sakubot.mcp_client import connection as module
 from sakubot.mcp_client.configuration import DEFAULTS
 from sakubot.mcp_client.diagnostics import Diagnostics, StderrTail

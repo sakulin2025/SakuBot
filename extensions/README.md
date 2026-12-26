@@ -1,9 +1,11 @@
 # SakuBot 外部插件
 
-这些包通过公共 Plugin API 加载。SSH 设备、和风天气、DeepSeek 余额查询、AList、Home Assistant、我的世界服务器状态作为预装第三方插件随镜像提供，首次部署时导入 `data/plugins`，默认不启用。其他插件仍需手动导入。状态与配置在 `data/plugin_data` 或框架提供的插件命名空间 KV 中。删除程序不删除业务数据，删除后重启不会重新导入。
+这些包通过公共 Plugin API 加载。SSH 设备、和风天气、DeepSeek 余额查询、AList、Home Assistant、我的世界服务器状态、QQ、Mattermost 作为预装第三方插件随镜像提供，首次部署时导入 `data/plugins`，默认不启用。其他插件仍需手动导入。状态与配置在 `data/plugin_data` 或框架提供的插件命名空间 KV 中。删除程序不删除业务数据，删除后重启不会重新导入。
 
 | 包 | 页面与能力 |
 | --- | --- |
+| qq | NapCat、SnowLuma 连接、消息归档和外部回应 |
+| mattermost | 频道、话题、命令、回调与消息投递 |
 | audio_terminal | ESP32 音频终端设备控制、WAV播放、设备事件与脚本触发源 |
 | ssh_devices | SSH 设备、公钥、独立会话、Windows PowerShell/POSIX终端、并行执行、SFTP与共享工作空间文件交付 |
 | ha_control | HA连接、初始化草稿、房间、实体、别名分组、实时查询、批量控制、用户操作手册 |
@@ -16,6 +18,19 @@
 | context_reminders | 单一主上下文中的背景提醒、指定目标参考、有效期 |
 | freereps_activity | FreeReps 健康及训练查询，训练记录轮询、去重与主动事件 |
 | calorie_calendar | 每日热量摄入和消耗记录、确认统计、日历和饮食估算技能 |
+
+## 预装仓库
+
+预装插件独立维护在主仓库同级的 `sakubot-plugins/sbp-<插件 ID>`。每个目录都是独立 Git 仓库。构建镜像时使用 GitHub 的 main 分支，开发机未推送的改动不会进入镜像。下方本地批量构建命令只覆盖本目录保留的扩展。
+
+- [qq](https://github.com/sakulin2025/sbp-qq)
+- [mattermost](https://github.com/sakulin2025/sbp-mattermost)
+- [ssh_devices](https://github.com/sakulin2025/sbp-ssh_devices)
+- [qweather](https://github.com/sakulin2025/sbp-qweather)
+- [deepseek_balance](https://github.com/sakulin2025/sbp-deepseek_balance)
+- [alist_manage](https://github.com/sakulin2025/sbp-alist_manage)
+- [ha_control](https://github.com/sakulin2025/sbp-ha_control)
+- [minecraft_status](https://github.com/sakulin2025/sbp-minecraft_status)
 
 ## 发布
 
@@ -39,4 +54,4 @@ SSH保留同一私钥、服务器指纹、设备与会话记录；网络连接�
 
 本轮已解析依赖的精确版本见 requirements.lock；在同架构运行镜像中安装 `python -m pip install --target /data/plugin_dependencies -r requirements.lock` 可复用。核心现支持异步感知钩子，天气和ScanElf仅在模型请求或用户主动查询时按缓存规则访问服务，不进行闲置轮询。SSH下载等工作空间产物可用 workspace_publish 交付到主对话。
 
-Mattermost 为可选内置插件，源码位于 `sakubot/plugins/mattermost`，新部署默认关闭，不再作为第三方预装包导入。既有启用状态和 `plugin_data/mattermost` 配置、KV 数据沿用。
+QQ 和 Mattermost 从内置插件迁为预装插件。旧部署首次升级时补齐缺失的程序，保留已有程序、启用状态、配置和 KV 数据。

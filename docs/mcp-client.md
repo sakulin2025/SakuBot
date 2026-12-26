@@ -52,7 +52,7 @@ mcp_tools 保留主智能体专属兼容入口：action=list 按 query、offset�
 
 `from sakubot.mcp_client import stdio_transport` 提供字节通道适配：`stdio_transport(read, write)` 接受 `await read() -> bytes`（空字节表示 EOF）及 `await write(bytes)`。异步上下文返回 MCP SDK 所需的消息流，通道及远端进程由调用插件持有。stdout 只承载 MCP，stderr 须独立消费。
 
-SSH 参考实现位于 `extensions/ssh_devices/mcp_sources.py` 和 `mcp_transport.py`。核心不识别 SSH 设备字段，也不提供 SSH 专属配置表单。
+SSH 参考实现位于 `../sakubot-plugins/sbp-ssh_devices/mcp_sources.py` 和 `mcp_transport.py`。核心不识别 SSH 设备字段，也不提供 SSH 专属配置表单。
 
 传输工厂可声明可选关键字参数 `diagnostics=None`。框架传入诊断对象后，插件可使用 `set_phase(name)`、`set_hint(text)`、`add_secrets(values)`、`feed_stderr(bytes)` 和 `set_exit_code(code)` 报告进度及原因；`set_hint('')` 清除传输提示。提示与 stderr 一样经过配置秘密值脱敏，不应放入原始响应体或额外凭据。旧式无参数工厂继续兼容。
 
