@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 HELPERS = {
-    'script_wake': 'await tools["script_wake"](content, data=None, wake_details="", message_tail=None, send_result_to_source=True)：唤醒主智能体；data可按需查询。message_tail 为分类列表，每类含 name、source、fields；字段含 key、label、文本 value 和可选文本 identity。同一 Agent 相邻业务消息逐字段去重，缺失不发送、再次出现发送。info.time 由框架生成；wake_details 作为 source.details 单一文本字段。',
+    'script_wake': 'await tools["script_wake"](content, data=None, wake_details="", message_tail=None, send_result_to_source=True)：唤醒主智能体；data可按需查询。message_tail 为分类列表，每类含 name、source、fields；字段含 key、label、文本 value 和可选文本 identity。同一 Agent 相邻业务消息逐字段去重，缺失不发送、再次出现发送。info.time 和不去重的 info.workspace 由框架生成；wake_details 作为 source.details 单一文本字段。',
     'script_notify': 'await tools["script_notify"](content, send_result_to_source=True, include_context=False)：发送固定通知。',
     'script_log': 'tools["script_log"](message, **data)：同步写执行日志。',
     'script_state_get': 'tools["script_state_get"](key, default=None)：同步读取该脚本的持久状态。',

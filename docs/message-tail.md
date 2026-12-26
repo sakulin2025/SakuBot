@@ -4,7 +4,7 @@
 
 ## 输入
 
-`Plugin.emit`、`receive_main`、`Agent.wake`、`virtual_wake`、脚本 `script_wake` 和 `POST /api/events` 支持可选的 `message_tail`。事件的 `meta.message_tail`、直接唤醒的 `metadata.message_tail` 也可提供同一结构；显式参数优先，`[]` 表示没有自定义字段。框架仍自动生成时间。
+`Plugin.emit`、`receive_main`、`Agent.wake`、`virtual_wake`、脚本 `script_wake` 和 `POST /api/events` 支持可选的 `message_tail`。事件的 `meta.message_tail`、直接唤醒的 `metadata.message_tail` 也可提供同一结构；显式参数优先，`[]` 表示没有自定义字段。框架仍自动生成时间和工作空间。
 
 ```python
 message_tail = [{
@@ -18,11 +18,13 @@ message_tail = [{
 await self.emit('wake', '请查看这条消息。', message_tail=message_tail)
 ```
 
-分类名为以字母开头的小写字母、数字和下划线；分类名不重复。字段键在分类内唯一；`label` 为单行非空文本，`value` 为文本；`None` 或空字符串表示缺失。可选文本 `identity` 参与比较，用来区分同名对象，不写入模型正文。`source` 记录生成来源，不是模型身份授权。`info.time` 为保留字段，不能由调用方覆盖。
+分类名为以字母开头的小写字母、数字和下划线；分类名不重复。字段键在分类内唯一；`label` 为单行非空文本，`value` 为文本；`None` 或空字符串表示缺失。可选文本 `identity` 参与比较，用来区分同名对象，不写入模型正文。`source` 记录生成来源，不是模型身份授权。`info.time` 和 `info.workspace` 为保留字段，不能由调用方覆盖。
 
 既有 `wake_details` 作为 `source.details` 单一字段，不解析其行文结构，不能同时提供同名字段。结构化资料应直接传字段，原始载荷和内部定位信息继续保存在事件元数据中。`wake_event_info` 返回完整 `message_tail`，不受本轮省略影响。
 
 ## 增量规则
+
+每条新业务消息都在 `<info>` 中显示当前 Shell 工作空间，例如 `- 工作空间：local /data/workspace`。只取工作空间 ID 和根路径，不参与相邻去重。单条命令的目标和 cwd 不改变此字段。当前选择失效时暂时省略，重新选择后恢复。
 
 比较同一 Agent 按实际入模顺序紧邻的上一条业务消息，使用完整分类快照，不按会话分别保存基准。助手回复、工具结果、临时注入和分类恢复消息不改变基准。字段的标签、值或身份比较值变化时发送；其他字段省略，分类没有需要发送的字段时连同 XML 标签一起省略。
 

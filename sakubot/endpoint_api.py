@@ -7,7 +7,7 @@ import uuid
 from anyio import CancelScope
 from fastapi import Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .auth import require_admin
 from .conversation_endpoint import Channel
@@ -15,8 +15,30 @@ from .conversation_endpoint import Channel
 
 class Question(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    username: str | None = None
+    source: str | None = None
+    source_fields: dict[str, str | None] = Field(default_factory=dict)
     text: str = Field(min_length=1, max_length=200000)
     request_id: str = Field(default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=128)
+
+    @field_validator('username', 'source')
+    @classmethod
+    def single_line(cls, value):
+        value = (value or '').strip()
+        if len(value.splitlines()) > 1:
+            raise ValueError('来源字段须为单行文本')
+        return value or None
+
+    @field_validator('source_fields')
+    @classmethod
+    def custom_fields(cls, fields):
+        result = {}
+        for label, value in fields.items():
+            label = cls.single_line(label)
+            if not label or label in ('用户名', '来源', 'username', 'source') or label in result:
+                raise ValueError('自定义来源字段名称为空、重复或与内置字段冲突')
+            result[label] = cls.single_line(value)
+        return result
 
 
 def acknowledge(receipt, success):
@@ -86,7 +108,7 @@ async def reader(ws, endpoint, channel):
             if not isinstance(data, dict) or data.pop('type', 'ask') != 'ask':
                 raise ValueError('invalid_request')
             question = Question.model_validate(data)
-            await endpoint.submit(channel, question.text, question.request_id)
+            await endpoint.submit(channel, **question.model_dump())
         except (ValidationError, json.JSONDecodeError):
             channel.emit('error', code='invalid_request')
         except ValueError as exc:
@@ -131,7 +153,7 @@ def register_endpoint(app, runtime, authorize):
             raise HTTPException(404, '会话端点未启用')
         channel = Channel(temporary=True)
         try:
-            await endpoint.submit(channel, question.text, question.request_id)
+            await endpoint.submit(channel, **question.model_dump())
         except BaseException:
             endpoint.leave(channel)
             raise

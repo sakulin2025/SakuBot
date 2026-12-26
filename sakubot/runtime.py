@@ -541,11 +541,11 @@ class Runtime:
             tools = [tool.schema() for tool in available]
             wake_context(messages, inv, self.prompt_environment(inv))
             from . import message_tail as tails
-            tails.prepare(messages)
+            tails.prepare(messages, workspace=self.workspaces.message_info(inv))
             await self.compression.compact(messages, inv, tools, request_tail=inv.temporary_next)
             await self.prepare_wake_batch(messages, inv)
             wake_context(messages, inv, self.prompt_environment(inv))
-            tails.prepare(messages)
+            tails.prepare(messages, workspace=self.workspaces.message_info(inv))
             available = self.registry.model_tools(inv) if selected and selected.capabilities.tools else []
             tools = [tool.schema() for tool in available]
             one_shot = [transient_row(row, scope='request') for row in ordered(inv.temporary_next)]

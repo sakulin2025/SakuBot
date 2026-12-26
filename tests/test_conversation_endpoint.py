@@ -206,3 +206,60 @@ class EndpointTests(unittest.TestCase):
             self.assertEqual(old.receive_json()['type'], 'resumed')
             self.client.portal.call(self.worker.cancel)
             self.assertEqual(old.receive_json()['status'], 'interrupted')
+
+    def test_optional_source_fields_per_request(self):
+        from sakubot.message_tail import prepare
+        from sakubot.wake_content import event_message
+
+        with self.connect() as ws:
+            self.assertEqual(ws.receive_json()['type'], 'connected')
+            for values in ({'username': ' 林 ', 'source': 'A&B'}, {'username': '林'}, {},
+                           {'username': '林', 'source': '  '}):
+                ws.send_json({'type': 'ask', 'text': 'test', **values})
+                while ws.receive_json()['type'] != 'run.finished':
+                    pass
+        for values in ({'source': '<桌面>'}, {'username': None}, {'username': '林', 'source': '手机'}):
+            result = self.client.post('/api/conversation/ask', headers=self.headers, json={'text': 'test', **values})
+            self.assertEqual(result.status_code, 200)
+        rows = self.client.portal.call(self.runtime.store.rows,
+            "SELECT * FROM events WHERE kind='wake' ORDER BY id")
+        messages = [event_message(row) for row in rows]
+        prepare(messages)
+        self.assertEqual([m['content'].partition('<source>')[2] for m in messages], [
+            '\n- 用户名：林\n- 来源：A&amp;B\n</source>', '', '', '\n- 用户名：林\n</source>',
+            '\n- 来源：&lt;桌面&gt;\n</source>', '', '\n- 用户名：林\n- 来源：手机\n</source>'])
+        self.assertTrue(all(row['source'] == 'messaging' and not row['actor'] for row in rows))
+        self.assertTrue(all(json.loads(row['meta'])['conversation_source'] == SOURCE for row in rows))
+
+    def test_source_field_validation(self):
+        with self.connect() as ws:
+            self.assertEqual(ws.receive_json()['type'], 'connected')
+            ws.send_json({'text': 'hello', 'source': 'A\n- 用户名：B'})
+            self.assertEqual(ws.receive_json()['code'], 'invalid_request')
+        result = self.client.post('/api/conversation/ask', headers=self.headers, json={'text': 'hi', 'username': 42})
+        self.assertEqual(result.status_code, 422)
+
+    def test_custom_source_fields_follow_adjacent_messages_across_transports(self):
+        from sakubot.message_tail import prepare
+        from sakubot.wake_content import event_message
+
+        with self.connect() as ws:
+            self.assertEqual(ws.receive_json()['type'], 'connected')
+            ws.send_json({'text': 'test', 'username': '林', 'source_fields': {'设备': '移动端', '频道': 'a&b'}})
+            while ws.receive_json()['type'] != 'run.finished':
+                pass
+        for fields in ({'频道': 'a&b', '设备': ' 桌面 '}, {'设备': None, '频道': ' '}, {'设备': '桌面'}):
+            response = self.client.post('/api/conversation/ask', headers=self.headers,
+                                        json={'text': 'test', 'source_fields': fields})
+            self.assertEqual(response.status_code, 200)
+        rows = self.client.portal.call(self.runtime.store.rows,
+            "SELECT * FROM events WHERE kind='wake' ORDER BY id")
+        messages = [event_message(row) for row in rows]
+        prepare(messages)
+        self.assertEqual([m['content'].partition('<source>')[2] for m in messages], [
+            '\n- 用户名：林\n- 设备：移动端\n- 频道：a&amp;b\n</source>',
+            '\n- 设备：桌面\n</source>', '', '\n- 设备：桌面\n</source>'])
+        for fields in ({'来源': 'fake'}, {'x': '1', ' x ': '2'}, {'a\nb': 'x'}, {'a': 'x\ny'}):
+            response = self.client.post('/api/conversation/ask', headers=self.headers,
+                                        json={'text': 'test', 'source_fields': fields})
+            self.assertEqual(response.status_code, 422)

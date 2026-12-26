@@ -126,6 +126,14 @@ class WorkspaceSources:
             raise ValueError('工作空间配置已更新，请重新切换')
         return item
 
+    def message_info(self, invocation):
+        try:
+            item = self.effective(invocation)
+        except ValueError:
+            # A stale selection has no effective target until the Agent switches.
+            return None
+        return f'{item.id} {item.directory}'
+
     def switch(self, invocation, item):
         if invocation.origin != 'agent':
             raise ValueError('程序调用 workspace_shell 时请显式指定 workspace_id')

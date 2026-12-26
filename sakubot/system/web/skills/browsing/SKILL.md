@@ -18,6 +18,7 @@ functions: {"web_fetch": {"backend": "web_fetch", "timeout": 120}, "web_search":
 
 # 联网检索与阅读
 
+- web_search 是常驻工具，可直接调用。web_fetch 仍可按需加载或通过本技能调用。
 - 用户给出网页地址时优先 web_fetch；需要查找页面时先 web_search，再读取相关结果正文。
 - 使用网络搜索页面选定的服务。Tavily 使用自己的 Key；DeepSeek 使用独立 Key 或已配置的官方供应商。DeepSeek 的查询含日期算符最多 128 字。搜索未配置时，仍可用 web_fetch 读取已知链接。不要编造搜索结果。
 - web_fetch 支持 offset/max_chars 分页；has_more=true 时按 next_offset 继续，refresh=true 强制更新。短期缓存保留抓取时间。

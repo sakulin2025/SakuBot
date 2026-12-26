@@ -5,6 +5,7 @@ import time
 import uuid
 
 from .conversation import DeliveryRejected, PARTS
+from .message_tail import section
 
 SOURCE = 'messaging.endpoint'
 
@@ -113,7 +114,7 @@ class Endpoint:
             if self.waiting:
                 self.promote(self.waiting)
 
-    async def submit(self, channel, text, request_id):
+    async def submit(self, channel, text, request_id, *, username=None, source=None, source_fields=None):
         if not self.enabled or channel.closed:
             raise ValueError('disabled')
         if not channel.temporary and (channel is not self.active or self.waiting):
@@ -121,7 +122,15 @@ class Endpoint:
         if request_id in channel.pending.values():
             raise ValueError('duplicate_request')
         self.channels[channel.id] = channel
+        fields = []
+        if username:
+            fields.append(('username', '用户名', username))
+        if source:
+            fields.append(('source', '来源', source))
+        fields.extend(('custom.' + label, label, value)
+                      for label, value in (source_fields or {}).items() if value)
         event = await self.conversation.receive('messaging', 'endpoint', text, temporary=channel.temporary,
+            message_tail=[section('source', fields, source=SOURCE)] if fields else None,
             label='会话端点', meta={'endpoint_channel': channel.id, 'endpoint_request': request_id})
         channel.pending[event['id']] = request_id
         channel.emit('accepted', request_id=request_id)

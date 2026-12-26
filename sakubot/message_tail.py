@@ -37,8 +37,8 @@ def normalize(value):
             if not isinstance(field, dict):
                 raise ValueError('尾随字段须为对象')
             key, label, text = field.get('key'), field.get('label'), field.get('value')
-            if not isinstance(key, str) or not key or key in keys or (name == 'info' and key == 'time'):
-                raise ValueError('尾随字段键须非空且不重复，info.time 由框架生成')
+            if not isinstance(key, str) or not key or key in keys or (name == 'info' and key in ('time', 'workspace')):
+                raise ValueError('尾随字段键须非空且不重复，info.time 和 info.workspace 由框架生成')
             keys.add(key)
             if not isinstance(label, str) or not label.strip() or '\n' in label or '\r' in label:
                 raise ValueError('尾随字段 label 须为单行非空文本')
@@ -97,6 +97,9 @@ def decide(current, previous):
         fields = []
         for field in item['fields']:
             prior = old.pop(field['key'], None)
+            if item['name'] == 'info' and field['key'] == 'workspace':
+                fields.append({**field, 'status': 'sent', 'reason': 'always'})
+                continue
             same = prior is not None and fingerprint(field) == fingerprint(prior)
             fields.append({**field, 'status': 'unchanged' if same else 'sent',
                            'reason': 'unchanged' if same else ('changed' if prior else 'added')})
@@ -114,7 +117,7 @@ def decide(current, previous):
     return {'baseline': previous['id'] if previous else None, 'categories': result}
 
 
-def prepare(messages):
+def prepare(messages, *, workspace=None):
     """Finalize unsent rows in admission order; restore anchors lost to compression."""
     previous, last_row, known = None, None, {}
     for row in messages:
@@ -131,6 +134,12 @@ def prepare(messages):
                 previous, known = None, {}
             continue
         if not tail['frozen']:
+            info = next(item for item in tail['categories'] if item['name'] == 'info')
+            fields = [field for field in info['fields'] if field['key'] != 'workspace']
+            if workspace:
+                index = 1 if fields and fields[0]['key'] == 'time' else 0
+                fields.insert(index, {'key': 'workspace', 'label': '工作空间', 'value': workspace})
+            info['fields'] = fields
             tail['decision'] = decide(tail, previous)
             sent = [{**item, 'fields': [field for field in item['fields'] if field['status'] == 'sent']}
                     for item in tail['decision']['categories']]

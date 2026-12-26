@@ -8,6 +8,8 @@
 
 [插件开发文档](docs/plugin-development.md)：外部插件安装、工具、事件、Agent 单例、消息订阅、管理页面及当前实现边界。
 
+[对外会话端点开发指南](docs/conversation-endpoint.md)介绍如何验证实例地址和访问密钥，通过单次询问或持续连接与 Agent 对话。
+
 ## 启动
 
 ```sh
