@@ -80,3 +80,20 @@ class PreinstalledTests(unittest.TestCase):
         plugin_git.save_sources(self.store, {})
         preinstalled.bootstrap(self.config, self.store)
         self.assertEqual(plugin_git.load_sources(self.store), {})
+
+    def test_existing_mimo_binds_after_initial_repository_migration(self):
+        self.store.kv_set(preinstalled.KEY, {'status': 'complete', 'ids': ['qq'],
+                                            'messaging_converted': True, 'repositories_bound': True})
+        self.store.kv_set('mimo_audio:custom', 'saved')
+        local = self.plugins / 'mimo_audio'
+        local.mkdir()
+        (local / '__init__.py').write_text('# bundled')
+        (local / 'plugin.json').write_text('{"name":"mimo_audio"}')
+        preinstalled.bootstrap(self.config, self.store)
+        sources = plugin_git.load_sources(self.store)
+        self.assertEqual(set(sources), {'mimo_audio'})
+        self.assertEqual(sources['mimo_audio']['commit'], 'a' * 40)
+        self.assertEqual(self.store.kv_get('mimo_audio:custom'), 'saved')
+        plugin_git.save_sources(self.store, {})
+        preinstalled.bootstrap(self.config, self.store)
+        self.assertEqual(plugin_git.load_sources(self.store), {})

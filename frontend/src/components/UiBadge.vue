@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-const props = defineProps<{ status?: string; label?: string }>()
+const props = withDefaults(defineProps<{ status?: string; label?: string; dot?: boolean }>(), {
+  dot: true,
+})
 const labels: Record<string, string> = {
   done: '已完成',
   info: '信息',
@@ -55,7 +57,7 @@ const tone = computed(() =>
 </script>
 <template>
   <span class="badge" :class="tone">
-    <span class="badge-dot"></span>
+    <span v-if="props.dot" class="badge-dot"></span>
     {{ label || labels[status || ''] || status }}
   </span>
 </template>

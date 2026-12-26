@@ -8,10 +8,13 @@ from types import SimpleNamespace
 import httpx
 from fastapi import FastAPI
 
-from extensions.mimo_audio import transport as mimo
+from tests.plugin_repositories import plugin
 from sakubot.config import ModelConfig, ProviderConfig, Settings
 from sakubot.speech import synthesize, transcribe
 from sakubot.speech_api import register_speech_api
+
+
+mimo = plugin('mimo_audio', 'transport')
 
 
 def wav_sample():

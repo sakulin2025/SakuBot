@@ -76,6 +76,11 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
         await runtime.control.plugins.reload(identifier)
         return await plugin_registry()
 
+    @app.get('/api/preinstalled-plugins/missing', dependencies=auth)
+    async def missing_preinstalled_plugins():
+        from .preinstalled import missing
+        return missing(config)
+
     @app.post('/api/plugin-git/install', dependencies=auth)
     async def install_git_plugin(request: Request):
         try:

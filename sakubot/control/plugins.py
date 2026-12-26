@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import plugin_git
+from .. import plugin_git, preinstalled
 from ..components import canonical, required
 from ..plugin_git import (clone_ref, load_sources, page_rebuild_required, prepare_program, public_source,
                           public_url, remote_commit, resolve_remote_ref, save_sources,
@@ -133,10 +133,10 @@ class Plugins:
             if identifier in sources:
                 sources.pop(identifier, None)
                 save_sources(store, sources)
-            preinstalled = store.kv_get('preinstalled:state', {})
-            if identifier in preinstalled.get('ids', []):
-                preinstalled['ids'].remove(identifier)
-                store.kv_set('preinstalled:state', preinstalled)
+            state = store.kv_get(preinstalled.KEY, {})
+            if identifier in state.get('ids', []):
+                state['ids'].remove(identifier)
+                store.kv_set(preinstalled.KEY, state)
             if purge:
                 folder = self.runtime.config.root / 'plugin_data' / identifier
                 if folder.is_symlink():
@@ -166,13 +166,16 @@ class Plugins:
             return ''
         return '\n'.join(line.strip() for line in lines if line.strip() and not line.strip().startswith('#'))
 
-    async def install_git(self, url, ref='', subdir='', enable=False, operation_id=''):
+    async def install_git(self, url, ref='', subdir='', enable=False, operation_id='', *, reinstall_id=''):
         if type(enable) is not bool:
             raise ValueError('插件启用状态无效')
-        url = validate_url(url)
-        ref = validate_ref(ref)
-        subdir = validate_subdir(subdir)
         async with self.control.lock:
+            if reinstall_id:
+                url, ref, subdir = preinstalled.reinstall_source(self.runtime.config, reinstall_id)
+            else:
+                url = validate_url(url)
+                ref = validate_ref(ref)
+                subdir = validate_subdir(subdir)
             root = self.runtime.config.root
             staging_root = root / 'temp'
             staging_root.mkdir(parents=True, exist_ok=True)
@@ -181,7 +184,8 @@ class Plugins:
                 stage = Path(tmp)
                 resolved = await resolve_remote_ref(url, ref)
                 commit = await clone_ref(url, resolved, stage / 'repo', log=log)
-                prepared = await prepare_program(stage / 'repo', subdir, stage / 'program', log=log)
+                prepared = await prepare_program(stage / 'repo', subdir, stage / 'program',
+                                                 expected_name=reinstall_id, log=log)
                 name = prepared['name']
                 destination = root / 'plugins' / name
                 single = destination.with_suffix('.py')
@@ -204,6 +208,11 @@ class Plugins:
                     save_sources(store, sources)
                     if enable:
                         await self._toggle(name, True)
+                    if reinstall_id:
+                        state = store.kv_get(preinstalled.KEY, {})
+                        if name not in state.setdefault('ids', []):
+                            state['ids'].append(name)
+                            store.kv_set(preinstalled.KEY, state)
                 except BaseException:
                     if enable:
                         try:

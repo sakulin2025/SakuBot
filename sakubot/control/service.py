@@ -14,7 +14,7 @@ from .restart import Restart
 from .startup_wake import StartupWake
 
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
-           'plugin.git_install','plugin.git_update',
+           'plugin.git_install','plugin.git_update','plugin.reinstall',
            'project.build','project.publish','project.rollback','config.patch','system.restart'}
 
 
@@ -63,6 +63,14 @@ class Control:
             requester = 'system_control'
             if not self.runtime.registry.loaded(requester):
                 raise ValueError('系统管理插件未启用')
+        if action == 'plugin.reinstall':
+            from ..preinstalled import reinstall_source
+            reinstall_source(self.runtime.config, payload['id'])
+            pending = self.runtime.store.one(
+                "SELECT id,status FROM system_operations WHERE action=? AND status IN ('queued','running') "
+                "AND json_extract(payload,'$.id')=? LIMIT 1", (action, payload['id']))
+            if pending:
+                return {'operation_id': pending['id'], 'status': pending['status'], 'execution': 'queued'}
         if action == 'system.restart':
             if not self.restart.supported():
                 raise ValueError('当前启动方式不支持内部重启')
@@ -95,6 +103,7 @@ class Control:
                                    'ref':{'type':'string','maxLength':200},
                                    'subdir':{'type':'string','maxLength':300},
                                    'enable':boolean},('url',)),
+            'plugin.reinstall':({'id':base['id']},('id',)),
             'plugin.git_update':(base,('id',)),
             'project.build':({'id':base['id']},('id',)),
             'project.publish':({**base,'version':{'type':'string','minLength':64,'maxLength':64},'enable':boolean},('id','version')),
@@ -142,6 +151,8 @@ class Control:
         if action == 'plugin.git_install':
             return await self.plugins.install_git(p['url'], p.get('ref',''), p.get('subdir',''),
                                                   enable=p.get('enable',False), operation_id=op['id'])
+        if action == 'plugin.reinstall':
+            return await self.plugins.install_git('', operation_id=op['id'], reinstall_id=p['id'])
         if action == 'plugin.git_update':
             return await self.plugins.update_git(p['id'], force=p.get('force',False), operation_id=op['id'])
         if action == 'plugin.export':

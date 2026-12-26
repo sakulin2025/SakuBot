@@ -10,6 +10,7 @@ import ThemePalettePicker from '../components/ThemePalettePicker.vue'
 import ArrangementScheduleSettings from './settings/ArrangementScheduleSettings.vue'
 import ContextUsage from './settings/ContextUsage.vue'
 import MemorySettings from './settings/MemorySettings.vue'
+import ReinstallPlugins from './settings/ReinstallPlugins.vue'
 import RestartSystemAction from './settings/RestartSystemAction.vue'
 import WebSearchSettings from './settings/WebSearchSettings.vue'
 import { rememberToken } from '../credentials'
@@ -26,7 +27,7 @@ const groups = [
   { value: 'model-requests', label: '模型请求' },
   { value: 'memory', label: '长期记忆' },
   { value: 'theme', label: '主题' },
-  { value: 'security', label: '安全与维护' },
+  { value: 'security', label: '系统维护' },
 ]
 const activeGroup = ref(groups[0].value)
 const showRuntimeForm = computed(() => !['theme', 'memory', 'security'].includes(activeGroup.value))
@@ -530,6 +531,7 @@ function changeGroup(group: string) {
             <RestartSystemAction />
           </div>
         </SCard>
+        <ReinstallPlugins v-if="activeGroup === 'security'" />
         <SCard title="管理令牌">
           <SForm class="form-body security-form" :disabled="tokenBusy" @submit="saveNow">
             <SFormItem label="新令牌" for="new-admin-token" required>

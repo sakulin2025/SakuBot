@@ -9,9 +9,60 @@ from . import plugin_git
 from .plugin_packages import add_tree, import_package, program_path, tree_version
 
 FORMER_BUILTINS = ('qq', 'mattermost')
-IDS = FORMER_BUILTINS + ('ssh_devices', 'qweather', 'deepseek_balance', 'alist_manage', 'ha_control', 'minecraft_status')
+IDS = FORMER_BUILTINS + ('ssh_devices', 'qweather', 'deepseek_balance', 'alist_manage', 'ha_control', 'minecraft_status', 'mimo_audio')
 PACKAGES = Path(__file__).resolve().parent.parent / 'preinstalled'
 KEY = 'preinstalled:state'
+
+
+def repository_manifest():
+    try:
+        data = json.loads((PACKAGES / 'sources.json').read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def git_source(record):
+    if not isinstance(record, dict):
+        return None
+    try:
+        return (plugin_git.validate_url(record.get('url')),
+                plugin_git.validate_ref(record.get('ref')),
+                plugin_git.validate_subdir(record.get('subdir')))
+    except ValueError:
+        return None
+
+
+def occupied(config, name):
+    path = config.root / 'plugins' / name
+    return any(p.exists() or p.is_symlink() for p in (path, path.with_suffix('.py')))
+
+
+def missing(config):
+    bundles = repository_manifest()
+    rows = []
+    for name in IDS:
+        if occupied(config, name):
+            continue
+        try:
+            metadata = json.loads((PACKAGES / name / 'plugin.json').read_text())
+            label = metadata.get('label') if isinstance(metadata, dict) else None
+        except (OSError, ValueError):
+            label = None
+        rows.append({'id': name, 'label': label or name,
+                     'installable': git_source(bundles.get(name)) is not None})
+    return rows
+
+
+def reinstall_source(config, name):
+    if name not in IDS:
+        raise ValueError('不属于预装插件')
+    if occupied(config, name):
+        raise ValueError('同名插件已存在')
+    source = git_source(repository_manifest().get(name))
+    if not source:
+        raise ValueError('预装插件缺少有效的 Git 来源，无法安装')
+    return source
 
 
 def matches_bundle(program, directory):
@@ -34,14 +85,13 @@ def matches_bundle(program, directory):
 
 
 def bind_repositories(config, store, names):
-    manifest = PACKAGES / 'sources.json'
-    if not manifest.is_file():
+    bundles = repository_manifest()
+    if not bundles:
         return False
-    bundles = json.loads(manifest.read_text())
     sources = plugin_git.load_sources(store)
     sdk = plugin_git.sdk_version()
     for name in names:
-        if name in sources or name not in bundles:
+        if name in sources or not git_source(bundles.get(name)) or not bundles[name].get('commit'):
             continue
         try:
             program = program_path(config.root, name)
@@ -79,7 +129,10 @@ def bootstrap(config, store):
     fresh = state.get('status') == 'installing'
     convert = not state.get('messaging_converted')
     ids = state.setdefault('ids', [])
-    candidates = set(ids)
+    # Older images recorded one flag for the whole initial catalog. Only
+    # consider new IDs once, so unbinding an existing repository is durable.
+    processed = set(state.get('repository_ids', ids if state.get('repositories_bound') else []))
+    candidates = set(ids) - processed
     for name in IDS:
         install = fresh or (convert and name in FORMER_BUILTINS)
         if not install and name in ids:
@@ -102,7 +155,10 @@ def bootstrap(config, store):
             candidates.add(name)
         if name not in ids:
             ids.append(name)
-    if not state.get('repositories_bound') and bind_repositories(config, store, sorted(candidates)):
+            if name not in processed:
+                candidates.add(name)
+    if (set(IDS) - processed or candidates) and bind_repositories(config, store, sorted(candidates)):
+        state['repository_ids'] = sorted(processed.union(IDS))
         state['repositories_bound'] = True
     state.update(status='complete', messaging_converted=True)
     if state != store.kv_get(KEY):

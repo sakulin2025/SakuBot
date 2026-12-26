@@ -18,7 +18,9 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | `control/service.py` | 框架拥有的执行队列和共享管理入口 |
 | `supervisor.py` | 父进程托管工作进程，不需要 Docker socket |
 | `sakubot/system/system_control` | 随系统启动的主智能体工具、Skill 和管理接口 |
-| `frontend/src/views/settings/RestartSystemAction.vue` | 「设置 → 安全与维护」中的重启入口 |
+| `frontend/src/views/settings/RestartSystemAction.vue` | 「设置 → 系统维护」中的重启入口 |
+
+「设置 → 系统维护 → 重新安装已删除的预装插件」通过 `GET /api/preinstalled-plugins/missing` 列出当前镜像预装清单中缺少本地程序的插件。没有有效 Git 来源的条目显示“无法安装”。重装通过 `POST /api/system-operations` 提交 `{"action":"plugin.reinstall","payload":{"id":"qq"}}`。服务端只使用镜像清单声明的仓库、引用和子目录，从 Git 拉取并核对包名。成功后恢复预装标记和 Git 更新入口，默认停用，保留未清除的配置与数据。拉取失败时不使用镜像中的旧程序替代。
 
 控制台重启与智能体管理工具使用同一套底层服务。队列和操作查询 API 不依赖插件生命周期。插件停用会取消尚未执行的智能体管理请求；正在执行的操作由核心收尾。
 

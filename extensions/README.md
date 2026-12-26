@@ -1,11 +1,12 @@
 # SakuBot 外部插件
 
-这些包通过公共 Plugin API 加载。SSH 设备、和风天气、DeepSeek 余额查询、AList、Home Assistant、我的世界服务器状态、QQ、Mattermost 作为预装第三方插件随镜像提供，首次部署时导入 `data/plugins`，默认不启用。其他插件仍需手动导入。状态与配置在 `data/plugin_data` 或框架提供的插件命名空间 KV 中。删除程序不删除业务数据，删除后重启不会重新导入。
+这些包通过公共 Plugin API 加载。SSH 设备、和风天气、DeepSeek 余额查询、AList、Home Assistant、我的世界服务器状态、QQ、Mattermost、MiMo 音频作为预装第三方插件随镜像提供，首次部署时导入 `data/plugins`，默认不启用。其他插件仍需手动导入。状态与配置在 `data/plugin_data` 或框架提供的插件命名空间 KV 中。删除程序不删除业务数据，删除后重启不会重新导入。
 
 | 包 | 页面与能力 |
 | --- | --- |
 | qq | NapCat、SnowLuma 连接、消息归档和外部回应 |
 | mattermost | 频道、话题、命令、回调与消息投递 |
+| mimo_audio | MiMo 语音识别、合成和音色管理 |
 | audio_terminal | ESP32 音频终端设备控制、WAV播放、设备事件与脚本触发源 |
 | ssh_devices | SSH 设备、公钥、独立会话、Windows PowerShell/POSIX终端、并行执行、SFTP与共享工作空间文件交付 |
 | ha_control | HA连接、初始化草稿、房间、实体、别名分组、实时查询、批量控制、用户操作手册 |
@@ -30,6 +31,7 @@
 - [deepseek_balance](https://github.com/sakulin2025/sbp-deepseek_balance)
 - [alist_manage](https://github.com/sakulin2025/sbp-alist_manage)
 - [ha_control](https://github.com/sakulin2025/sbp-ha_control)
+- [mimo_audio](https://github.com/sakulin2025/sbp-mimo_audio)
 - [minecraft_status](https://github.com/sakulin2025/sbp-minecraft_status)
 
 ## 发布

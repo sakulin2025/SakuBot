@@ -10,6 +10,7 @@ ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-deepseek_balance.git#
 ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-alist_manage.git#main /sbp-alist_manage/
 ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-ha_control.git#main /sbp-ha_control/
 ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-minecraft_status.git#main /sbp-minecraft_status/
+ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-mimo_audio.git#main /sbp-mimo_audio/
 
 FROM ${BASE_IMAGE} AS dependencies
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 SAKUBOT_DATA=/data
@@ -19,7 +20,7 @@ RUN apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 instal
 
 FROM dependencies AS plugin-export
 COPY scripts/bundle-plugins.py /bundle-plugins.py
-RUN --mount=from=plugin-repos,target=/repos,ro python /bundle-plugins.py /repos /bundles https://github.com/sakulin2025 qq mattermost ssh_devices qweather deepseek_balance alist_manage ha_control minecraft_status
+RUN --mount=from=plugin-repos,target=/repos,ro python /bundle-plugins.py /repos /bundles https://github.com/sakulin2025 qq mattermost ssh_devices qweather deepseek_balance alist_manage ha_control minecraft_status mimo_audio
 
 FROM ${NODE_IMAGE} AS frontend
 WORKDIR /frontend
