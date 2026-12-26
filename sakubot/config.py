@@ -103,6 +103,7 @@ class ModelConfig(BaseModel):
 
 
 class ConversationSettings(BaseModel):
+    endpoint_enabled: bool = False
     model_config = ConfigDict(extra="forbid")
     mode: Literal['intelligent'] = 'intelligent'
     targets: list[str] = Field(default_factory=list, max_length=100)

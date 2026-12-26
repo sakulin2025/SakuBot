@@ -68,17 +68,21 @@ def media_url(value):
 def register_artifacts(app, runtime):
     @app.get('/api/artifacts/{token}')
     async def download(token: str):
-        if not re.fullmatch(r'[0-9a-f]{64}', token):
-            raise HTTPException(404, '附件不存在')
-        folder = runtime.config.root / 'artifacts' / token
-        try:
-            data = json.loads((folder / 'metadata.json').read_text())
-            if data['expires'] < time.time():
-                raise HTTPException(410, '附件已过期')
-            return FileResponse(folder / 'content', media_type=data['mime'], filename=data['name'],
-                content_disposition_type='inline' if data['mime'].startswith(('image/','video/','audio/')) else 'attachment')
-        except (OSError, ValueError, KeyError):
-            raise HTTPException(404, '附件不存在') from None
+        return artifact_response(runtime, token)
+
+
+def artifact_response(runtime, token):
+    if not re.fullmatch(r'[0-9a-f]{64}', token):
+        raise HTTPException(404, '附件不存在')
+    folder = runtime.config.root / 'artifacts' / token
+    try:
+        data = json.loads((folder / 'metadata.json').read_text())
+        if data['expires'] < time.time():
+            raise HTTPException(410, '附件已过期')
+        return FileResponse(folder / 'content', media_type=data['mime'], filename=data['name'],
+            content_disposition_type='inline' if data['mime'].startswith(('image/','video/','audio/')) else 'attachment')
+    except (OSError, ValueError, KeyError):
+        raise HTTPException(404, '附件不存在') from None
 
 
 async def cleanup_loop(root):

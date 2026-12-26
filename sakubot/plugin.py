@@ -664,7 +664,7 @@ class Registry:
                     store.execute('UPDATE tool_calls SET display=? WHERE id=?', (encode(display), trace_id))
                     self.publish_tool_display(inv, name, display)
             self.runtime.conversation.process('tool.started', publish_live=False, run_id=inv.run_id, call_id=inv.call_id,
-                                              agent_id=inv.agent_id, name=name, plugin_id=plugin, arguments=args)
+                                              agent_id=inv.agent_id, name=name, plugin_id=plugin, arguments=args, display=display)
             token = _ACTIVE_TOOL_CALL.set((inv, trace_id, tool, args))
             try:
                 with self.runtime.tool_access.handler(inv, tool.plugin_id):

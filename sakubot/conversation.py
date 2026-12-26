@@ -27,6 +27,8 @@ class DeliveryRejected(Exception):
 class Conversation:
     def __init__(self, runtime):
         self.runtime = runtime
+        from .conversation_endpoint import Endpoint
+        self.endpoint = Endpoint(self)
         self.sources = {}
         self.jobs = set()
         self._legacy_usage = None
@@ -57,8 +59,8 @@ class Conversation:
         key = owner + '.' + identifier
         if (set(handlers) - EVENTS or not all(callable(fn) for fn in handlers.values())
                 or type(fallback) is not bool or type(builtin) is not bool or type(sink) is not bool
-                or (builtin and (key != BUILTIN_WEB_SOURCE or sink is not True))
-                or (key == BUILTIN_WEB_SOURCE and builtin is not True)
+                or (builtin != (key in (BUILTIN_WEB_SOURCE, 'messaging.endpoint')))
+                or (sink != (key == BUILTIN_WEB_SOURCE))
                 or (sink and not builtin)):
             raise ValueError('对话源接口无效')
         source = self.sources.get(key)
@@ -75,7 +77,7 @@ class Conversation:
 
     def remove(self, owner, identifier, *, _allow_builtin=False):
         key = owner + '.' + identifier
-        if key == BUILTIN_WEB_SOURCE and not _allow_builtin:
+        if key in (BUILTIN_WEB_SOURCE, 'messaging.endpoint') and not _allow_builtin:
             raise ValueError('内置对话源不能移除')
         source = self.sources.pop(key, None)
         if source:
@@ -92,6 +94,9 @@ class Conversation:
     def status(self, source):
         try:
             value = source['availability']() if source['availability'] else {'available': True}
+            if source['id'] == 'messaging.endpoint':
+                value['connection_state'] = 'connected' if value['available'] else 'disconnected'
+                return value
             return {'available': bool(value.get('available', True)), 'reason': str(value.get('reason', ''))[:300]}
         except Exception:
             return {'available': False, 'reason': '状态获取失败'}
@@ -188,7 +193,7 @@ class Conversation:
         if not isinstance(identifier, str) or identifier not in self.sources:
             return False
         if self.is_builtin(identifier):
-            return True
+            return self.sources[identifier]['fallback']
         configured = getattr(self.runtime.config.settings, 'conversation_source_fallback', {})
         if isinstance(configured, dict) and identifier in configured and type(configured[identifier]) is bool:
             return configured[identifier]
@@ -223,7 +228,7 @@ class Conversation:
         if not isinstance(identifier, str) or identifier not in self.sources or type(fallback) is not bool:
             raise ValueError('对话源或降级目标设置无效')
         if self.is_builtin(identifier):
-            raise ValueError('内置会话源固定作为降级目标，不能修改')
+            raise ValueError('内置会话源的降级设置不能修改')
         settings = self.runtime.config.settings
         values = {**getattr(settings, 'conversation_source_fallback', {}), identifier: fallback}
         self.runtime.control.configuration.save_managed(conversation_source_fallback=values)
@@ -349,12 +354,16 @@ class Conversation:
                 continue
             if kind == 'tool' and not self.syncs_tool_events(key):
                 continue
+            if key == 'messaging.endpoint' and kind == 'stream':
+                continue
             if kind not in source['handlers']:
                 self.record(source, packet, 'unsupported')
                 if wait:
                     results.append('unsupported')
                 continue
-            if not self.status(source)['available']:
+            if key == 'messaging.endpoint':
+                packet = self.endpoint.freeze(packet)
+            if not self.packet_available(source, packet):
                 self.record(source, packet, 'unavailable')
                 if wait:
                     results.append('unavailable')
@@ -439,6 +448,11 @@ class Conversation:
             finally:
                 source['queue'].task_done()
 
+    def packet_available(self, source, packet):
+        if source['id'] == 'messaging.endpoint':
+            return packet.get('endpoint_channel') in self.endpoint.channels
+        return self.status(source)['available']
+
     async def _handle_packet(self, source, packet, token):
         position = packet.get('_reply_location')
         if position is not None and position['source_id'] != source['id']:
@@ -454,7 +468,7 @@ class Conversation:
             self.record(source, packet, 'unsupported')
             self._finish_token(token, 'unsupported')
             return
-        if not self.status(source)['available']:
+        if not self.packet_available(source, packet):
             self.record(source, packet, 'unavailable')
             self._finish_token(token, 'unavailable')
             return
@@ -524,6 +538,8 @@ class Conversation:
             context = position.get('context', {}) if position else {}
             if context.get('kind') in ('mattermost_channel', 'mattermost_thread'):
                 context = [context.get('channel_id'), context.get('root_id')]
+            if source == 'messaging.endpoint':
+                context = self.endpoint.target(route['run_id'])
             destination = ['source', source, context]
         return hashlib.sha256(json.dumps(destination, sort_keys=True).encode()).hexdigest()
 
@@ -740,6 +756,8 @@ class Conversation:
             return
         if failed_source and failed_source in self.sources:
             self._invalid_sources.add(failed_source)
+        if failed_source == 'messaging.endpoint' and self.endpoint.orphaned(route['run_id']):
+            return
         if self.fallback_disabled(route):
             return
         await self.fallback_delivery(parts, response_id, route, exclude, failed_source)
@@ -818,6 +836,7 @@ class Conversation:
             event=kind, **data)
 
     async def stop(self):
+        self.endpoint.shutdown()
         jobs = list(self.jobs)
         for job in jobs:
             job.cancel()

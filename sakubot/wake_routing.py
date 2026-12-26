@@ -56,6 +56,13 @@ def absorbable_wakes(runtime, invocation):
     rows = runtime.store.rows("SELECT * FROM events WHERE kind='wake' AND status='pending' AND (expires=0 OR expires>?) ORDER BY id", (now,))
     active_events = invocation.metadata.get('wake_events', [])
     active_source = (runtime.current_run or {}).get('wake_source') or (identity(active_events[-1]) if active_events else '')
+    # Never absorb another socket's work after disconnect/reconnect.
+    owner = next((metadata(e).get('endpoint_channel') for e in active_events
+                  if metadata(e).get('endpoint_channel')), None)
+    def compatible(row):
+        channel = metadata(row).get('endpoint_channel')
+        return not channel or owner is None or channel == owner
+
     settings = runtime.config.settings.conversation
     if settings.wake_insertion == 'same_source_boundary' and settings.same_source_priority and active_source:
         # Only requests explicitly eligible for this active run may bypass other
@@ -65,11 +72,14 @@ def absorbable_wakes(runtime, invocation):
             and metadata(row).get('temporary_wake') is not True
             and metadata(row).get('insertion_mode') == 'same_source_boundary'
             and metadata(row).get('insertion_run_id') == invocation.run_id
-            and identity(row) == active_source]
+            and identity(row) == active_source and compatible(row)]
     batch_source = None
     result = []
     for row in rows:
         data = metadata(row)
+        if not compatible(row):
+            break
+        owner = owner or data.get('endpoint_channel')
         mode = data.get('insertion_mode')
         if (row['target'] != 'main' or data.get('retry_from_run') or data.get('temporary_wake') is True
                 or (mode not in ('next_boundary', 'same_source_boundary') and not data.get('insertion_run_id'))):
@@ -179,6 +189,8 @@ def restore_temporary(runtime, invocation):
               or (isinstance(current, dict) and current.get('id') == invocation.run_id
                   and current.get('_manual_source_change') is True))
     identifier = state.get('return_source', '')
+    if current and current.get('_endpoint_return') and 'messaging.endpoint' in conversation.sources:
+        identifier = 'messaging.endpoint'
     if not isinstance(identifier, str):
         identifier = ''
     if identifier and identifier not in conversation.sources:
@@ -222,4 +234,7 @@ def activate(runtime, event, invocation):
     event = attach_warning(runtime, event, invocation)
     if runtime.current_run and runtime.current_run['id'] == invocation.run_id:
         runtime.current_run['wake_source'] = identity(event)
+        if key == 'messaging.endpoint':
+            runtime.conversation.endpoint.bind(invocation.run_id, data)
+            runtime.current_run.setdefault('_endpoint_events', []).append(event['id'])
     return event

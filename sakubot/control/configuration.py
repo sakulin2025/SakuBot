@@ -74,6 +74,8 @@ class Configuration:
             if isinstance(exc,(asyncio.CancelledError,ValueError,RuntimeError)):
                 raise
             raise ValueError('插件配置未能应用（'+type(exc).__name__+'），已恢复原配置') from None
+        if settings.conversation.endpoint_enabled != previous.conversation.endpoint_enabled:
+            self.runtime.conversation.endpoint.configure(settings.conversation.endpoint_enabled)
         self.runtime.tool_access.settings_changed(previous, settings)
         self.runtime.agents.changed()
         self.runtime.idle_compression.wake_arrived()

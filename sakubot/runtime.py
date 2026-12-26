@@ -758,6 +758,7 @@ class Runtime:
             started_at = self.current_run['started']
             status, error = 'failed', ''
             self.main_activity.begin(run_id, started_at)
+            self.conversation.endpoint.bind(run_id, event_meta)
             try:
                 await inv.instance.dispatch("started", {"run_id": run_id, "started_at": started_at, "invocation": inv})
                 profile = self.prepare_agent(inv)
@@ -820,6 +821,7 @@ class Runtime:
                 restore_temporary(self, inv)
                 self.current_run = None
                 self.main_activity.finish(run_id, status, finished_at)
+                await self.conversation.endpoint.finish(run_id, status, [event['id'], *inv.metadata.get('absorbed_events', [])])
                 await inv.instance.dispatch('finished', {
                     'run_id': run_id, 'started_at': started_at, 'finished_at': finished_at,
                     'status': status, 'error': error, 'invocation': inv,

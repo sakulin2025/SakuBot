@@ -17,7 +17,7 @@ export interface Configuration {
   compression_idle_threshold: number
   compression_idle_min_minutes: number
   compression_idle_max_minutes: number
-  conversation: { mode: 'intelligent'; targets: string[]; ignore_parenthesized_messages: boolean; ignore_similar_messages: boolean; similar_message_threshold: number; similar_message_window_seconds: number; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }
+  conversation: { mode: 'intelligent'; endpoint_enabled: boolean; targets: string[]; ignore_parenthesized_messages: boolean; ignore_similar_messages: boolean; similar_message_threshold: number; similar_message_window_seconds: number; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }
   context_chars: number
   plugins: string[]
   agent_concurrency: number

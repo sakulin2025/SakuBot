@@ -279,6 +279,8 @@ register_agent_api(app, authorize, config, store, runtime, config_lock)
 register_skill_api(app, authorize, runtime)
 
 register_chat_api(app, authorize, runtime, config)
+from .endpoint_api import register_endpoint
+register_endpoint(app, runtime, authorize)
 register_wake_prompt_api(app, authorize, runtime)
 from .states.api import register as register_states_api
 register_states_api(app, authorize, runtime)

@@ -24,5 +24,6 @@ functions: {"message_select_source": {"backend": "message_select_source", "timeo
 - parts 支持 text/image/audio/video/file；文字提供 text，媒体提供 HTTP/HTTPS url 或共享工作空间相对 path，二选一。
 - 本地文件会生成框架附件，网页始终同步；其余对话源根据当前广播/智能模式接收。不直接依赖 QQ，不改动当前对话源。
 - message_sources 查看来源、可用状态、能力和当前目标。来源不支持某种消息类型时，不能声称它已收到。
+- 内置会话端点 messaging.endpoint 固定可信、同步工具调用且不参与降级候选。未连接表示没有持续客户端，单次询问仍可在本轮临时通道接收回复。不要为了回复单次询问而切换来源。
 - submitted 仅表示框架受理，不代表外部平台已送达；发送之后不要在最终回复中重复同一正文。
 - 协作 Agent 返回产物路径或 URL，由主 Agent 决定发送。

@@ -63,6 +63,7 @@ interface ConversationSource {
   id: string
   name: string
   plugin_id: string
+  connection_state?: string
   available: boolean
   trusted: boolean
   tool_events: boolean
@@ -112,9 +113,18 @@ async function setFallback(sourceId: string, fallback: boolean) {
   } catch (exc) { store.toast(exc instanceof Error ? exc.message : '更新失败', true) }
   finally { fallbackBusy.value[sourceId] = false }
 }
+const endpointUrls = [
+  { label: 'WebSocket', url: location.origin.replace(/^http/, 'ws') + '/api/conversation/ws' },
+  { label: 'HTTP · SSE', url: location.origin + '/api/conversation/ask' },
+]
+async function copyEndpoint(url: string) {
+  try { await navigator.clipboard.writeText(url); store.toast('已复制') }
+  catch { store.toast('复制失败，请手动复制') }
+}
 const currentSource = ref('')
-const routing = reactive<{ mode: 'intelligent'; targets: string[]; ignore_parenthesized_messages: boolean; ignore_similar_messages: boolean; similar_message_threshold: number; similar_message_window_seconds: number; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }>({
+const routing = reactive<{ mode: 'intelligent'; endpoint_enabled: boolean; targets: string[]; ignore_parenthesized_messages: boolean; ignore_similar_messages: boolean; similar_message_threshold: number; similar_message_window_seconds: number; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }>({
   mode: 'intelligent',
+  endpoint_enabled: false,
   targets: [],
   ignore_parenthesized_messages: false,
   ignore_similar_messages: false,
@@ -346,6 +356,17 @@ function changeGroup(group: string) {
                 <SSwitch v-model="routing.same_source_priority" aria-labelledby="same-source-priority-label" />
               </div>
               <div class="settings-row">
+                <label id="endpoint-label">会话端点</label>
+                <SSwitch v-model="routing.endpoint_enabled" aria-labelledby="endpoint-label" />
+              </div>
+              <template v-if="routing.endpoint_enabled">
+                <div v-for="item in endpointUrls" :key="item.label" class="settings-row endpoint-address">
+                  <label>{{ item.label }}</label>
+                  <code>{{ item.url }}</code>
+                  <SButton type="button" @click="copyEndpoint(item.url)">复制</SButton>
+                </div>
+              </template>
+              <div class="settings-row">
                 <label id="ignore-parenthesized-messages-label">忽略括号包裹的文字消息</label>
                 <SSwitch v-model="routing.ignore_parenthesized_messages" aria-labelledby="ignore-parenthesized-messages-label" />
               </div>
@@ -383,7 +404,7 @@ function changeGroup(group: string) {
                     <tr v-for="source in sources" :key="source.id">
                       <td>{{ source.name }}</td>
                       <td>{{ source.capabilities.map((key) => capabilityNames[key] || key).join(' · ') || '—' }}</td>
-                      <td><span :title="source.available === false ? source.reason : ''">{{ source.available === false ? '不可用' : '可用' }}</span></td>
+                      <td><span :title="source.available === false ? source.reason : ''">{{ source.connection_state ? (source.available ? '已连接' : '未连接') : (source.available === false ? '不可用' : '可用') }}</span></td>
                       <td>{{ formatDate(source.last_used_at) }}</td>
                       <td @change.stop @input.stop><SSwitch :model-value="source.fallback" :disabled="fallbackBusy[source.id] || source.builtin" :aria-label="`降级目标 ${source.name}`" @update:model-value="setFallback(source.id, $event)" /></td>
                       <td @change.stop @input.stop><SSwitch :model-value="source.trusted" :disabled="trustBusy[source.id] || source.builtin" :aria-label="`信任 ${source.name}`" @update:model-value="setTrust(source.id, $event)" /></td>
@@ -583,6 +604,7 @@ function changeGroup(group: string) {
   display: grid;
   gap: 12px;
 }
+.endpoint-address code { overflow-wrap: anywhere; user-select: all; font-size: 12px; }
 .conversation-arrangement { margin-bottom: 12px; }
 .settings-group :deep(.form-body) {
   display: grid;
