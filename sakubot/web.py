@@ -56,11 +56,12 @@ async def headers(request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'"
     if request.url.path.startswith("/extensions/"):
         response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'self'"
     if request.url.path.startswith(("/api/", "/hooks/", "/endpoints/")):
-        response.headers["Cache-Control"] = "no-store"
+        if getattr(request.scope.get("endpoint"), "__name__", "") != "persona_avatar" or response.status_code != 200:
+            response.headers["Cache-Control"] = "no-store"
     return response
 
 

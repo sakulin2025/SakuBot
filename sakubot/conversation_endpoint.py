@@ -8,6 +8,7 @@ from .conversation import DeliveryRejected, PARTS
 from .message_tail import section
 
 SOURCE = 'messaging.endpoint'
+PERSONA_FIELDS = ('persona_id', 'persona_name', 'persona_avatar')
 
 
 class Channel:
@@ -155,6 +156,11 @@ class Endpoint:
     def freeze(self, packet):
         run_id = packet['run_id']
         key = self.target(run_id)
+        # Capture the matching run before asynchronous delivery can advance to another run.
+        if packet['type'] in PARTS:
+            current = self.runtime.current_run
+            profile = current if current and current['id'] == run_id else {}
+            packet = {**packet, **{field: profile.get(field, '') for field in PERSONA_FIELDS}}
         return {**packet, 'endpoint_channel': key, '_reply_location': None,
                 'endpoint_requests': self.requests(self.channels.get(key), run_id)}
 
@@ -230,6 +236,8 @@ class Endpoint:
                 fields['display'] = packet['display']
         elif kind != 'run.started':
             return
+        if kind in ('run.started', 'message'):
+            fields.update({field: packet.get(field, '') for field in PERSONA_FIELDS})
         receipt = asyncio.get_running_loop().create_future()
         channel.emit(kind, receipt=receipt, **fields)
         if not await receipt:

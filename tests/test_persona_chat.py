@@ -25,13 +25,14 @@ class PersonaChatTests(unittest.IsolatedAsyncioTestCase):
     async def test_persona_avatar_is_validated_saved_preserved_and_removed(self):
         personas = self.runtime.personas
         saved = personas.save('头像人格', '提示词', avatar=PNG_AVATAR)
-        self.assertEqual(personas.get(saved['id'])['avatar'], PNG_AVATAR)
+        self.assertTrue(saved['avatar'].startswith(f"/api/personas/{saved['id']}/avatar/"))
+        self.assertEqual(personas.get(saved['id'])['avatar'], saved['avatar'])
         listed = {row['id']: row for row in personas.list()}
-        self.assertEqual(listed[saved['id']]['avatar'], PNG_AVATAR)
+        self.assertEqual(listed[saved['id']]['avatar'], saved['avatar'])
         self.assertEqual(listed['default']['avatar'], '')
 
         renamed = personas.save('改名人格', '提示词', saved['id'])
-        self.assertEqual(renamed['avatar'], PNG_AVATAR)
+        self.assertEqual(renamed['avatar'], saved['avatar'])
         cleared = personas.save('改名人格', '提示词', saved['id'], avatar='')
         self.assertEqual(cleared['avatar'], '')
 
@@ -62,12 +63,13 @@ class PersonaChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message['role'], 'assistant')
         self.assertEqual(message['persona_id'], persona['id'])
         self.assertEqual(message['persona_name'], '头像人格')
-        self.assertEqual(message['persona_avatar'], PNG_AVATAR)
+        self.assertEqual(message['persona_avatar'], persona['avatar'])
 
         replacement = self.runtime.personas.save('新名字', '提示词', persona['id'],
             avatar='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2ZxQAAAAASUVORK5CYII=')
         message = next(row for row in self.runtime.chat.snapshot()['messages'] if row['uid'] == 'response:history')
         self.assertEqual(message['persona_name'], '头像人格')
+        self.assertNotEqual(persona['avatar'], replacement['avatar'])
         self.assertEqual(message['persona_avatar'], replacement['avatar'])
 
     async def test_managed_persona_uses_agent_name_without_library_avatar(self):
@@ -99,7 +101,7 @@ class PersonaChatTests(unittest.IsolatedAsyncioTestCase):
             packets.append(queue.get_nowait())
         message_packet = next(packet for packet in packets if packet['type'] == 'message')
         self.assertEqual(message_packet['message']['persona_name'], '实时人格')
-        self.assertEqual(message_packet['message']['persona_avatar'], PNG_AVATAR)
+        self.assertEqual(message_packet['message']['persona_avatar'], persona['avatar'])
 
         row = self.store.one('SELECT * FROM events WHERE uid=?', ('response:live',))
         metadata = json.loads(row['meta'])
@@ -111,8 +113,42 @@ class PersonaChatTests(unittest.IsolatedAsyncioTestCase):
         persona = self.runtime.personas.save('内存人格', '提示词', avatar=PNG_AVATAR)
         self.assertEqual(self.runtime.persona_chat_fields({
             'effective_persona_id': persona['id'], 'persona_name': '内存人格', 'name': '主 Agent',
-        }), {'persona_id': persona['id'], 'persona_name': '内存人格', 'persona_avatar': PNG_AVATAR})
+        }), {'persona_id': persona['id'], 'persona_name': '内存人格', 'persona_avatar': persona['avatar']})
         self.assertEqual(self.runtime.persona_chat_fields({
             'effective_persona_id': 'managed:helper', 'persona_name': '自管理',
             'persona_mode': 'managed', 'name': '回应判断助手',
         }), {'persona_id': 'managed:helper', 'persona_name': '回应判断助手', 'persona_avatar': ''})
+
+    async def test_avatar_resource_requires_auth_and_matches_version(self):
+        import base64
+        from fastapi import FastAPI, Header
+        from httpx import ASGITransport, AsyncClient
+        from sakubot.auth import require_admin
+        from sakubot.console_api import register_console_api
+
+        async def authorize(authorization: str = Header(default="")):
+            require_admin(authorization, 'test-token')
+
+        app = FastAPI()
+        register_console_api(app, authorize, self.runtime.config, self.store, self.runtime, None)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+            client.headers['Authorization'] = 'Bearer test-token'
+            data = (await client.post('/api/personas', json={
+                'name': '头像', 'prompt': '测试', 'avatar': PNG_AVATAR})).json()
+            path = data['avatar']
+            self.assertNotIn('base64', json.dumps(data))
+            result = await client.get(path)
+            self.assertEqual(result.content, base64.b64decode(PNG_AVATAR.split(',')[1]))
+            self.assertEqual(result.headers['content-type'], 'image/png')
+            self.assertIn('private', result.headers['cache-control'])
+            self.assertEqual(result.headers['vary'], 'Authorization')
+            self.assertEqual((await client.get(path, headers={'Authorization': ''})).status_code, 401)
+            self.assertEqual((await client.get(path + '0')).status_code, 404)
+            self.runtime.current_run = {'persona_id': data['id'], 'persona_avatar': path}
+            queue = self.runtime.live.subscribe()
+            self.runtime.personas.save('头像', '测试', data['id'], avatar='')
+            packet = queue.get_nowait()
+            self.assertEqual((packet['type'], packet['persona_id'], packet['persona_avatar']),
+                             ('persona.avatar', data['id'], ''))
+            self.assertEqual(self.runtime.current_run['persona_avatar'], '')
+            self.assertEqual((await client.get(path)).status_code, 404)

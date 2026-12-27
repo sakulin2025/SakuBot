@@ -82,13 +82,13 @@ event: accepted
 data: {"type":"accepted","seq":1,"request_id":"q1"}
 
 event: run.started
-data: {"type":"run.started","seq":2,"run_id":"r1","request_id":"q1","request_ids":["q1"]}
+data: {"type":"run.started","seq":2,"run_id":"r1","request_id":"q1","request_ids":["q1"],"persona_id":"default","persona_name":"默认人格","persona_avatar":"/api/personas/default/avatar/0123456789abcdef01234567"}
 
 event: message
-data: {"type":"message","seq":3,"run_id":"r1","request_id":"q1","request_ids":["q1"],"response_id":"m1","part_index":0,"content":{"type":"text","text":"上午有一次组会。"}}
+data: {"type":"message","seq":3,"run_id":"r1","request_id":"q1","request_ids":["q1"],"persona_id":"default","persona_name":"默认人格","persona_avatar":"/api/personas/default/avatar/0123456789abcdef01234567","response_id":"m1","part_index":0,"content":{"type":"text","text":"上午有一次组会。"}}
 
 event: message
-data: {"type":"message","seq":4,"run_id":"r1","request_id":"q1","request_ids":["q1"],"response_id":"m2","part_index":0,"content":{"type":"text","text":"下午没有已登记的安排。"}}
+data: {"type":"message","seq":4,"run_id":"r1","request_id":"q1","request_ids":["q1"],"persona_id":"default","persona_name":"默认人格","persona_avatar":"/api/personas/default/avatar/0123456789abcdef01234567","response_id":"m2","part_index":0,"content":{"type":"text","text":"下午没有已登记的安排。"}}
 
 event: run.finished
 data: {"type":"run.finished","seq":5,"run_id":"r1","request_id":"q1","request_ids":["q1"],"status":"done"}
@@ -217,6 +217,8 @@ asyncio.run(main())
 | `message` | 按到达顺序追加每次主动发送和最终回复。每条都是完整内容块，无需拼接模型草稿 |
 | `run.finished` | 按 `status` 显示已完成（`done`）、失败（`failed`）或已中断（`interrupted`），保留已收到的内容 |
 
+- `run.started` 和每条 `message` 的顶层均包含 `persona_id`（人格 ID）、`persona_name`（显示名称）和 `persona_avatar`（头像相对路径）。无对应人格或头像时，相关字段为空字符串。事件不包含人格提示词。
+- 使用同一服务地址和管理令牌请求 `GET /api/personas/{identifier}/avatar/{version}`，携带 `Authorization: Bearer <token>`。按返回的完整路径缓存图片，头像变化时路径会更新。路径为空或资源已失效时显示默认图标。
 - `seq` 只在当前通道内递增，不跨连接比较。多条提问可能合并到一次运行，使用 `request_ids` 更新相关提问。主动推送可能没有 `request_id`，也应正常显示。
 - 同一次发送的多个内容块共用 `response_id`，按从零开始的 `part_index` 排列。用这两个字段识别重复内容块，避免用正文去重。
 - 工具事件不提供原始参数和工具输出。不要根据工具名称猜测执行结果。遇到未知事件类型时跳过该事件，继续读取后续消息。

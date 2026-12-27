@@ -66,7 +66,7 @@ class Runtime:
         self.agents = Agents(self)
         self.compression = Compression(self)
         self.personas.in_use = self.agents.persona_in_use
-        self.personas.changed = self.agents.changed
+        self.personas.changed = self.personas_changed
         self.agent_jobs = {}
         self.agent_slots = asyncio.Semaphore(config.settings.agent_concurrency)
         self.model = None
@@ -311,6 +311,13 @@ class Runtime:
     async def deliver_reply(self, invocation, result):
         await self.conversation.respond(result, invocation=invocation,
             response_id=invocation.metadata.get('response_id', invocation.run_id + ':final'), exclude=[source for source, texts in invocation.metadata.get('sent_source_texts', {}).items() if result in texts])
+
+    def personas_changed(self, identifier):
+        self.agents.changed()
+        avatar = self.personas.avatar(identifier)
+        if self.current_run and self.current_run.get('persona_id') == identifier:
+            self.current_run['persona_avatar'] = avatar
+        self.live.publish('persona.avatar', persona_id=identifier, persona_avatar=avatar)
 
     def persona_chat_fields(self, profile):
         profile = profile if isinstance(profile, dict) else {}

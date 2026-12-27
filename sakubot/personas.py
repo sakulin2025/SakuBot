@@ -1,5 +1,6 @@
 import base64
 import binascii
+import hashlib
 import re
 import time
 import uuid
@@ -10,6 +11,18 @@ from .components import visible_ids, migrate_saved
 DEFAULT_PROMPT = "你是 SakuBot，主人的个人助手。自然、坦诚地与主人交流，持续记住共同经历。"
 _UNSET = object()
 _AVATAR_PATTERN = re.compile(r'data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})')
+
+
+def avatar_url(identifier, value):
+    if not value or not isinstance(value, str):
+        return ''
+    version = hashlib.sha256(value.encode()).hexdigest()[:24]
+    return f'/api/personas/{identifier}/avatar/{version}'
+
+
+def public_persona(row):
+    return {**row, "avatar": avatar_url(row["id"], row.get("avatar")),
+            "visible_plugins": row.get("visible_plugins")}
 
 
 def validate_avatar(value):
@@ -58,14 +71,14 @@ class Personas:
                 "prompt": config.legacy_persona or DEFAULT_PROMPT, "created": now, "updated": now, "visible_plugins": None}})
 
     def list(self):
-        return [{**row, "avatar": row.get("avatar", ""), "visible_plugins": row.get("visible_plugins")} for row in
+        return [public_persona(row) for row in
             sorted(self.store.kv_get("personas", {}).values(), key=lambda row: row["created"])]
 
     def get(self, identifier):
         row = self.store.kv_get("personas", {}).get(identifier)
         if row is None:
             raise ValueError("人格不存在")
-        return {**row, "avatar": row.get("avatar", ""), "visible_plugins": row.get("visible_plugins")}
+        return public_persona(row)
 
     def save(self, name, prompt, identifier="", visible_plugins=_UNSET, avatar=_UNSET):
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
@@ -93,8 +106,8 @@ class Personas:
         self.store.kv_set("personas", records)
         self.store.log("info", "personas", "persona.saved", data={"persona_id": identifier})
         if getattr(self, "changed", None):
-            self.changed()
-        return dict(records[identifier])
+            self.changed(identifier)
+        return public_persona(records[identifier])
 
     def delete(self, identifier):
         if identifier == self.config.settings.main_persona_id or (getattr(self, "in_use", None) and self.in_use(identifier)):
@@ -106,11 +119,21 @@ class Personas:
         self.store.kv_set("personas", records)
         self.store.log("info", "personas", "persona.deleted", data={"persona_id": identifier})
         if getattr(self, "changed", None):
-            self.changed()
+            self.changed(identifier)
 
     def resolve(self, identifier=""):
         return self.get(identifier or self.config.settings.main_persona_id)
 
     def avatar(self, identifier):
         row = self.store.kv_get("personas", {}).get(identifier) if isinstance(identifier, str) and identifier else None
-        return row.get("avatar", "") if isinstance(row, dict) else ""
+        return avatar_url(identifier, row.get("avatar")) if isinstance(row, dict) else ""
+
+    def avatar_resource(self, identifier, version):
+        row = self.store.kv_get("personas", {}).get(identifier)
+        value = row.get("avatar") if row else None
+        if not value or avatar_url(identifier, value).rsplit('/', 1)[-1] != version:
+            return None
+        match = _AVATAR_PATTERN.fullmatch(value)
+        if not match:
+            return None
+        return match[1], base64.b64decode(match[2], validate=True)

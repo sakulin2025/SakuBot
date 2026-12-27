@@ -234,6 +234,13 @@ export const useChatStore = defineStore('chat', () => {
 
     if (packet.type === 'context.cleared') {
       clearPage(packet.revision, packet.cutoff)
+    } else if (packet.type === 'persona.avatar') {
+      for (const message of messages.value) {
+        if (message.persona_id === packet.persona_id) message.persona_avatar = packet.persona_avatar
+      }
+      if (running.value && running.value.persona_id === packet.persona_id) {
+        running.value.persona_avatar = packet.persona_avatar
+      }
     } else if (packet.type === 'message' || packet.type === 'ack') {
       merge(packet.message)
     } else if (packet.type === 'send.error') {

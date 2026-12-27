@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch, reactive } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, formatDate, parseJson } from '../api'
 import { useConsole } from '../stores/console'
+import PersonaAvatar from '../components/PersonaAvatar.vue'
 import UiIcon from '../components/UiIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
 import UiModal from '../components/UiModal.vue'
@@ -115,7 +116,8 @@ async function onAvatarChange(event: Event) {
 async function save() {
   busy.value = true
   try {
-    await api('personas', { body: form })
+    const { avatar, ...body } = form
+    await api('personas', { body: avatar.startsWith('/api/') ? body : { ...body, avatar } })
     await store.refresh()
     editing.value = false
     store.toast('已保存')
@@ -158,8 +160,7 @@ async function remove() {
     <section v-for="persona in items" :key="persona.id" class="plugin-card">
       <div class="plugin-card-top">
         <span class="plugin-icon" :class="{ 'has-avatar': persona.avatar }">
-          <img v-if="persona.avatar" :src="persona.avatar" alt="" />
-          <UiIcon v-else name="persona" :size="26" />
+          <PersonaAvatar :src="persona.avatar" alt="" :size="26" />
         </span>
         <span
           v-if="store.agents.some((a) => a.id === 'main' && a.effective_persona_id === persona.id)"
@@ -193,8 +194,7 @@ async function remove() {
         <label>头像</label>
         <div class="persona-avatar-field">
           <span class="persona-avatar-preview">
-            <img v-if="form.avatar" :src="form.avatar" alt="人格头像预览" />
-            <UiIcon v-else name="persona" :size="28" />
+            <PersonaAvatar :src="form.avatar" alt="人格头像预览" :size="28" />
           </span>
           <div class="persona-avatar-actions">
             <input

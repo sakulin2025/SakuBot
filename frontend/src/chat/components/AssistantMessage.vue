@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { Message } from '../types'
 import { formatMessageTime } from '../time'
 import MessageParts from './MessageParts.vue'
-import UiIcon from '../../components/UiIcon.vue'
+import PersonaAvatar from '../../components/PersonaAvatar.vue'
 
 const props = defineProps<{ message: Message }>()
 const sourceLabel = computed(() => {
@@ -16,8 +16,7 @@ const personaName = computed(() => props.message.persona_name || 'SakuBot')
 <template>
   <article class="message-assistant">
     <div class="assistant-avatar" aria-hidden="true">
-      <img v-if="message.persona_avatar" :src="message.persona_avatar" alt="" />
-      <UiIcon v-else name="persona" :size="18" />
+      <PersonaAvatar :src="message.persona_avatar" alt="" :size="18" />
     </div>
     <div class="message-assistant-body">
       <div class="message-head">

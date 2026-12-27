@@ -8,7 +8,7 @@ from .plugin_packages import MAX_ARCHIVE, export_package, import_package, progra
 from .planning_overview import overview
 
 from fastapi import Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
 
 def register_console_api(app, authorize, config, store, runtime, config_lock):
@@ -170,6 +170,17 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
     @app.get("/api/personas/{identifier}", dependencies=auth)
     async def persona(identifier: str):
         return runtime.personas.get(identifier)
+
+    @app.get("/api/personas/{identifier}/avatar/{version}", dependencies=auth)
+    async def persona_avatar(identifier: str, version: str):
+        resource = runtime.personas.avatar_resource(identifier, version)
+        if resource is None:
+            raise HTTPException(404, '头像不存在')
+        mime, content = resource
+        return Response(content, media_type=mime, headers={
+            'Cache-Control': 'private, max-age=31536000, immutable',
+            'Vary': 'Authorization', 'X-Content-Type-Options': 'nosniff',
+        })
 
     @app.post("/api/personas", dependencies=auth)
     async def save_persona(request: Request):

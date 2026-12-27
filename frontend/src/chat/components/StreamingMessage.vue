@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { ChatPersona, ModelStep } from '../types'
 import MarkdownContent from './MarkdownContent.vue'
-import UiIcon from '../../components/UiIcon.vue'
+import PersonaAvatar from '../../components/PersonaAvatar.vue'
 
 const props = defineProps<{ step?: ModelStep; persona?: ChatPersona | null }>()
 const personaName = computed(() => props.persona?.persona_name || 'SakuBot')
@@ -11,8 +11,7 @@ const personaName = computed(() => props.persona?.persona_name || 'SakuBot')
 <template>
   <article class="message-assistant is-streaming">
     <div class="assistant-avatar" aria-hidden="true">
-      <img v-if="persona?.persona_avatar" :src="persona.persona_avatar" alt="" />
-      <UiIcon v-else name="persona" :size="18" />
+      <PersonaAvatar :src="persona?.persona_avatar" alt="" :size="18" />
     </div>
     <div class="message-assistant-body">
       <div class="message-head">

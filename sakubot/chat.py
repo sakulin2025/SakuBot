@@ -34,11 +34,7 @@ class Chat:
         return not metadata.get('retry_event_id') and not metadata.get('exclude_main', False) and not (row['kind'] == 'context' and metadata.get('exclude_context', False))
 
     def persona_avatars(self):
-        records = self.runtime.store.kv_get('personas', {})
-        if not isinstance(records, dict):
-            return {}
-        return {key: row.get('avatar', '') for key, row in records.items()
-                if isinstance(row, dict) and isinstance(row.get('avatar'), str)}
+        return {row['id']: row['avatar'] for row in self.runtime.personas.list()}
 
     def run_profiles(self, run_ids):
         ids = sorted({value for value in run_ids if isinstance(value, str) and value})

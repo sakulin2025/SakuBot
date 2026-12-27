@@ -91,6 +91,34 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(self.client.portal.call(c.current_source), '')
         self.assertFalse(self.endpoint.channels)
 
+    def test_persona_fields_on_both_transports(self):
+        avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        persona = self.client.portal.call(self.runtime.personas.save, '测试人格', 'private prompt', 'default', None, avatar)
+
+        def prepare(inv):
+            inv.metadata['agent_profile'] = {'effective_persona_id': 'default', 'persona_name': persona['name'],
+                                             'prompt': persona['prompt']}
+            return Runtime.prepare_agent(self.runtime, inv)
+
+        self.runtime.prepare_agent.side_effect = prepare
+        expected = {'persona_id': 'default', 'persona_name': '测试人格', 'persona_avatar': persona['avatar']}
+        self.assertTrue(expected['persona_avatar'].startswith('/api/personas/default/avatar/'))
+        sse = self.ask('hello')
+        with self.connect() as socket:
+            self.assertEqual(socket.receive_json()['type'], 'connected')
+            socket.send_json({'text': 'world'})
+            frames = []
+            while not frames or frames[-1]['type'] != 'run.finished':
+                frames.append(socket.receive_json())
+        for events in (sse, frames):
+            self.assertNotIn('private prompt', str(events))
+            self.assertNotIn('base64', str(events))
+            self.assertEqual([e['type'] for e in events if 'persona_id' in e],
+                             ['run.started', 'message', 'message'])
+            for event in events:
+                if event['type'] in ('run.started', 'message'):
+                    self.assertEqual({key: event[key] for key in expected}, expected)
+
     def test_auth_and_disabled(self):
         with self.assertRaises(WebSocketDisconnect):
             with self.client.websocket_connect('/api/conversation/ws'):
