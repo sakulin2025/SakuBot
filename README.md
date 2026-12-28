@@ -12,7 +12,7 @@
 
 ## 启动
 
-在已安装 Docker 和 Docker Compose 的 Linux ARM64 主机上，新建一个空目录，将以下内容保存为 `docker-compose.yml`。无需克隆仓库。
+在已安装 Docker 和 Docker Compose 的 Linux AMD64 或 ARM64 主机上，新建一个空目录，将以下内容保存为 `docker-compose.yml`。无需克隆仓库。
 
 ```yaml
 services:
@@ -50,7 +50,7 @@ docker compose up -d
 
 Compose 使用 Docker 卷 `sakubot_data` 持久化容器内的 `/data`。首次启动后可用 `docker compose exec sakubot cat /data/admin_token` 查看管理令牌。
 
-维护者可在 GitHub Actions 中手动运行 [Publish SakuBot to GHCR](.github/workflows/publish.yml)。所选分支或标签的构建会更新 `latest`，并同时发布 `sha-<完整提交哈希>`。首次发布后，如需允许匿名拉取，请在 [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) 中将 sakubot 包的可见性设为 Public。
+维护者可在 GitHub Actions 中手动运行 [Publish SakuBot to GHCR](.github/workflows/publish.yml)。工作流在两种架构的原生运行器上并行构建所选分支或标签。两项构建均成功且镜像清单通过检查后，工作流会更新 `latest`，并同时发布 `sha-<完整提交哈希>`。首次发布后，如需允许匿名拉取，请在 [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) 中将 sakubot 包的可见性设为 Public。
 
 下文 `data/` 指容器内的 `/data/`。
 
