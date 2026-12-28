@@ -12,6 +12,8 @@
 
 ## 启动
 
+Compose 默认从 GitHub Container Registry 拉取 `ghcr.io/sakulin2025/sakubot:latest`（Linux ARM64）。
+
 ```sh
 docker compose up -d
 ```
@@ -28,7 +30,9 @@ docker compose up -d
 | 部署 | Docker Compose |
 | 基础镜像 | python:3.13-slim / node:alpine3.23 |
 
-Compose 使用 Docker 卷 `sakubot_data` 持久化容器内的 `/data`。首次启动后可用 `docker compose exec sakubot cat /data/admin_token` 查看管理令牌。当前发布的镜像支持 Linux ARM64。
+Compose 使用 Docker 卷 `sakubot_data` 持久化容器内的 `/data`。首次启动后可用 `docker compose exec sakubot cat /data/admin_token` 查看管理令牌。
+
+维护者可在 GitHub Actions 中手动运行 [Publish SakuBot to GHCR](.github/workflows/publish.yml)。所选分支或标签的构建会更新 `latest`，并同时发布 `sha-<完整提交哈希>`。首次发布后，如需允许匿名拉取，请在 [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) 中将 sakubot 包的可见性设为 Public。
 
 下文 `data/` 指容器内的 `/data/`。
 

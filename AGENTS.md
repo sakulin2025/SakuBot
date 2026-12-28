@@ -46,7 +46,7 @@ The following are observed deployment locations, not universal defaults for rele
 - Documentation-only changes normally need source synchronization, not an application restart.
 - Deployment helper scripts in `/tmp` are session conveniences, not maintained release tooling. Do not depend on their continued existence or blindly reuse an old file list.
 - Do not copy private runtime data into Git, an image, or a deployment archive. Do not print tokens or passwords unless the owner explicitly asks for that specific credential.
-- Keep the local `start.sh` untracked and ignored. The repository's public `compose.yml` uses `sakulin/sakubot:latest`; the operational local service declaration lives in the NapCat Compose.
+- Keep the local `start.sh` untracked and ignored. The repository's public `compose.yml` uses `ghcr.io/sakulin2025/sakubot:latest`; the operational local service declaration lives in the NapCat Compose.
 - Release images are Linux containers. Preserve existing architectures when publishing a multi-platform tag; never claim a failed push succeeded.
 - Do not leave duplicate external copies of plugins that have become built-in. Built-in code takes precedence over a same-name `/data/plugins` copy; stale copies have previously misled the Agent.
 - Avoid accumulating unnecessary backup directories. Never delete normal application data as part of cleaning obsolete plugin code.
