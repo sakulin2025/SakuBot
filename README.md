@@ -12,7 +12,25 @@
 
 ## 启动
 
-Compose 默认从 GitHub Container Registry 拉取 `ghcr.io/sakulin2025/sakubot:latest`（Linux ARM64）。
+在已安装 Docker 和 Docker Compose 的 Linux ARM64 主机上，新建一个空目录，将以下内容保存为 `docker-compose.yml`。无需克隆仓库。
+
+```yaml
+services:
+  sakubot:
+    image: ghcr.io/sakulin2025/sakubot:latest
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 60s
+    ports:
+      - "6190:6190"
+    volumes:
+      - sakubot_data:/data
+
+volumes:
+  sakubot_data:
+```
+
+在该目录中运行以下命令，Compose 会从 GHCR 拉取公开镜像并启动 SakuBot。
 
 ```sh
 docker compose up -d
