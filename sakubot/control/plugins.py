@@ -9,12 +9,12 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import plugin_git, preinstalled
-from ..components import canonical, required
+from .. import plugin_git, preinstalled, plugin_dependencies
+from ..components import builtin, canonical, required
 from ..plugin_git import (clone_ref, load_sources, page_rebuild_required, prepare_program, public_source,
                           public_url, remote_commit, resolve_remote_ref, save_sources,
                           validate_ref, validate_subdir, validate_url)
-from ..plugin_packages import export_package, import_package, program_path, tree_version
+from ..plugin_packages import export_package, install_archive, program_path, tree_version
 
 
 class Plugins:
@@ -64,6 +64,10 @@ class Plugins:
 
     async def toggle(self, identifier, enabled, *, force=False):
         async with self.control.lock:
+            if enabled is True and not builtin(canonical(identifier)):
+                program_path(self.runtime.config.root, identifier)
+                async with plugin_dependencies.change(self.runtime.config.root):
+                    return await self._toggle(identifier, enabled, force=force)
             return await self._toggle(identifier, enabled, force=force)
 
     async def _toggle(self, identifier, enabled, *, force=False):
@@ -111,7 +115,8 @@ class Plugins:
                 # A published revision may be recoverable even after a manual file edit.
                 restored = self.control.projects.restore_last(identifier)
                 if restored:
-                    await self.runtime.registry.enable(identifier, start=self.runtime.sources_started)
+                    async with plugin_dependencies.change(self.runtime.config.root):
+                        await self.runtime.registry.enable(identifier, start=self.runtime.sources_started)
                 self.runtime.registry.errors[identifier] = '重载失败' + ('，已恢复上一版' if restored else '，请修复代码后重试')
                 raise RuntimeError(self.runtime.registry.errors[identifier]) from None
             return {'name': identifier, 'reloaded': True}
@@ -122,12 +127,17 @@ class Plugins:
         async with self.control.lock:
             program = program_path(self.runtime.config.root, identifier)
             await self.idle(identifier, force)
-            await self._toggle(identifier, False, force=force)
-            if program.is_dir():
-                shutil.rmtree(program)
-            else:
-                program.unlink()
-                program.with_suffix('.json').unlink(missing_ok=True)
+
+            async def stop():
+                await self._toggle(identifier, False, force=force)
+
+            async with plugin_dependencies.change(self.runtime.config.root, identifier, online=False,
+                                                  before_swap=stop):
+                if program.is_dir():
+                    shutil.rmtree(program)
+                else:
+                    program.unlink()
+                    program.with_suffix('.json').unlink(missing_ok=True)
             store = self.runtime.store
             sources = load_sources(store)
             if identifier in sources:
@@ -192,43 +202,44 @@ class Plugins:
                 if destination.exists() or destination.is_symlink() or single.exists() or single.is_symlink():
                     raise ValueError('同名插件已存在')
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                os.rename(stage / 'program', destination)
-                now = time.time()
-                resolved_subdir = prepared['subdir']
-                record = {
-                    'url': url, 'ref': resolved['ref'], 'ref_kind': resolved['ref_kind'],
-                    'subdir': resolved_subdir, 'commit': commit,
-                    'installed_at': now, 'updated_at': now,
-                    'program_hash': prepared['program_hash'], 'page': prepared['page'],
-                }
-                store = self.runtime.store
-                sources = load_sources(store)
-                try:
-                    sources[name] = record
-                    save_sources(store, sources)
-                    if enable:
-                        await self._toggle(name, True)
-                    if reinstall_id:
-                        state = store.kv_get(preinstalled.KEY, {})
-                        if name not in state.setdefault('ids', []):
-                            state['ids'].append(name)
-                            store.kv_set(preinstalled.KEY, state)
-                except BaseException:
-                    if enable:
+                async with plugin_dependencies.change(root, name, stage / 'program'):
+                    os.rename(stage / 'program', destination)
+                    now = time.time()
+                    resolved_subdir = prepared['subdir']
+                    record = {
+                        'url': url, 'ref': resolved['ref'], 'ref_kind': resolved['ref_kind'],
+                        'subdir': resolved_subdir, 'commit': commit,
+                        'installed_at': now, 'updated_at': now,
+                        'program_hash': prepared['program_hash'], 'page': prepared['page'],
+                    }
+                    store = self.runtime.store
+                    sources = load_sources(store)
+                    try:
+                        sources[name] = record
+                        save_sources(store, sources)
+                        if enable:
+                            await self._toggle(name, True)
+                        if reinstall_id:
+                            state = store.kv_get(preinstalled.KEY, {})
+                            if name not in state.setdefault('ids', []):
+                                state['ids'].append(name)
+                                store.kv_set(preinstalled.KEY, state)
+                    except BaseException:
+                        if enable:
+                            try:
+                                await self.runtime.registry.disable(name)
+                            except Exception:
+                                pass
+                        sources.pop(name, None)
                         try:
-                            await self.runtime.registry.disable(name)
+                            save_sources(store, sources)
                         except Exception:
                             pass
-                    sources.pop(name, None)
-                    try:
-                        save_sources(store, sources)
-                    except Exception:
-                        pass
-                    if destination.is_dir() and not destination.is_symlink():
-                        shutil.rmtree(destination, ignore_errors=True)
-                    elif destination.exists() or destination.is_symlink():
-                        destination.unlink(missing_ok=True)
-                    raise
+                        if destination.is_dir() and not destination.is_symlink():
+                            shutil.rmtree(destination, ignore_errors=True)
+                        elif destination.exists() or destination.is_symlink():
+                            destination.unlink(missing_ok=True)
+                        raise
                 self.runtime.registry.errors.pop(name, None)
                 self.runtime.registry.revision = uuid.uuid4().hex
                 store.log('info', name, 'plugin.git.installed', data={
@@ -339,24 +350,34 @@ class Plugins:
                     'installed_at': record.get('installed_at', now),
                     'program_hash': new_hash, 'page': prepared['page'],
                 }
-                backup_moved = swapped = False
-                try:
+                backup_moved = swapped = disabled = False
+
+                async def stop():
+                    nonlocal disabled
+                    await self.idle(identifier, force)
+                    disabled = True
                     await self.runtime.registry.disable(identifier)
-                    os.rename(old_program, old_backup)
-                    backup_moved = True
-                    try:
-                        os.rename(publish_stage, old_program)
-                        swapped = True
-                    except BaseException:
-                        os.rename(old_backup, old_program)
-                        backup_moved = False
-                        raise
-                    current_sources = load_sources(store)
-                    current_sources[identifier] = new_record
-                    save_sources(store, current_sources)
-                    if was_loaded:
-                        await self._toggle(identifier, True, force=force)
+
+                try:
+                    async with plugin_dependencies.change(root, identifier, publish_stage, before_swap=stop):
+                        os.rename(old_program, old_backup)
+                        backup_moved = True
+                        try:
+                            os.rename(publish_stage, old_program)
+                            swapped = True
+                        except BaseException:
+                            os.rename(old_backup, old_program)
+                            backup_moved = False
+                            raise
+                        current_sources = load_sources(store)
+                        current_sources[identifier] = new_record
+                        save_sources(store, current_sources)
+                        if was_loaded:
+                            await self._toggle(identifier, True, force=force)
                 except BaseException as exc:
+                    if not disabled:
+                        shutil.rmtree(publish_stage, ignore_errors=True)
+                        raise
                     try:
                         await self.runtime.registry.disable(identifier)
                     except Exception:
@@ -422,7 +443,7 @@ class Plugins:
             if not Path(path).is_file() or Path(path).stat().st_size > MAX_ARCHIVE:
                 raise ValueError('插件包不存在或超过 50 MiB')
             content = Path(path).read_bytes()
-            return import_package(self.runtime.config, self.runtime.store, content, include_data)
+            return await install_archive(self.runtime.config, self.runtime.store, content, include_data)
 
     async def export_archive(self, identifier, include_data=False):
         async with self.control.lock:

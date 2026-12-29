@@ -9,6 +9,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from sakubot.plugin_dependencies import paths as dependency_paths
 
 import jsonschema
 
@@ -161,7 +162,7 @@ class SkillRunner:
         try:
             env = {key: value for key, value in os.environ.items() if key in ('PATH', 'TZ', 'HOME', 'LANG', 'LC_ALL', 'USER', 'LOGNAME', 'SYSTEMROOT')}
             env.update(PYTHONUNBUFFERED='1', PYTHONDONTWRITEBYTECODE='1',
-                       PYTHONPATH=os.pathsep.join([str(Path(__file__).resolve().parent.parent), str(self.runtime.config.root / 'plugin_dependencies')]))
+                       PYTHONPATH=os.pathsep.join([str(Path(__file__).resolve().parent.parent), *dependency_paths(self.runtime.config.root)]))
             process = await asyncio.create_subprocess_exec(sys.executable, '-P', '-m', 'sakubot.skill_worker',
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 cwd=self.runtime.workspace.root, env=env, start_new_session=os.name != 'nt', limit=MAX_PACKET)

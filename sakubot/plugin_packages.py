@@ -11,8 +11,10 @@ import stat
 import tempfile
 import time
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
+from . import plugin_dependencies
 from .components import ALIASES, RETIRED, builtin
 
 MAX_ARCHIVE = 50 * 1024 * 1024
@@ -67,24 +69,8 @@ def tree_version(path):
 
 def check_requirements(root):
     dependencies = []
-    requirements = root / 'requirements.txt'
-    if not requirements.is_file():
-        return dependencies
-    from packaging.requirements import Requirement, InvalidRequirement
-    try:
-        lines = requirements.read_text(encoding='utf-8-sig').splitlines()
-    except UnicodeError:
-        raise ValueError('requirements.txt 编码无效') from None
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith('#'):
-            continue
-        try:
-            requirement = Requirement(line)
-        except InvalidRequirement:
-            raise ValueError('依赖须为 PyPI 包名和版本声明') from None
-        if requirement.url:
-            raise ValueError('依赖不支持外部 URL')
+    for requirement in plugin_dependencies.requirements(root):
+        line = str(requirement)
         applicable = not requirement.marker or requirement.marker.evaluate()
         try:
             installed = importlib.metadata.version(requirement.name)
@@ -137,7 +123,8 @@ def export_package(config, store, name, include_data=False):
         raise
 
 
-def import_package(config, store, content, include_data=False):
+@contextmanager
+def staged_import(config, store, content, include_data=False):
     if len(content) > MAX_ARCHIVE:
         raise ValueError('插件包超过50 MiB')
     try:
@@ -223,36 +210,51 @@ def import_package(config, store, content, include_data=False):
             if not isinstance(metadata, dict) or metadata.get('name', name) != name:
                 raise ValueError('插件 ID 与清单不一致')
             manifest.write_text(json.dumps({**metadata, 'name': name}, ensure_ascii=False, indent=2))
-            # Preserve existing state outside data before explicitly replacing any imported state.
-            backup = None
-            if selected_state and (existing_data.exists() or owned_state(store, name)):
-                backup = config.root.parent / 'backups' / ('plugin-import-' + name + '-' + str(time.time_ns()))
-                backup.mkdir(parents=True, mode=0o700)
-                if existing_data.exists():
-                    shutil.copytree(existing_data, backup / 'plugin_data')
-                (backup / 'state.json').write_text(json.dumps(owned_state(store, name), ensure_ascii=False))
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            previous = staging / 'previous-data'
-            data_published = False
-            try:
-                os.rename(program, destination)
-                if selected_state and data.exists():
-                    existing_data.parent.mkdir(parents=True, exist_ok=True)
+            def publish():
+                # Preserve existing state outside data before explicitly replacing any imported state.
+                backup = None
+                if selected_state and (existing_data.exists() or owned_state(store, name)):
+                    backup = config.root.parent / 'backups' / ('plugin-import-' + name + '-' + str(time.time_ns()))
+                    backup.mkdir(parents=True, mode=0o700)
                     if existing_data.exists():
-                        os.rename(existing_data, previous)
-                    os.rename(data, existing_data)
-                    data_published = True
-                with store.db:
-                    if selected_state:
-                        for key, value in state.items():
-                            store.db.execute('INSERT OR REPLACE INTO kv VALUES (?,?)', (key, json.dumps(value, ensure_ascii=False)))
-            except BaseException:
-                if destination.exists():
-                    shutil.rmtree(destination)
-                if data_published and existing_data.exists():
-                    shutil.rmtree(existing_data)
-                if previous.exists():
-                    os.rename(previous, existing_data)
-                raise
-    store.log('info', name, 'plugin.imported', data={'state_included': selected_state})
-    return {'name': name, 'enabled': False, 'state_imported': selected_state}
+                        shutil.copytree(existing_data, backup / 'plugin_data')
+                    (backup / 'state.json').write_text(json.dumps(owned_state(store, name), ensure_ascii=False))
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                previous = staging / 'previous-data'
+                data_published = False
+                try:
+                    os.rename(program, destination)
+                    if selected_state and data.exists():
+                        existing_data.parent.mkdir(parents=True, exist_ok=True)
+                        if existing_data.exists():
+                            os.rename(existing_data, previous)
+                        os.rename(data, existing_data)
+                        data_published = True
+                    with store.db:
+                        if selected_state:
+                            for key, value in state.items():
+                                store.db.execute('INSERT OR REPLACE INTO kv VALUES (?,?)', (key, json.dumps(value, ensure_ascii=False)))
+                except BaseException:
+                    if destination.exists():
+                        shutil.rmtree(destination)
+                    if data_published and existing_data.exists():
+                        shutil.rmtree(existing_data)
+                    if previous.exists():
+                        os.rename(previous, existing_data)
+                    raise
+                store.log('info', name, 'plugin.imported', data={'state_included': selected_state})
+                return {'name': name, 'enabled': False, 'state_imported': selected_state}
+
+            yield name, program, publish
+
+
+def import_package(config, store, content, include_data=False):
+    """Bootstrap imports all bundles first, then resolves their dependencies together."""
+    with staged_import(config, store, content, include_data) as (_, _, publish):
+        return publish()
+
+
+async def install_archive(config, store, content, include_data=False):
+    with staged_import(config, store, content, include_data) as (name, program, publish):
+        async with plugin_dependencies.change(config.root, name, program):
+            return publish()

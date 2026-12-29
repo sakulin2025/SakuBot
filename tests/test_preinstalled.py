@@ -32,6 +32,21 @@ class PreinstalledTests(unittest.TestCase):
             for name in preinstalled.IDS}))
         self.enterContext(patch.object(preinstalled, 'PACKAGES', packages))
 
+    def test_retired_bundle_keeps_installed_program_and_git_source(self):
+        self.assertNotIn('minecraft_status', preinstalled.IDS)
+        program = self.plugins / 'minecraft_status'
+        program.mkdir()
+        (program / '__init__.py').write_text('# keep')
+        self.store.kv_set(preinstalled.KEY, {'status': 'complete', 'ids': ['minecraft_status'],
+                                             'messaging_converted': True})
+        plugin_git.save_sources(self.store, {'minecraft_status': {'commit': 'a' * 40}})
+        preinstalled.bootstrap(self.config, self.store)
+        self.assertNotIn('minecraft_status', self.store.kv_get(preinstalled.KEY)['ids'])
+        self.assertEqual((program / '__init__.py').read_text(), '# keep')
+        self.assertIn('minecraft_status', plugin_git.load_sources(self.store))
+        with self.assertRaisesRegex(ValueError, '不属于预装插件'):
+            preinstalled.reinstall_source(self.config, 'minecraft_status')
+
     def test_fresh_and_deleted(self):
         self.config.fresh_install = True
         preinstalled.bootstrap(self.config, self.store)

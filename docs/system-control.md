@@ -80,7 +80,7 @@ Git 安装与更新复用同一操作队列：`git_install`（参数 `url`、`re
 5. `publish` 传最新 `check` 返回的项目 `version`。旧版保存在 revisions。
 6. `versions` 列出版本，`rollback` 传 `revision` 恢复。
 
-页面源码变化后须重新构建。构建是生产打包，不运行测试。依赖检查支持版本与平台条件；缺失或不满足时拒绝发布，不自动安装依赖，不接受外部 URL。Python 依赖由镜像或已有 `/data/plugin_dependencies` 提供。SDK 自带公共 Vue/Vite 依赖，不自动安装插件自定义 npm 依赖。
+页面源码变化后须重新构建。构建是生产打包，不运行测试。依赖检查支持版本与平台条件；check 只读，发布和回滚自动安装声明的 Python wheel，拒绝外部 URL 和版本冲突。SDK 自带公共 Vue/Vite 依赖，不自动安装插件自定义 npm 依赖。
 
 替换已有插件失败时尝试恢复旧程序并重新加载，首次发布失败时移除失败程序。回滚失败会记录错误，不假报成功。
 

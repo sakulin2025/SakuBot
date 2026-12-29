@@ -152,7 +152,7 @@
           "subdir": "可选仓库内插件包子目录；留空使用根目录或自动识别唯一合法子包，多包时必填",
           "enable": "可选 boolean，安装完成后是否启用，默认 false"
         },
-        "returns": "排队回执。任务结果 {name, commit, ref, ref_kind, subdir, enabled, installed, source}；先在暂存目录克隆、校验清单/入口/语法/依赖/兼容范围与符号链接，并按需构建页面，再发布程序并记录来源。不执行 npm install、setup.py 或安装脚本；依赖不满足或 requires.sakubot 不兼容会拒绝。",
+        "returns": "排队回执。任务结果 {name, commit, ref, ref_kind, subdir, enabled, installed, source}；先在暂存目录克隆、校验清单/入口/语法/依赖/兼容范围与符号链接，并按需构建页面，再发布程序并记录来源。自动安装声明的 Python wheel，删除时清理不再使用的托管依赖。不执行 npm install、setup.py 或安装脚本。依赖冲突或 requires.sakubot 不兼容会拒绝。",
         "example": {
           "action": "git_install"
         },

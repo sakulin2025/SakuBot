@@ -1,6 +1,6 @@
 # SakuBot 外部插件
 
-这些包通过公共 Plugin API 加载。SSH 设备、和风天气、DeepSeek 余额查询、AList、Home Assistant、我的世界服务器状态、QQ、Mattermost、MiMo 音频作为预装第三方插件随镜像提供，首次部署时导入 `data/plugins`，默认不启用。其他插件仍需手动导入。状态与配置在 `data/plugin_data` 或框架提供的插件命名空间 KV 中。删除程序不删除业务数据，删除后重启不会重新导入。
+这些包通过公共 Plugin API 加载。SSH 设备、和风天气、DeepSeek 余额查询、AList、Home Assistant、QQ、Mattermost、MiMo 音频作为预装第三方插件随镜像提供，首次部署时导入 `data/plugins`，默认不启用。其他插件仍需手动导入。状态与配置在 `data/plugin_data` 或框架提供的插件命名空间 KV 中。删除程序不删除业务数据，删除后重启不会重新导入。
 
 | 包 | 页面与能力 |
 | --- | --- |
@@ -32,7 +32,8 @@
 - [alist_manage](https://github.com/sakulin2025/sbp-alist_manage)
 - [ha_control](https://github.com/sakulin2025/sbp-ha_control)
 - [mimo_audio](https://github.com/sakulin2025/sbp-mimo_audio)
-- [minecraft_status](https://github.com/sakulin2025/sbp-minecraft_status)
+
+[Minecraft 服务器状态](https://github.com/sakulin2025/sbp-minecraft_status) 可通过 Git 单独安装，已有安装与数据保留。
 
 ## 发布
 
@@ -46,7 +47,7 @@ node frontend/build-plugins.mjs extensions
 
 首次 AstrBot 迁移使用 `scripts/migrate-astrbot-extensions.py`，只可在 SakuBot 停止时执行；重复运行会拒绝覆盖当前状态。它先在 `backups/astrbot-migration-*` 备份旧源码、配置、相关数据和两个数据库，然后复制包、导入数据并加入启用列表。AstrBot 保持原样。`data/plugin_data/astrbot_migration.json` 是非密钥迁移摘要。备份包含 SSH 私钥和连接凭据，目录权限为700，请按私有备份保管。
 
-依赖持久保存在 `data/plugin_dependencies`，与核心镜像分开，使用同一 Python 进程的依赖搜索路径；这不是依赖隔离或代码沙箱。依赖版本冲突仍需统一解决。此批依赖见本目录 requirements.txt，运行镜像 Python 3.13；不要用宿主机 Python 安装二进制依赖。当前加载不会自动执行 pip。
+依赖持久保存在 `data/plugin_dependencies`，与核心镜像分开，使用同一 Python 进程的依赖搜索路径；这不是依赖隔离或代码沙箱。依赖版本冲突仍需统一解决。每个包通过自己的 requirements.txt 声明依赖。安装、更新和发布时自动安装 wheel，删除时清理不再使用的托管依赖。
 
 ## 迁移语义
 
@@ -54,6 +55,6 @@ SSH保留同一私钥、服务器指纹、设备与会话记录；网络连接�
 
 图库服务本身的图片、审核结果仍由原服务保存；旧插件只保存连接配置，没有可迁移的持久取图历史。新取图结果保存在共享工作空间。DeepSeek余额无需复制第三方Key，使用SakuBot供应商设置。所有私钥、token和个人设备记录均不包含在本源码目录中。
 
-本轮已解析依赖的精确版本见 requirements.lock；在同架构运行镜像中安装 `python -m pip install --target /data/plugin_dependencies -r requirements.lock` 可复用。核心现支持异步感知钩子，天气和ScanElf仅在模型请求或用户主动查询时按缓存规则访问服务，不进行闲置轮询。SSH下载等工作空间产物可用 workspace_publish 交付到主对话。
+requirements.lock 仅约束构建预装插件 wheel 时使用的版本。核心现支持异步感知钩子，天气和ScanElf仅在模型请求或用户主动查询时按缓存规则访问服务，不进行闲置轮询。SSH下载等工作空间产物可用 workspace_publish 交付到主对话。
 
 QQ 和 Mattermost 从内置插件迁为预装插件。旧部署首次升级时补齐缺失的程序，保留已有程序、启用状态、配置和 KV 数据。

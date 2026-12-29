@@ -9,6 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
+from .. import plugin_dependencies
 from ..plugin_git import load_sources, save_sources
 from ..plugin_packages import check_requirements, identifier, program_path, tree_version
 from ..automation.repository import atomic
@@ -208,13 +209,17 @@ class Projects:
         self.restore(name,versions[0].name)
         return True
 
-    def restore(self, name, version):
+    def revision_path(self, name, version):
         identifier(name)
         if not isinstance(version,str) or not version or any(c not in '0123456789abcdef-' for c in version):
             raise ValueError('版本无效')
         source = self.revisions/name/version/'program'
         tree_version(source)
         if not source.is_dir() or self.revisions.is_symlink() or (self.revisions/name).is_symlink() or source.parent.is_symlink(): raise ValueError('版本不存在或目录无效')
+        return source
+
+    def restore(self, name, version):
+        source = self.revision_path(name, version)
         destination = self.runtime.config.root/'plugins'/name
         staging = self.runtime.config.root/'plugins'/('.publish-'+uuid.uuid4().hex)
         shutil.copytree(source,staging)
@@ -235,7 +240,6 @@ class Projects:
                 checked=self.check(name)
                 if checked['version'] != expected_version: raise ValueError('开发项目已变化，请重新检查后发布')
                 if checked['page_build_required']: raise ValueError('请先构建插件页面')
-                if any(not row['satisfied'] for row in checked['dependencies']): raise ValueError('插件依赖尚未安装，请先查看依赖清单')
             identifier(name)
             await self.control.plugins.idle(name,force)
             if not rollback and tree_version(self.path(name)) != expected_version:
@@ -243,21 +247,36 @@ class Projects:
             loaded=self.runtime.registry.loaded(name)
             try: old=program_path(self.runtime.config.root,name)
             except ValueError: old=None
-            previous=self.save_revision(name,old) if old else ''
-            await self.runtime.registry.disable(name)
+            source = self.revision_path(name, rollback) if rollback else self.path(name)
+            version = tree_version(source) if rollback else expected_version
+            previous = ''
+            stopped = False
+
+            async def stop():
+                nonlocal previous, stopped
+                await self.control.plugins.idle(name, force)
+                if tree_version(source) != version:
+                    raise ValueError('等待期间开发项目已变化，请重新检查后发布')
+                previous = self.save_revision(name, old) if old else ''
+                stopped = True
+                await self.runtime.registry.disable(name)
+
             try:
-                if rollback: self.restore(name,rollback)
-                else:
-                    source=self.path(name)
-                    stage=self.runtime.config.root/'plugins'/('.publish-'+uuid.uuid4().hex)
-                    shutil.copytree(source,stage,ignore=shutil.ignore_patterns('__pycache__','node_modules','.git'))
-                    dest=self.runtime.config.root/'plugins'/name
-                    if dest.exists(): shutil.rmtree(dest)
-                    dest.with_suffix('.py').unlink(missing_ok=True)
-                    dest.with_suffix('.json').unlink(missing_ok=True)
-                    os.replace(stage,dest)
-                await self.control.plugins._toggle(name,enable or loaded,force=force)
+                async with plugin_dependencies.change(self.runtime.config.root, name, source, before_swap=stop):
+                    if rollback:
+                        self.restore(name, rollback)
+                    else:
+                        stage=self.runtime.config.root/'plugins'/('.publish-'+uuid.uuid4().hex)
+                        shutil.copytree(source,stage,ignore=shutil.ignore_patterns('__pycache__','node_modules','.git'))
+                        dest=self.runtime.config.root/'plugins'/name
+                        if dest.exists(): shutil.rmtree(dest)
+                        dest.with_suffix('.py').unlink(missing_ok=True)
+                        dest.with_suffix('.json').unlink(missing_ok=True)
+                        os.replace(stage,dest)
+                    await self.control.plugins._toggle(name,enable or loaded,force=force)
             except BaseException:
+                if not stopped:
+                    raise
                 await self.runtime.registry.disable(name)
                 if previous: self.restore(name,previous)
                 else:

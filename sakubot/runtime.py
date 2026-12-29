@@ -95,8 +95,9 @@ class Runtime:
         self.apis.catalog.reindex()
         self.metrics.seed()
         try:
-            from .preinstalled import bootstrap
-            bootstrap(self.config, self.store)
+            from . import plugin_dependencies, preinstalled
+            preinstalled.bootstrap(self.config, self.store)
+            await plugin_dependencies.restore(self.config.root, self.store, preinstalled.IDS)
             self.registry.tool_sources[self.mcp.id] = "MCP"
             await self.registry.load(self)
             from .tts_voices import catalog

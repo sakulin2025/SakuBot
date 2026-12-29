@@ -9,7 +9,6 @@ ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-qweather.git#main /sb
 ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-deepseek_balance.git#main /sbp-deepseek_balance/
 ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-alist_manage.git#main /sbp-alist_manage/
 ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-ha_control.git#main /sbp-ha_control/
-ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-minecraft_status.git#main /sbp-minecraft_status/
 ADD --keep-git-dir=true https://github.com/sakulin2025/sbp-mimo_audio.git#main /sbp-mimo_audio/
 
 FROM ${BASE_IMAGE} AS dependencies
@@ -20,7 +19,7 @@ RUN apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 instal
 
 FROM dependencies AS plugin-export
 COPY scripts/bundle-plugins.py /bundle-plugins.py
-RUN --mount=from=plugin-repos,target=/repos,ro python /bundle-plugins.py /repos /bundles https://github.com/sakulin2025 qq mattermost ssh_devices qweather deepseek_balance alist_manage ha_control minecraft_status mimo_audio
+RUN --mount=from=plugin-repos,target=/repos,ro python /bundle-plugins.py /repos /bundles https://github.com/sakulin2025 qq mattermost ssh_devices qweather deepseek_balance alist_manage ha_control mimo_audio
 
 FROM ${NODE_IMAGE} AS frontend
 WORKDIR /frontend
@@ -35,11 +34,17 @@ RUN node build-plugins.mjs /preinstalled
 
 FROM ${RUNTIME_NODE_IMAGE} AS runtime_node
 
-FROM dependencies AS runtime
+FROM dependencies AS python-base
 COPY requirements.txt requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.txt -c requirements.lock
-COPY extensions/requirements.txt extensions/requirements.lock ./extension-dependencies/
-RUN pip install --no-cache-dir -r extension-dependencies/requirements.txt -c extension-dependencies/requirements.lock -c requirements.lock
+
+FROM python-base AS plugin-wheels
+COPY extensions/requirements.lock /app/plugin-constraints.txt
+COPY sakubot/plugin_dependencies.py /app/plugin_dependencies.py
+RUN --mount=from=plugin-export,source=/bundles,target=/bundles,ro python /app/plugin_dependencies.py /bundles /wheels /app/plugin-constraints.txt
+
+FROM python-base AS runtime
+COPY --from=plugin-wheels /wheels /app/plugin-wheels
 COPY --from=runtime_node /usr/local/bin/node /usr/local/bin/node
 COPY --from=runtime_node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
@@ -51,8 +56,6 @@ RUN --mount=type=bind,from=frontend,source=/root/.npm,target=/tmp/npm-source,ro 
 COPY frontend/build-page.mjs /app/plugin-sdk/
 COPY frontend/src/ /app/plugin-sdk/src/
 COPY docs/ /app/plugin-sdk/docs/
-COPY requirements-qq.txt ./
-RUN pip install --no-cache-dir -r requirements-qq.txt
 COPY sakubot ./sakubot
 COPY --from=frontend /frontend/dist/ ./sakubot/static/
 COPY --from=frontend /sakubot/plugins/ ./sakubot/plugins/

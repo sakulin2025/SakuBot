@@ -28,7 +28,7 @@ office 内部组合原 PDF、documents、spreadsheets 实现，保持16个函数
 
 导入：POST /api/plugin-packages/import?include_data=false，原始请求体为 ZIP。支持上述导出格式，或只有一个 plugin.json 与 __init__.py 的目录包（可带单层外目录）。包 ID 必须与清单一致且不与系统能力重名；同名程序存在时拒绝覆盖。默认不导入状态，选择“导入配置与数据”后才恢复包内数据；已有状态被替换前备份到 data 外的 backups。程序先暂存再发布，校验路径、符号链接、重复文件、入口语法和体积。
 
-导入后处于未启用状态，由用户开关启用。程序包不携带 Python 运行环境，也不自动执行 pip/安装脚本；第三方依赖仍需通过镜像或 data/plugin_dependencies 提供。启用失败会显示不可用状态及日志，不伪造加载成功。
+导入后处于未启用状态，由用户开关启用。导入时自动准备声明的 Python 依赖，程序包不携带 Python 运行环境。启用失败会显示不可用状态及日志，不伪造加载成功。
 
 格式：sakubot-plugin.json（format=sakubot-plugin, version=1, id, state_included）、plugin/ 程序、可选 plugin_data/ 与 state.json。压缩包上限50 MiB，展开上限150 MiB，最多5000项，导出使用相同上限。
 
@@ -46,10 +46,19 @@ office 内部组合原 PDF、documents、spreadsheets 实现，保持16个函数
 
 安装与更新先在 `data/temp` 暂存目录浅克隆，解析精确 commit，定位根目录或唯一子包（多包必须指定 `subdir`），校验 `plugin.json`、`__init__.py`、Python/JSON 语法、符号链接、路径、文件数（上限 5000）、展开体积（上限 150 MiB）、`requirements.txt` 依赖和 `requires.sakubot` 兼容范围。仅接受包目录，不支持单文件插件；忽略 `.git`、`node_modules`、`.venv`、`__pycache__`、`.env` 等。同名程序、系统能力、内置或已移除插件 ID 会被拒绝。
 
-页面处理采用混合方式：仓库包含 `web/index.html` 时在暂存目录使用运行镜像内置的 `/app/plugin-sdk/build-page.mjs` 构建页面并记录为 `source`；仅包含 `web/dist/index.html` 时接受预构建结果并记录为 `prebuilt`；两者都存在时从源码重新构建。安装或更新不会执行 `npm install`、`setup.py`、仓库安装脚本或自动安装 Python/系统依赖；依赖不满足或框架版本不兼容会拒绝操作并列出原因。缺少运行镜像 SDK 时源码页面构建失败，旧版插件保持不动。
+页面处理采用混合方式：仓库包含 `web/index.html` 时在暂存目录使用运行镜像内置的 `/app/plugin-sdk/build-page.mjs` 构建页面并记录为 `source`；仅包含 `web/dist/index.html` 时接受预构建结果并记录为 `prebuilt`；两者都存在时从源码重新构建。安装或更新不会执行 `npm install`、`setup.py`、仓库安装脚本或安装系统包。Python 依赖自动解析安装，依赖冲突或框架版本不兼容会拒绝操作并列出原因。缺少运行镜像 SDK 时源码页面构建失败，旧版插件保持不动。
 
 安装默认不启用，启用失败会移除新程序与来源记录。更新先完成拉取、校验和页面构建，再等待旧插件任务结束、保存旧版到 `plugin_revisions` 并替换程序；替换或加载失败恢复旧程序、旧来源记录与原启用状态。更新只替换程序目录，保留 `plugin_data`、KV 业务数据和原启用状态；依赖声明变化时提示重启。删除插件或从开发项目重新发布时清除 Git 来源绑定。来源记录保存在控制 KV，不写入插件目录；界面、日志、操作结果和公开 API 仅展示脱敏仓库地址。
 
 ## 本次交付
 
 按会话要求不运行测试，不导入/导出/删除真实插件作为试验；仅执行构建与部署加载确认。升级前完整备份 data 与旧运行程序到 data 外 backups。
+
+## Python 依赖管理
+
+每个插件在包根目录的 `requirements.txt` 中逐行声明所需的 PyPI 包、版本范围、extras 和环境条件。不要依赖其他插件偶然安装的库。只安装兼容当前 Python 和平台的 wheel，拒绝 URL、VCS、路径、pip 参数和源码安装。所有插件共享解释器，仅安装可信来源的插件和依赖。
+
+- Git 安装与更新、ZIP 导入、开发项目发布与回滚合并全部已安装插件的声明，包括禁用的插件。先用镜像和本地 wheel 离线解析，缺包时才访问包索引。框架与已有手动安装包版本受保护。解析失败会拒绝变更。
+- `/data/plugin_dependencies/.managed` 存放框架安装的包和用于离线重建的 wheel。不要手动修改。依赖变更先在临时目录完成，启用失败时回退。删除插件会离线重新计算依赖，清理不再需要的直接和间接依赖。禁用不清理。旧版直接安装在 `/data/plugin_dependencies` 的包仍可用，不会被自动删除。
+- 镜像构建从预装仓库导出的 `requirements.txt` 收集依赖，用 `extensions/requirements.lock` 约束版本，按目标平台生成 `/app/plugin-wheels`。首次预装可离线完成。启动时按实际安装清单优先离线恢复，旧部署缺少其他依赖时尝试从包索引补齐，不会重装已删除的插件。删除插件不会改变镜像自带的 wheel。
+- 正在运行的插件可能仍引用原模块。更换已加载的库，尤其是二进制扩展后，建议重启 SakuBot。

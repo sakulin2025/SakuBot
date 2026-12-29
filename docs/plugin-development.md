@@ -53,7 +53,7 @@ plugin-repo/
 - `subdir` 为空时使用根目录包；根目录不是包但仓库只有一个合法子包时自动识别；多个子包必须指定 `subdir`。
 - `ref` 可为分支、标签或 commit；留空时安装时解析并固定默认分支名，后续检查/更新不重新解析远程 HEAD。更新只能沿用已记录来源，更换仓库或分支需删除后重装。
 - `plugin.json` 的 `name` 必须匹配 ID 规则且不与系统能力、内置、保留别名或已移除插件冲突；`version` 若提供须为 SemVer；可用 `requires.sakubot` 声明兼容版本范围。
-- `requirements.txt` 仅允许 PyPI 包名与版本/环境条件，禁止 URL、VCS、本地路径和 `-e`；依赖不满足时拒绝安装/更新，不自动安装依赖，需由镜像或 `data/plugin_dependencies` 提供。
+- `requirements.txt` 仅允许 PyPI 包名与版本/环境条件，禁止 URL、VCS、本地路径和 `-e`；可用 extras（如 `httpx2[socks]`）。Git 安装/更新、ZIP 导入、项目发布和回滚自动解析并安装 wheel。禁用保留依赖，删除插件后清理不再需要的托管包。详见[依赖管理](system-and-extensions.md#python-依赖管理)。
 - 安装/更新忽略 `.git`、`node_modules`、`.venv`、`__pycache__`、`.env` 等，拒绝符号链接、越界子目录、超限体积/文件数，不运行 `setup.py`、仓库安装脚本或 `npm install`。
 - 更新只替换程序目录，保留 `plugin_data` 与 KV 业务数据；删除插件或从开发项目发布会清除 Git 来源绑定。仓库地址不能内嵌账号、密码、令牌、查询参数或片段，私有仓库沿用容器 SSH key 或 Git 凭据。
 
@@ -371,7 +371,7 @@ def save_records(self, records):
 
 较大文件可自行创建 `self.runtime.config.root / "plugin_data" / self.id`，该基础目录由框架启动时建立，插件自己的子目录由插件创建。容器内镜像目录不可作为持久化位置。
 
-不需要修改框架 Settings 才能增加插件配置：可用 KV 保存并通过插件 API 与页面编辑。当前不会根据 Schema 自动生成配置表单，也不会替插件安装 requirements。附加 Python 依赖需要事先进入镜像环境。
+不需要修改框架 Settings 才能增加插件配置：可用 KV 保存并通过插件 API 与页面编辑。插件额外使用的 Python 包请声明在包根目录的 `requirements.txt` 中。
 
 插件删除 API 删除插件程序文件和启用记录，不会自动清理插件在共享数据库里的 KV 或其他自建数据目录。
 
@@ -523,14 +523,14 @@ export default defineConfig({
 
 以下能力尚未实现：
 
-- 插件市场、仓库索引、自动后台更新/启动自动更新和依赖自动安装。
+- 插件市场、仓库索引、自动后台更新/启动自动更新。
 - 自定义 npm 依赖安装、独立发布的 Python / npm SDK。
 - 插件配置 Schema 和自动生成配置页面。
 - 本地模型文件管理与统一模型目录。
 - 运行任务与待确认 Future 跨进程恢复。
 - 插件隔离沙箱；插件 Python 代码与框架在同一进程。
 
-目前内置插件全部在镜像中，volume 中的 plugins 目录由框架建立，用于外部插件。开发者可按本文件创建外部插件，无需为纯 Python 插件重建镜像；增加未安装依赖或变更框架本身仍需要调整镜像。
+目前内置插件全部在镜像中，volume 中的 plugins 目录由框架建立，用于外部插件。开发者可按本文件创建外部插件，无需为纯 Python 插件重建镜像；需要系统库、仅发布源码的包或变更框架时仍需调整镜像。
 
 
 ## 工作空间与 Skill（0.10）
@@ -821,7 +821,7 @@ class Extension(Plugin):
 
 基础实现位于 sakubot/system，由系统自动加载；社区扩展仍使用相同 Plugin API 并保存在 data/plugins。插件只能声明一个页面，多功能使用插件自己的页面标签。侧栏分组由程序来源决定：系统组件/内置插件归系统，外部插件归插件。
 
-第三方 ZIP 清单、可选配置数据、导入导出接口和删除行为见 [系统能力与扩展](system-and-extensions.md)。导入默认不启用、不执行依赖安装。插件须打包可直接使用的 web/dist，不携带 node_modules。基础函数不参与人格可见插件选择；可选插件维持原有可见性机制。
+第三方 ZIP 清单、可选配置数据、导入导出接口和删除行为见 [系统能力与扩展](system-and-extensions.md)。导入自动准备 Python 依赖，默认不启用。插件须打包可直接使用的 web/dist，不携带 node_modules。基础函数不参与人格可见插件选择；可选插件维持原有可见性机制。
 
 ### 组件样式归属
 

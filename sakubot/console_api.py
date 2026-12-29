@@ -4,7 +4,7 @@ from pathlib import Path
 from starlette.background import BackgroundTask
 from .components import canonical, required
 from .plugin import Invocation
-from .plugin_packages import MAX_ARCHIVE, export_package, import_package, program_path
+from .plugin_packages import MAX_ARCHIVE, export_package, install_archive, program_path
 from .planning_overview import overview
 
 from fastapi import Depends, HTTPException, Query, Request
@@ -122,7 +122,7 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
             if len(content) > MAX_ARCHIVE:
                 raise HTTPException(413, '插件包超过50 MiB')
         async with config_lock:
-            result = import_package(config, store, bytes(content), include_data)
+            result = await install_archive(config, store, bytes(content), include_data)
             runtime.registry.errors.pop(result['name'], None)
             runtime.registry.revision = uuid.uuid4().hex
         return result

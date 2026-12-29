@@ -9,6 +9,5 @@ sakubot/plugins/*/web/dist
 
 backups
 extensions/*
-!extensions/requirements.txt
 !extensions/requirements.lock
 sakubot/system/*/web/dist

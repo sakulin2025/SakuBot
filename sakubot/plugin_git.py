@@ -439,9 +439,6 @@ def validate_package(package, *, expected_name=''):
                 line = f':{exc.lineno}:{exc.colno}' if isinstance(exc, json.JSONDecodeError) else ''
                 raise ValueError(f'JSON 格式错误 {relative}{line}') from None
     dependencies = check_requirements(package)
-    missing = [row['requirement'] for row in dependencies if not row['satisfied']]
-    if missing:
-        raise ValueError('插件依赖尚未满足：' + '、'.join(missing))
     web = package / 'web'
     page_mode = 'none'
     if web.exists() or web.is_symlink():

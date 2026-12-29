@@ -29,7 +29,7 @@ functions: {"plugin_project": {"backend": "plugin_project", "timeout": 120}, "sy
 - 导入使用 `action=import`，`path` 为 ZIP 插件包的容器内路径，例如上传文件路径或导出产物的 `/data/workspace/artifacts/...zip`；默认不启用也不导入配置数据，`include_data=true` 才恢复包内数据。同名插件存在时拒绝覆盖。
 - 导出使用 `action=export` 和 `id`，结果在 `/data/workspace/artifacts/plugin-<id>-<operation>.zip`；默认只含程序，`include_data=true` 才包含配置与业务数据，可能含密钥，只在用户要求时导出并按指定目标交付。
 - Git 安装使用 `action=git_install`，支持 `url`、`ref`、`subdir`、`enable`。默认不启用；`url` 不能内嵌账号或令牌；`ref` 留空时在安装时解析并固定默认分支，后续检查和更新不重新解析远程 HEAD；`subdir` 留空时使用根目录或自动识别唯一子包，多包必须指定。
-- Git 安装与更新只接受包含 `plugin.json` 和 `__init__.py` 的包目录，先在暂存目录克隆、校验语法/清单/依赖/`requires.sakubot` 兼容范围与符号链接，再发布程序或替换旧版。页面源码会在暂存目录用当前镜像内置 SDK 构建；不执行 `npm install`、插件安装脚本或自动安装依赖，缺少依赖或构建失败会拒绝并保持旧版。
+- Git 安装与更新只接受包含 `plugin.json` 和 `__init__.py` 的包目录，先在暂存目录克隆、校验语法/清单/依赖/`requires.sakubot` 兼容范围与符号链接，再发布程序或替换旧版。页面源码会在暂存目录用当前镜像内置 SDK 构建；自动安装声明的 Python wheel，不执行 `npm install` 或插件安装脚本。依赖冲突或构建失败时保持旧版。删除时清理不再使用的托管依赖，禁用时保留。
 - 更新前可先调用 `action=git_check` 同步只读检查，返回远程 commit 差异、SDK 页面重建需求（`sdk_changed`/`page_rebuild_required`）和本地改动状态；它不会自动更新。确认后使用 `action=git_update` 和 `id` 排队更新，只使用已记录来源，不能原地更换仓库或分支，需要更换时先删除再重装。
 - 更新在暂存目录完成拉取、校验和页面重建后才等待插件空闲并替换，失败恢复旧程序、来源记录和原启用状态。默认保留 `plugin_data`、KV 业务数据和启用状态；依赖声明变化时结果会标记 `restart_recommended`，应按提示安排重启。`list` 返回的 `source` 是脱敏 Git 来源；删除插件或从开发项目发布会清除来源绑定。
 
@@ -38,7 +38,7 @@ functions: {"plugin_project": {"backend": "plugin_project", "timeout": 120}, "sy
 1. 先查看现有插件、需求和 SDK 文档，避免重复创建。plugin_project.sdk 返回开发文档位置。
 2. create 生成独立开发项目；修改已有第三方插件先 checkout。不要直接修改正在运行的程序。
 3. read 获取 file_version；write 带该版本，冲突后重新读取，不强行覆盖。
-4. check 进行静态语法、JSON 清单和依赖检查，不运行代码或测试。依赖缺失不会自动安装，需由部署环境提供。
+4. check 进行静态语法、JSON 清单和依赖检查，不运行代码或测试。在插件根目录 requirements.txt 声明 Python 依赖，发布或回滚时自动安装，拒绝 URL、源码包和版本冲突。
 5. 有管理页面时先提交 build，在下一轮查看构建结果。页面使用 @sakubot/ui 公共 Vue 组件和主题。
 6. 用最新 check 的 version 提交 publish，运行中的目标插件默认等待空闲；旧版保存在 revisions。加载失败会尝试恢复上一版。
 7. versions 与 rollback 可以恢复之前发布的版本。默认保留配置和数据；代码回滚无法撤销插件已执行的数据迁移或外部操作。

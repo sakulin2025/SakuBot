@@ -9,7 +9,7 @@ from . import plugin_git
 from .plugin_packages import add_tree, import_package, program_path, tree_version
 
 FORMER_BUILTINS = ('qq', 'mattermost')
-IDS = FORMER_BUILTINS + ('ssh_devices', 'qweather', 'deepseek_balance', 'alist_manage', 'ha_control', 'minecraft_status', 'mimo_audio')
+IDS = FORMER_BUILTINS + ('ssh_devices', 'qweather', 'deepseek_balance', 'alist_manage', 'ha_control', 'mimo_audio')
 PACKAGES = Path(__file__).resolve().parent.parent / 'preinstalled'
 KEY = 'preinstalled:state'
 
@@ -128,7 +128,8 @@ def bootstrap(config, store):
     # Keep conversion independent of the removable catalog labels.
     fresh = state.get('status') == 'installing'
     convert = not state.get('messaging_converted')
-    ids = state.setdefault('ids', [])
+    # Retired bundles remain installed as ordinary third-party plugins.
+    ids = state['ids'] = [name for name in state.get('ids', []) if name in IDS]
     # Older images recorded one flag for the whole initial catalog. Only
     # consider new IDs once, so unbinding an existing repository is durable.
     processed = set(state.get('repository_ids', ids if state.get('repositories_bound') else []))

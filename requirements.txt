@@ -4,6 +4,7 @@ httpx>=0.28,<1
 websockets>=15,<16
 jsonschema>=4.23,<5
 PyYAML>=6,<7
+Jinja2==3.1.6
 python-docx>=1.2,<2
 openpyxl>=3.1,<4
 reportlab>=4.4,<5

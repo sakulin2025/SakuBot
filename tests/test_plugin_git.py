@@ -1,3 +1,7 @@
+import io
+import importlib.metadata
+import sys
+import zipfile
 import json
 import os
 import subprocess
@@ -7,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from sakubot import plugin_dependencies as deps
 from sakubot.config import Config
 from sakubot.control.operations import redact
 from sakubot.control.service import Control
@@ -113,6 +118,10 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
         env.start()
         self.addCleanup(env.stop)
         self.root = Path(directory.name)
+        self.enterContext(patch.dict(os.environ, PIP_NO_INDEX='1'))
+        self.enterContext(patch.object(deps, 'BUNDLED', self.root / 'wheels'))
+        for path in deps.paths(self.root):
+            self.addCleanup(lambda p=path: sys.path.remove(p) if p in sys.path else None)
         self.config = Config()
         self.store = Store(self.root)
         self.addCleanup(self.store.db.close)
@@ -129,6 +138,78 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
 
     def url(self):
         return self.repo.as_uri()
+
+    def wheel(self, name, version='1', requires=''):
+        deps.BUNDLED.mkdir(exist_ok=True)
+        info = f'{name}-{version}.dist-info'
+        with zipfile.ZipFile(deps.BUNDLED / f'{name}-{version}-py3-none-any.whl', 'w') as bundle:
+            bundle.writestr(name + '.py', f'version = {version!r}')
+            bundle.writestr(info + '/WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
+            bundle.writestr(info + '/METADATA', f'Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n{requires}\n')
+            bundle.writestr(info + '/RECORD', ''.join(f'{file},,\n' for file in bundle.namelist()))
+
+    async def test_legacy_unavailable_package_does_not_block_offline_bundles(self):
+        self.wheel('saku_bundled')
+        write_plugin(self.root / 'plugins' / 'bundled', 'bundled', requirements='saku-bundled')
+        write_plugin(self.root / 'plugins' / 'legacy', 'legacy', requirements='saku-absent')
+        await deps.restore(self.root, self.store, ('bundled',))
+        self.assertEqual(importlib.metadata.version('saku-bundled'), '1')
+        self.assertTrue((self.root / 'plugins' / 'legacy').exists())
+
+    async def test_shared_wheels_zip_git_and_offline_cleanup(self):
+        self.wheel('saku_leaf')
+        self.wheel('saku_top', requires='Requires-Dist: saku-leaf')
+        write_plugin(self.repo, 'first_plugin', requirements='saku-top')
+        commit(self.repo, 'first')
+        await self.control.plugins.install_git(self.url())
+        self.assertEqual(importlib.metadata.version('saku-leaf'), '1')
+        archive = self.root / 'second.zip'
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            bundle.writestr('plugin.json', '{"name":"second_plugin"}')
+            bundle.writestr('__init__.py', '')
+            bundle.writestr('requirements.txt', 'saku-leaf')
+        await self.control.plugins.import_archive(archive)
+        deps.BUNDLED.rename(self.root / 'offline')
+        await self.control.plugins.delete('first_plugin', confirm=True)
+        self.assertEqual(importlib.metadata.version('saku-leaf'), '1')
+        with self.assertRaises(importlib.metadata.PackageNotFoundError):
+            importlib.metadata.version('saku-top')
+        await self.control.plugins.delete('second_plugin', confirm=True)
+        self.assertFalse((self.root / 'plugin_dependencies/.managed').exists())
+
+    async def test_publish_upgrade_and_failed_activation_restore_dependencies(self):
+        self.wheel('saku_dep')
+        self.wheel('saku_dep', '2')
+        projects = self.control.projects
+        name = 'dep_example'
+        folder = projects.path(name)
+        write_plugin(folder, name, requirements='saku-dep==1')
+        await projects.publish(name, projects.check(name)['version'])
+        self.assertEqual(importlib.metadata.version('saku-dep'), '1')
+        self.addCleanup(sys.modules.pop, 'saku_dep', None)
+        self.assertEqual(importlib.import_module('saku_dep').version, '1')
+        (folder / 'requirements.txt').write_text('saku-dep==2')
+        self.runtime.registry.fail_next_enable = True
+        with self.assertRaisesRegex(RuntimeError, 'enable failed'):
+            await projects.publish(name, projects.check(name)['version'])
+        self.assertEqual(importlib.metadata.version('saku-dep'), '1')
+        published = await projects.publish(name, projects.check(name)['version'])
+        self.assertEqual(importlib.metadata.version('saku-dep'), '2')
+        self.assertEqual(importlib.import_module('saku_dep').version, '2')
+        await projects.publish(name, '', rollback=published['previous_version'])
+        self.assertEqual(importlib.import_module('saku_dep').version, '1')
+        self.assertEqual(importlib.metadata.version('saku-dep'), '1')
+
+    async def test_reject_direct_url_and_core_replacement(self):
+        write_plugin(self.repo, 'bad_package', requirements='example @ https://example.invalid/pkg.whl')
+        commit(self.repo, 'url')
+        with self.assertRaisesRegex(ValueError, 'URL'):
+            await self.control.plugins.install_git(self.url())
+        (self.repo / 'requirements.txt').write_text('packaging==0.1')
+        commit(self.repo, 'conflict')
+        with self.assertRaisesRegex(ValueError, '依赖尚未满足'):
+            await self.control.plugins.install_git(self.url())
+        self.assertFalse((self.root / 'plugins/bad_package').exists())
 
     async def test_bundled_plugin_tracks_main_and_updates_without_reinstall(self):
         from sakubot import preinstalled

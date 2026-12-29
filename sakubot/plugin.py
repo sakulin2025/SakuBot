@@ -748,9 +748,8 @@ class Registry:
         elif (BUILTIN_ROOT / name / "__init__.py").is_file():
             module = importlib.import_module("sakubot.plugins." + name)
         else:
-            dependencies = self.runtime.config.root / 'plugin_dependencies'
-            if str(dependencies) not in sys.path:
-                sys.path.insert(0, str(dependencies))
+            from .plugin_dependencies import activate
+            activate(self.runtime.config.root)
             prefix = 'sakubot_extension_' + name
             for key in list(sys.modules):
                 if key == prefix or key.startswith(prefix + '.'):

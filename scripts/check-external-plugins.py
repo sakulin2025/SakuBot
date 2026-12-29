@@ -16,7 +16,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, '/app')
-sys.path.insert(0, '/data/plugin_dependencies')
+from sakubot.plugin_dependencies import activate
+activate(Path('/data'))
 import httpx
 import jsonschema
 

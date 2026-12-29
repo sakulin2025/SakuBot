@@ -27,7 +27,7 @@ class PluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
             if name == 'old_extension':
                 raise RuntimeError('stop failed')
 
-        config = SimpleNamespace(settings=previous)
+        config = SimpleNamespace(settings=previous, managed_models={}, managed_owners={})
         config.save = Mock(side_effect=lambda settings: setattr(config, 'settings', settings))
         registry = SimpleNamespace(loaded=loaded.__contains__, enable=AsyncMock(side_effect=enable),
                                    disable=AsyncMock(side_effect=disable))
@@ -53,12 +53,15 @@ class PluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
             py_compile.compile(source, doraise=True)
             registry = Registry()
             registry.runtime = SimpleNamespace(config=SimpleNamespace(root=root), agents=SimpleNamespace(instances={}),
+                                               mcp=Mock(wait_owner_closed=AsyncMock()),
+                                               workspaces=Mock(wait_owner_closed=AsyncMock()),
                                                sources_started=True, store=SimpleNamespace(log=Mock()))
             registry.remove_entries = Mock()
             module = 'sakubot_extension_reload_sample'
-            dependencies = str(root / 'plugin_dependencies')
+            from sakubot.plugin_dependencies import paths
             self.addCleanup(sys.modules.pop, module, None)
-            self.addCleanup(lambda: sys.path.remove(dependencies) if dependencies in sys.path else None)
+            for path in paths(root):
+                self.addCleanup(lambda p=path: sys.path.remove(p) if p in sys.path else None)
             await registry.enable('reload_sample')
             self.assertEqual(registry.plugins[0].version, 1)
             source.write_text(prefix + '2\n')
