@@ -62,6 +62,9 @@ jobs:
 
   build:
     needs: version
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
