@@ -270,6 +270,8 @@ from .tts_voice_api import register_tts_voice_api
 register_tts_voice_api(app, authorize, runtime)
 
 register_console_api(app, authorize, config, store, runtime, config_lock)
+from .marketplace_api import register_marketplace_api
+register_marketplace_api(app, authorize, runtime)
 from .apis.api import register as register_service_api
 register_service_api(app, authorize, runtime)
 from .mcp_client.api import register as register_mcp_api

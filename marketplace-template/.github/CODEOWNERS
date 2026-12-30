@@ -1,0 +1,5 @@
+# Official verification list and registry workflows require maintainer review.
+/verified.json @sakulin2025
+/registry.json @sakulin2025
+/.github/ @sakulin2025
+/scripts/ @sakulin2025

@@ -1,0 +1,18 @@
+{
+  "id": "qq",
+  "name": "QQ",
+  "summary": "NapCat、SnowLuma 连接、消息归档和外部回应",
+  "author": {
+    "name": "sakulin2025",
+    "github": "sakulin2025",
+    "url": "https://github.com/sakulin2025"
+  },
+  "repo": "https://github.com/sakulin2025/sbp-qq.git",
+  "ref": "main",
+  "subdir": "",
+  "homepage": "https://github.com/sakulin2025/sbp-qq",
+  "category": "messaging",
+  "tags": ["qq", "napcat", "snowluma", "im"],
+  "icon": "chat",
+  "license": "MPL-2.0"
+}

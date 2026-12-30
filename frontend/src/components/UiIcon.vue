@@ -55,6 +55,9 @@ import {
   PackageOpen,
   GitBranch,
   CloudDownload,
+  Store,
+  GitPullRequest,
+  Globe,
 } from '@lucide/vue'
 const props = withDefaults(defineProps<{ name: string; size?: number; strokeWidth?: number }>(), {
   size: 19,
@@ -62,6 +65,9 @@ const props = withDefaults(defineProps<{ name: string; size?: number; strokeWidt
 })
 const icons = {
   star: Star,
+  store: Store,
+  pr: GitPullRequest,
+  globe: Globe,
   package: PackageOpen,
   git: GitBranch,
   gitUpdate: CloudDownload,

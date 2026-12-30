@@ -319,6 +319,86 @@ export interface PluginGitCheck {
   local_modified: boolean
   checked_at: number
 }
+export interface MarketplaceCategory {
+  id: string
+  label: string
+}
+export interface MarketplaceSource {
+  id: string
+  name: string
+  kind: 'github' | 'url'
+  repository: string
+  branch: string
+  path: string
+  url: string
+  enabled: boolean
+  builtin: boolean
+  status: 'ok' | 'stale' | 'error' | 'disabled'
+  error: string
+  fetched_at: number
+  plugin_count: number
+  submit_pr_url: string
+  repository_url: string
+  registry_repository: string
+  registry_branch: string
+}
+export interface MarketplaceSettings {
+  raw_mirror: string
+  git_mirror: string
+  github_token_configured: boolean
+}
+export interface MarketplaceAuthor {
+  name: string
+  github: string
+  url: string
+}
+export interface MarketplacePlugin {
+  id: string
+  name: string
+  summary: string
+  author: MarketplaceAuthor
+  repo: string
+  ref: string
+  subdir: string
+  homepage: string
+  category: string
+  tags: string[]
+  icon: string
+  license: string
+  verified: boolean
+  version: string
+  requires_sakubot: string
+  page_mode: 'source' | 'prebuilt' | 'none'
+  dependencies: string[]
+  latest_commit: string
+  updated_at: string
+  stars: number
+  source_id: string
+  source_name: string
+  submit_pr_url: string
+  mirror_repo: string
+  compatible: boolean
+  compatibility_reason: string
+  installed: boolean
+  installed_version: string
+  installed_builtin: boolean
+  installed_preinstalled: boolean
+  installed_loaded: boolean
+  installed_state: string
+  installed_has_git: boolean
+  installed_commit: string
+  installed_repo_matches: boolean
+  update_available: boolean
+}
+export interface MarketplaceSnapshot {
+  sakubot_version: string
+  categories: MarketplaceCategory[]
+  sources: MarketplaceSource[]
+  settings: MarketplaceSettings
+  items: MarketplacePlugin[]
+  tags: string[]
+  default_repository: string
+}
 export interface SystemOperation {
   id: string
   action: string

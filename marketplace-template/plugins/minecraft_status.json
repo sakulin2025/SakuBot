@@ -1,0 +1,18 @@
+{
+  "id": "minecraft_status",
+  "name": "Minecraft 服务器状态",
+  "summary": "Java/基岩服务器目录、状态查询、轮询、人数和在线变化主动事件",
+  "author": {
+    "name": "sakulin2025",
+    "github": "sakulin2025",
+    "url": "https://github.com/sakulin2025"
+  },
+  "repo": "https://github.com/sakulin2025/sbp-minecraft_status.git",
+  "ref": "main",
+  "subdir": "",
+  "homepage": "https://github.com/sakulin2025/sbp-minecraft_status",
+  "category": "integration",
+  "tags": ["minecraft", "game", "monitor"],
+  "icon": "monitor",
+  "license": "MPL-2.0"
+}

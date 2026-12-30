@@ -1,0 +1,18 @@
+{
+  "id": "alist_manage",
+  "name": "AList 管理",
+  "summary": "AList 目录浏览、文件下载/上传/删除与第一层目录策略管理",
+  "author": {
+    "name": "sakulin2025",
+    "github": "sakulin2025",
+    "url": "https://github.com/sakulin2025"
+  },
+  "repo": "https://github.com/sakulin2025/sbp-alist_manage.git",
+  "ref": "main",
+  "subdir": "",
+  "homepage": "https://github.com/sakulin2025/sbp-alist_manage",
+  "category": "productivity",
+  "tags": ["alist", "storage", "files"],
+  "icon": "folder",
+  "license": "MPL-2.0"
+}
