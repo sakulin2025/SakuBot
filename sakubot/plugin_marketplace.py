@@ -362,9 +362,9 @@ def _sanitize_plugin(raw: object, *, allow_file_repo: bool = False) -> dict | No
     page_mode = raw.get('page_mode') if raw.get('page_mode') in ('source', 'prebuilt', 'none') else 'none'
     deps_raw = raw.get('dependencies') if isinstance(raw.get('dependencies'), list) else []
     dependencies = [str(item).strip()[:120] for item in deps_raw[:30] if isinstance(item, str) and item.strip()]
-    latest_commit = str(raw.get('latest_commit') or '').strip().lower()
-    if latest_commit and not plugin_git.HEX_REF.fullmatch(latest_commit):
-        latest_commit = ''
+    commit = str(raw.get('commit') or raw.get('latest_commit') or '').strip().lower()
+    if commit and not plugin_git.HEX_REF.fullmatch(commit):
+        commit = ''
     updated_at = str(raw.get('updated_at') or '').strip()[:40]
     stars = raw.get('stars') if type(raw.get('stars')) is int and raw.get('stars') >= 0 else 0
 
@@ -374,6 +374,7 @@ def _sanitize_plugin(raw: object, *, allow_file_repo: bool = False) -> dict | No
         'summary': summary,
         'author': {'name': author_name, 'github': author_github, 'url': author_url},
         'repo': repo,
+        'commit': commit,
         'ref': ref,
         'subdir': subdir,
         'homepage': homepage,
@@ -386,7 +387,7 @@ def _sanitize_plugin(raw: object, *, allow_file_repo: bool = False) -> dict | No
         'requires_sakubot': requires_sakubot,
         'page_mode': page_mode,
         'dependencies': dependencies,
-        'latest_commit': latest_commit,
+        'latest_commit': commit,
         'updated_at': updated_at,
         'stars': stars,
     }
@@ -436,16 +437,30 @@ def parse_index_payload(data: object, source: dict, *, allow_file_repo: bool = F
     }
 
 
-def _has_update(item: dict, installed_row: dict | None, git_record: dict | None, repo_matches: bool) -> bool:
-    if not installed_row or not git_record or not repo_matches:
+def _has_update(
+    item: dict,
+    installed_row: dict | None,
+    git_record: dict | None,
+    repo_matches: bool,
+    *,
+    marketplace_bound_here: bool = False,
+    marketplace_bound_elsewhere: bool = False,
+) -> bool:
+    if not installed_row or not git_record or marketplace_bound_elsewhere:
         return False
-    remote_commit = item.get('latest_commit', '')
+    if not marketplace_bound_here and not repo_matches:
+        return False
+    remote_commit = item.get('commit') or item.get('latest_commit', '')
     local_commit = str(git_record.get('commit') or '').lower()
-    target_ref = item.get('ref', '')
-    local_ref = str(git_record.get('ref') or '')
-    if remote_commit and local_commit and (not target_ref or target_ref == local_ref):
-        if remote_commit != local_commit:
-            return True
+    if remote_commit and local_commit:
+        if marketplace_bound_here:
+            return remote_commit != local_commit
+        target_ref = item.get('ref', '')
+        local_ref = str(git_record.get('ref') or '')
+        local_kind = str(git_record.get('ref_kind') or 'branch')
+        if not target_ref or target_ref == local_ref or local_kind == 'commit':
+            if remote_commit != local_commit:
+                return True
     remote_version = item.get('version', '')
     local_version = str(installed_row.get('version') or '')
     if remote_version and local_version:
@@ -676,6 +691,9 @@ class PluginMarketplace:
 
                 installed_row = installed_map.get(plugin_id)
                 git_record = git_sources.get(plugin_id) if isinstance(git_sources.get(plugin_id), dict) else None
+                bound = plugin_git.public_marketplace(git_record) if git_record else None
+                bound_here = bool(bound and bound['source_id'] == source['id'])
+                bound_elsewhere = bool(bound and bound['source_id'] != source['id'])
                 repo_matches = bool(
                     git_record
                     and normalize_repo_key(git_record.get('url', ''), git_mirror)
@@ -700,7 +718,19 @@ class PluginMarketplace:
                     'installed_has_git': git_record is not None,
                     'installed_commit': str(git_record.get('commit') or '') if git_record else '',
                     'installed_repo_matches': repo_matches,
-                    'update_available': _has_update(plugin, installed_row, git_record, repo_matches),
+                    'installed_marketplace_bound': bool(bound),
+                    'installed_marketplace_source_id': bound['source_id'] if bound else '',
+                    'installed_marketplace_source_name': (
+                        self.source_name(bound['source_id'], bound['source_name']) if bound else ''
+                    ),
+                    'update_available': _has_update(
+                        plugin,
+                        installed_row,
+                        git_record,
+                        repo_matches,
+                        marketplace_bound_here=bound_here,
+                        marketplace_bound_elsewhere=bound_elsewhere,
+                    ),
                 })
 
         return items, sorted(tag_set)
@@ -815,6 +845,71 @@ class PluginMarketplace:
         })
         return await self.snapshot(refresh=False)
 
+    def source_name(self, source_id: str, fallback: str = '') -> str:
+        config = self._load_config()
+        source = next((item for item in config['sources'] if item['id'] == source_id), None)
+        if source:
+            return source['name']
+        return fallback or source_id
+
+    async def resolve_plugin_update(self, binding: dict, *, refresh: bool = True) -> dict:
+        if not isinstance(binding, dict):
+            raise ValueError('市场绑定信息无效')
+        source_id = str(binding.get('source_id') or '').strip()
+        plugin_id = str(binding.get('plugin_id') or '').strip()
+        if not source_id or not PLUGIN_ID_RE.fullmatch(plugin_id):
+            raise ValueError('市场绑定信息无效')
+
+        config = self._load_config()
+        source = next((item for item in config['sources'] if item['id'] == source_id), None)
+        if not source:
+            raise ValueError(f'绑定的市场源（{source_id}）不存在，请重新配置市场源或先解除市场绑定')
+        if not source['enabled']:
+            raise ValueError(f'绑定的市场源「{source["name"]}」已停用，请先启用该市场源或解除市场绑定')
+
+        state = await self._fetch_source(source, config, force=refresh)
+        parsed = state.get('parsed')
+        if state.get('status') != 'ok' or not parsed:
+            raise ValueError(f'无法从市场源「{source["name"]}」检查更新：{state.get("error") or "市场索引不可用"}')
+
+        entry = next((item for item in parsed.get('plugins', []) if item['id'] == plugin_id), None)
+        if not entry:
+            raise ValueError(f'插件 {plugin_id} 已不在市场源「{source["name"]}」中，如需继续从仓库更新请先解除市场绑定')
+
+        target_commit = str(entry.get('commit') or entry.get('latest_commit') or '').strip().lower()
+        if not plugin_git.HEX_REF.fullmatch(target_commit):
+            raise ValueError(f'市场源「{source["name"]}」中插件 {plugin_id} 缺少有效的 commit 编号')
+
+        compatible, reason = check_compatibility(entry.get('requires_sakubot', ''))
+        if not compatible:
+            raise ValueError(reason)
+
+        base_repo = _safe_plugin_repo(entry['repo'], allow_file_repo=self._allow_file_repo)
+        use_mirror = bool(binding.get('use_mirror'))
+        if use_mirror and config['git_mirror']:
+            clone_url = plugin_git.validate_url(rewrite_git_url(base_repo, config['git_mirror']))
+            if urlsplit(clone_url).scheme.lower() not in ('https', 'http'):
+                raise ValueError('Git 镜像地址仅支持 http(s)://')
+        else:
+            clone_url = base_repo
+
+        return {
+            'url': clone_url,
+            'ref': target_commit,
+            'ref_kind': 'commit',
+            'subdir': entry.get('subdir', ''),
+            'commit': target_commit,
+            'marketplace': {
+                'source_id': source['id'],
+                'source_name': source['name'],
+                'plugin_id': plugin_id,
+                'use_mirror': use_mirror,
+                'version': entry.get('version', ''),
+                'updated_at': entry.get('updated_at', ''),
+                'verified': bool(entry.get('verified')),
+            },
+        }
+
     async def install(self, source_id: str, plugin_id: str, *, enable: bool = False, use_mirror: bool = False) -> dict:
         if not isinstance(source_id, str) or not source_id.strip():
             raise ValueError('请指定市场源')
@@ -846,8 +941,13 @@ class PluginMarketplace:
         if not compatible:
             raise ValueError(reason)
 
+        target_commit = str(entry.get('commit') or entry.get('latest_commit') or '').strip().lower()
+        if not plugin_git.HEX_REF.fullmatch(target_commit):
+            raise ValueError('该市场插件缺少有效的 commit 编号，请刷新市场索引后重试')
+
         base_repo = _safe_plugin_repo(entry['repo'], allow_file_repo=self._allow_file_repo)
-        if use_mirror and config['git_mirror']:
+        effective_mirror = bool(use_mirror and config['git_mirror'])
+        if effective_mirror:
             clone_url = plugin_git.validate_url(rewrite_git_url(base_repo, config['git_mirror']))
             if urlsplit(clone_url).scheme.lower() not in ('https', 'http'):
                 raise ValueError('Git 镜像地址仅支持 http(s)://')
@@ -856,7 +956,13 @@ class PluginMarketplace:
 
         return self.runtime.control.submit('plugin.git_install', {
             'url': clone_url,
-            'ref': entry.get('ref', ''),
+            'ref': target_commit,
             'subdir': entry.get('subdir', ''),
             'enable': enable,
+            'marketplace': {
+                'source_id': source['id'],
+                'source_name': source['name'],
+                'plugin_id': plugin_id,
+                'use_mirror': effective_mirror,
+            },
         })

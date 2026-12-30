@@ -12,7 +12,12 @@ const emit = defineEmits<{ close: [] }>()
 const store = useConsole()
 const source = ref(props.initial)
 const endpoint = 'plugins/' + props.name + '/git-'
-const labels = { official: '官方源', dev: '开发源', custom: '自定义源' }
+const labels: Record<GitMode, string> = {
+  official: '官方源',
+  dev: '开发源',
+  custom: '自定义源',
+  marketplace: '插件市场',
+}
 const relations = {
   ahead: '目标领先',
   same: '提交相同',
@@ -27,10 +32,12 @@ const checking = ref(false)
 const updating = ref(false)
 const error = ref('')
 const check = ref<PluginGitCheck>()
-const prompt = ref<'warning' | 'confirm' | 'remove'>()
+const prompt = ref<'warning' | 'confirm' | 'remove' | 'unbind'>()
+const unbindConfirmed = ref(false)
 type Target = { mode: GitMode; url?: string; ref?: string; subdir?: string }
 const target = ref<Target>()
 const busy = computed(() => checking.value || updating.value)
+const isMarketplace = computed(() => Boolean(source.value.marketplace))
 const canUpdate = computed(
   () =>
     check.value &&
@@ -42,6 +49,7 @@ const canUpdate = computed(
 let generation = 0
 
 function edit() {
+  if (isMarketplace.value) return
   generation++
   checking.value = false
   const item = target.value?.url
@@ -58,6 +66,16 @@ function edit() {
   error.value = ''
   check.value = undefined
   target.value = undefined
+}
+
+function openUnbind() {
+  unbindConfirmed.value = false
+  prompt.value = 'unbind'
+}
+
+function closePrompt() {
+  prompt.value = undefined
+  unbindConfirmed.value = false
 }
 
 function previewDraft() {
@@ -89,9 +107,13 @@ async function inspect(next?: Target) {
   }
 }
 
-async function submit(action: 'update' | 'switch' | 'set-dev' | 'remove-dev', body: object) {
+async function submit(
+  action: 'update' | 'switch' | 'set-dev' | 'remove-dev' | 'unbind-marketplace',
+  body: object,
+) {
   if (updating.value) return
   prompt.value = undefined
+  unbindConfirmed.value = false
   updating.value = true
   error.value = ''
   try {
@@ -100,13 +122,21 @@ async function submit(action: 'update' | 'switch' | 'set-dev' | 'remove-dev', bo
     await store.refresh()
     const installed = store.plugins.find((item) => item.name === props.name)?.source
     if (installed) source.value = installed
-    store.toast(
-      op.result?.dependencies_changed
-        ? '已更新，依赖声明已变化，建议重启系统'
-        : op.result?.commit
-          ? '已更新到 ' + op.result.commit.slice(0, 8)
-          : 'Git 来源已保存',
-    )
+    if (action === 'unbind-marketplace') {
+      store.toast(
+        op.result?.branch_resolved
+          ? '已解除市场绑定，后续更新将直接检查仓库'
+          : '已解除市场绑定，请检查或更换仓库分支',
+      )
+    } else {
+      store.toast(
+        op.result?.dependencies_changed
+          ? '已更新，依赖声明已变化，建议重启系统'
+          : op.result?.commit
+            ? '已更新到 ' + op.result.commit.slice(0, 8)
+            : 'Git 来源已保存',
+      )
+    }
     updating.value = false
     await inspect()
   } catch (e) {
@@ -138,6 +168,13 @@ onMounted(() => inspect())
       <div class="git-detail-row">
         <span>当前来源</span>
         <strong>{{ labels[source.active] }}</strong>
+      </div>
+      <div v-if="source.marketplace" class="git-detail-row">
+        <span>市场源</span>
+        <span>
+          {{ source.marketplace.source_name }}
+          <code class="git-sub-code">({{ source.marketplace.source_id }})</code>
+        </span>
       </div>
       <div class="git-detail-row">
         <span>仓库</span>
@@ -171,15 +208,20 @@ onMounted(() => inspect())
           </div>
         </template>
         <div class="git-check-head">
-          <SButton :disabled="updating" @click="edit">
-            {{ !source.official ? '更换仓库或分支' : source.dev ? '编辑开发源' : '添加开发源' }}
-          </SButton>
-          <SButton v-if="source.active === 'dev'" :disabled="updating" @click="inspect({ mode: 'official' })">
-            切回官方源
-          </SButton>
-          <template v-else-if="source.dev">
-            <SButton :disabled="updating" @click="inspect({ mode: 'dev' })">切至开发源</SButton>
-            <SButton variant="danger" :disabled="busy" @click="prompt = 'remove'">移除开发源</SButton>
+          <template v-if="isMarketplace">
+            <SButton variant="danger" :disabled="busy" @click="openUnbind">解除市场绑定</SButton>
+          </template>
+          <template v-else>
+            <SButton :disabled="updating" @click="edit">
+              {{ !source.official ? '更换仓库或分支' : source.dev ? '编辑开发源' : '添加开发源' }}
+            </SButton>
+            <SButton v-if="source.active === 'dev'" :disabled="updating" @click="inspect({ mode: 'official' })">
+              切回官方源
+            </SButton>
+            <template v-else-if="source.dev">
+              <SButton :disabled="updating" @click="inspect({ mode: 'dev' })">切至开发源</SButton>
+              <SButton variant="danger" :disabled="busy" @click="prompt = 'remove'">移除开发源</SButton>
+            </template>
           </template>
         </div>
       </template>
@@ -206,6 +248,10 @@ onMounted(() => inspect())
         />
       </div>
       <template v-if="check">
+        <div v-if="check.marketplace" class="git-detail-row">
+          <span>检查来源</span>
+          <span>插件市场 · {{ check.marketplace.source_name }}</span>
+        </div>
         <div v-if="target" class="git-detail-row">
           <span>{{ labels[check.target.mode] }}</span>
           <code>{{ check.target.url }} · {{ check.target.ref }} {{ check.target.subdir }}</code>
@@ -254,16 +300,48 @@ onMounted(() => inspect())
   </UiModal>
   <UiModal
     :open="!!prompt"
-    :title="prompt === 'remove' ? '移除开发源' : prompt === 'confirm' ? '确认覆盖当前版本' : '更新风险'"
-    @close="prompt = undefined"
+    :title="
+      prompt === 'unbind'
+        ? '解除市场绑定'
+        : prompt === 'remove'
+          ? '移除开发源'
+          : prompt === 'confirm'
+            ? '确认覆盖当前版本'
+            : '更新风险'
+    "
+    @close="!updating && closePrompt()"
   >
-    <p v-if="prompt === 'remove'">{{ source.dev?.url }} · {{ source.dev?.ref }}</p>
+    <template v-if="prompt === 'unbind'">
+      <div class="git-unbind-box">
+        <div class="git-detail-row">
+          <span>市场源</span>
+          <strong>{{ source.marketplace?.source_name }}（{{ source.marketplace?.source_id }}）</strong>
+        </div>
+        <p class="git-warning" role="alert">
+          解除市场绑定后，插件更新将不再经由插件市场检查审核提交，而是直接从 Git 仓库拉取最新提交（可能包含未经市场审核的代码），且无法自动恢复市场绑定。
+        </p>
+        <label class="check-label">
+          <SCheckbox v-model="unbindConfirmed" :disabled="updating" />
+          我已了解风险，确认解除市场绑定
+        </label>
+      </div>
+    </template>
+    <p v-else-if="prompt === 'remove'">{{ source.dev?.url }} · {{ source.dev?.ref }}</p>
     <template v-else-if="check">
       <code>{{ check.commit.slice(0, 8) || '未知' }} → {{ check.remote_commit.slice(0, 8) }}</code>
       <p v-for="line in check.warnings" :key="line" role="alert">{{ line }}</p>
     </template>
     <template #footer>
-      <SButton @click="prompt = undefined">{{ prompt === 'warning' ? '知道了' : '取消' }}</SButton>
+      <SButton :disabled="updating" @click="closePrompt">{{ prompt === 'warning' ? '知道了' : '取消' }}</SButton>
+      <SButton
+        v-if="prompt === 'unbind'"
+        variant="danger"
+        :loading="updating"
+        :disabled="updating || !unbindConfirmed"
+        @click="submit('unbind-marketplace', { confirm: true })"
+      >
+        确认解除
+      </SButton>
       <SButton v-if="prompt === 'confirm'" variant="danger" @click="update(true)">确认覆盖</SButton>
       <SButton v-if="prompt === 'remove'" variant="danger" @click="submit('remove-dev', {})">
         确认移除
@@ -274,7 +352,8 @@ onMounted(() => inspect())
 
 <style scoped>
 .git-details,
-.git-check-card {
+.git-check-card,
+.git-unbind-box {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -307,6 +386,11 @@ onMounted(() => inspect())
   overflow-wrap: anywhere;
   color: var(--ink);
   font-size: 12px;
+}
+.git-sub-code {
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--muted);
 }
 .git-warning {
   margin: 0;

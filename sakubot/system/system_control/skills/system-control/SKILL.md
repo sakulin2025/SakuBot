@@ -37,7 +37,7 @@ functions: {"system_config": {"backend": "system_config", "timeout": 120}, "syst
 2. 使用 `workspace_shell` 在容器的 `/data/workspace/projects/<id>` 克隆或初始化独立仓库。通过文件工具或 Shell 编辑、检查、测试，核对 `git status` 和 `git diff`，按用户授权提交和推送。不要直接修改 `/data/plugins`。部署读取 Git 提交，未提交文件不会随更新生效。
 3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回官方最新版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
 4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。同一提交且本地干净时无需更新，仍可换源或重建页面。
-5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。
+5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。从插件市场安装的插件绑定了市场源，默认从市场获取审核提交再去仓库校验/拉取；若需改为直接从仓库分支拉取更新，须先向用户提示风险并获得明确确认后再调用 `git_unbind_marketplace`（`confirm=true`）。
 6. 变更排队，在本轮结束后执行。用 `system_operations` 查看结果。框架在暂存目录校验同名包、解析依赖并构建页面，失败时恢复原程序和来源。成功后保留启用状态、配置和业务数据，依赖变化时按提示重启。历史版本由 Git 管理，回退可切至明确的提交，无法撤销业务数据迁移或外部操作。
 
 ## 重启

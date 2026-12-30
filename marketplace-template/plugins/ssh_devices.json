@@ -1,18 +1,4 @@
 {
-  "id": "ssh_devices",
-  "name": "SSH 设备",
-  "summary": "SSH 设备、公钥、独立会话、终端执行、SFTP 与共享工作空间文件交付",
-  "author": {
-    "name": "sakulin2025",
-    "github": "sakulin2025",
-    "url": "https://github.com/sakulin2025"
-  },
   "repo": "https://github.com/sakulin2025/sbp-ssh_devices.git",
-  "ref": "main",
-  "subdir": "",
-  "homepage": "https://github.com/sakulin2025/sbp-ssh_devices",
-  "category": "integration",
-  "tags": ["ssh", "sftp", "terminal", "mcp"],
-  "icon": "code",
-  "license": "MPL-2.0"
+  "commit": "8152ff99e86b70d2591ad8b581ca7d9940af5f8f"
 }

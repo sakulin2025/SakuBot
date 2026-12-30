@@ -859,7 +859,7 @@ class Registry:
                     "selected": name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
                 if root != BUILTIN_ROOT and name in git_sources:
                     from .control.git_sources import describe
-                    source = describe(name, git_sources[name])
+                    source = describe(name, git_sources[name], runtime=self.runtime)
                     if source:
                         entry['source'] = source
                 definitions[name] = entry

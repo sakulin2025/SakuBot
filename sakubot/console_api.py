@@ -116,7 +116,7 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
 
     @app.post('/api/plugins/{identifier}/git-{action}', dependencies=auth)
     async def change_git_plugin(identifier: str, action: str, payload: dict):
-        if action not in ('update', 'switch', 'set-dev', 'remove-dev'):
+        if action not in ('update', 'switch', 'set-dev', 'remove-dev', 'unbind-marketplace'):
             raise HTTPException(404, '未知 Git 操作')
         return runtime.control.submit('plugin.git_' + action.replace('-', '_'), {**payload, 'id': identifier})
 

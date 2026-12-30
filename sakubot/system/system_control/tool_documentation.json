@@ -172,6 +172,18 @@
           "action": "git_remove_dev",
           "id": "example_plugin"
         }
+      },
+      "git_unbind_marketplace": {
+        "parameters": {
+          "id": "必填，已绑定插件市场的插件 ID",
+          "confirm": "必须为 true，须在用户明确确认解除市场检查绑定并改由仓库直接拉取更新的风险后提供"
+        },
+        "returns": "解除市场绑定并切换为直接检查仓库分支，返回 operation_id。",
+        "example": {
+          "action": "git_unbind_marketplace",
+          "id": "example_plugin",
+          "confirm": true
+        }
       }
     },
     "errors": "非 Git 安装的插件不能 git_check 或 git_update；git_install/git_update 参数无效、依赖不满足、框架版本不兼容、ID 冲突或页面构建失败时拒绝操作。git_check 同步抛错；排队操作将失败记录在 system_operations。"

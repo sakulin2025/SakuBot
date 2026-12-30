@@ -13,7 +13,13 @@ def location(record):
             (('url', ''), ('ref', ''), ('ref_kind', 'branch'), ('subdir', ''))}
 
 
+def marketplace_binding(record):
+    return git.public_marketplace(record)
+
+
 def sources(name, record):
+    if marketplace_binding(record):
+        return 'marketplace', None, None
     bundle = preinstalled.repository_manifest().get(name) if name in preinstalled.IDS else None
     if not preinstalled.git_source(bundle):
         return 'custom', None, None
@@ -23,23 +29,39 @@ def sources(name, record):
     return active, official, dev
 
 
-def describe(name, record):
+def describe(name, record, runtime=None):
     active, official, dev = sources(name, record)
     def display(item):
         return {**location(item), 'url': git.public_url(item['url'])} if item else None
-    return {**git.public_source(record), 'active': active,
+    public = git.public_source(record)
+    if public and public.get('marketplace') and runtime is not None:
+        marketplace = getattr(runtime, 'marketplace', None)
+        if marketplace is not None:
+            info = public['marketplace']
+            info['source_name'] = marketplace.source_name(info['source_id'], info['source_name'])
+    return {**public, 'active': active,
             'official': display(official), 'dev': display(dev)}
 
 
-async def resolve(name, record, target):
+async def resolve(runtime, name, record, target):
+    binding = marketplace_binding(record)
+    if binding:
+        if target:
+            raise ValueError('市场插件已绑定市场源，请先解除市场绑定后再修改仓库或分支')
+        marketplace = getattr(runtime, 'marketplace', None)
+        if marketplace is None:
+            raise ValueError('插件市场服务不可用')
+        resolved = await marketplace.resolve_plugin_update(binding, refresh=True)
+        return 'marketplace', location(resolved), resolved['marketplace']
+
     active, official, dev = sources(name, record)
     mode = target.get('mode', active)
     if mode == 'official' and official and set(target) <= {'mode'}:
-        return mode, official
+        return mode, official, None
     if mode == 'dev' and official and set(target) == {'mode'} and dev:
-        return mode, dev
+        return mode, dev, None
     if not target:
-        return active, location(record)
+        return active, location(record), None
     if (mode != ('dev' if official else 'custom') or not target.get('url')
             or set(target) - {'mode', 'url', 'ref', 'subdir'}):
         raise ValueError('目标来源无效，预装插件只允许编辑开发源')
@@ -49,7 +71,7 @@ async def resolve(name, record, target):
     if previous and url == git.public_url(previous['url']):
         url = git.validate_url(previous['url'])
     info = await git.resolve_remote_ref(url, git.validate_ref(target.get('ref', '')))
-    return mode, location({**info, 'url': url, 'subdir': git.validate_subdir(target.get('subdir', ''))})
+    return mode, location({**info, 'url': url, 'subdir': git.validate_subdir(target.get('subdir', ''))}), None
 
 
 async def compare(root, record, dest, target, name, inspect_package):
@@ -64,12 +86,22 @@ async def compare(root, record, dest, target, name, inspect_package):
         async def run(*args):
             return await git.run_git(['-C', tmp, *args])
         await run('init', '-q')
-        ref = dest['ref']
-        if dest['ref_kind'] != 'commit':
-            ref = ('refs/heads/' if dest['ref_kind'] == 'branch' else 'refs/tags/') + ref
-        await run('fetch', '--quiet', '--no-tags', '--', git.validate_url(dest['url']), ref)
-        if (await run('rev-parse', 'FETCH_HEAD^{commit}')).strip() != target:
-            raise ValueError('目标提交已变化，请重新检查')
+        if dest['ref_kind'] == 'commit':
+            try:
+                await run('fetch', '--quiet', '--no-tags', '--', git.validate_url(dest['url']), target)
+            except RuntimeError:
+                await run('fetch', '--quiet', '--no-tags', '--', git.validate_url(dest['url']))
+            try:
+                fetched = (await run('rev-parse', target + '^{commit}')).strip().lower()
+            except RuntimeError:
+                raise ValueError(f'插件仓库中未找到市场指定的提交：{target[:12]}') from None
+            if fetched != target:
+                raise ValueError('目标提交已变化，请重新检查')
+        else:
+            ref = ('refs/heads/' if dest['ref_kind'] == 'branch' else 'refs/tags/') + dest['ref']
+            await run('fetch', '--quiet', '--no-tags', '--', git.validate_url(dest['url']), ref)
+            if (await run('rev-parse', 'FETCH_HEAD^{commit}')).strip().lower() != target:
+                raise ValueError('目标提交已变化，请重新检查')
         if inspect_package:
             await run('checkout', '-q', '--detach', target)
             package = git.find_package(repo, dest['subdir'])
@@ -83,7 +115,10 @@ async def compare(root, record, dest, target, name, inspect_package):
             try:
                 await run('cat-file', '-e', current + '^{commit}')
             except RuntimeError:
-                await run('fetch', '--quiet', '--no-tags', '--', git.validate_url(record['url']), current)
+                try:
+                    await run('fetch', '--quiet', '--no-tags', '--', git.validate_url(record['url']), current)
+                except RuntimeError:
+                    await run('fetch', '--quiet', '--no-tags', '--', git.validate_url(record['url']))
             if (await run('rev-parse', '--is-shallow-repository')).strip() != 'false':
                 return 'unknown', None, None
             ahead, behind = map(int, (await run('rev-list', '--left-right', '--count',
@@ -103,10 +138,14 @@ def fingerprint(root, name):
 
 
 async def preview(runtime, name, record, target):
-    mode, dest = await resolve(name, record, target)
-    commit = await git.remote_commit(dest)
+    mode, dest, mkt_meta = await resolve(runtime, name, record, target)
+    commit = dest['ref'] if mode == 'marketplace' else await git.remote_commit(dest)
     root = runtime.config.root
-    relation, ahead, behind = await compare(root, record, dest, commit, name, bool(target))
+    inspect_pkg = bool(target) or (
+        mode == 'marketplace'
+        and (dest['url'] != record.get('url') or dest['subdir'] != record.get('subdir', ''))
+    )
+    relation, ahead, behind = await compare(root, record, dest, commit, name, inspect_pkg)
     digest = fingerprint(root, name)
     modified = digest != record.get('program_hash')
     warnings = []
@@ -122,4 +161,5 @@ async def preview(runtime, name, record, target):
     token = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     return mode, dest, digest, dict(remote_commit=commit, relation=relation, ahead=ahead, behind=behind,
         update_available=relation == 'ahead', local_modified=modified, warnings=warnings,
-        check_token=token, target={**dest, 'mode': mode, 'url': git.public_url(dest['url'])})
+        check_token=token, target={**dest, 'mode': mode, 'url': git.public_url(dest['url'])},
+        marketplace=mkt_meta)

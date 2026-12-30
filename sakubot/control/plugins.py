@@ -172,9 +172,23 @@ class Plugins:
             return ''
         return '\n'.join(line.strip() for line in lines if line.strip() and not line.strip().startswith('#'))
 
-    async def install_git(self, url, ref='', subdir='', enable=False, operation_id='', *, reinstall_id=''):
+    async def install_git(self, url, ref='', subdir='', enable=False, operation_id='', *, reinstall_id='', marketplace=None):
         if type(enable) is not bool:
             raise ValueError('插件启用状态无效')
+        if marketplace is not None:
+            if not isinstance(marketplace, dict):
+                raise ValueError('市场来源参数无效')
+            source_id = str(marketplace.get('source_id') or '').strip()
+            plugin_id = str(marketplace.get('plugin_id') or '').strip()
+            source_name = str(marketplace.get('source_name') or source_id).strip()
+            if not source_id or not plugin_id:
+                raise ValueError('市场来源参数无效')
+            marketplace = {
+                'source_id': source_id,
+                'source_name': source_name,
+                'plugin_id': plugin_id,
+                'use_mirror': bool(marketplace.get('use_mirror')),
+            }
         async with self.control.lock:
             if reinstall_id:
                 url, ref, subdir = preinstalled.reinstall_source(self.runtime.config, reinstall_id)
@@ -189,9 +203,12 @@ class Plugins:
             with tempfile.TemporaryDirectory(dir=staging_root, prefix='plugin-git-') as tmp:
                 stage = Path(tmp)
                 resolved = await resolve_remote_ref(url, ref)
+                if marketplace is not None and resolved['ref_kind'] != 'commit':
+                    raise ValueError('市场插件安装必须指定精确的 commit 编号')
                 commit = await clone_ref(url, resolved, stage / 'repo', log=log)
+                expected_name = reinstall_id or (marketplace['plugin_id'] if marketplace is not None else '')
                 prepared = await prepare_program(stage / 'repo', subdir, stage / 'program',
-                                                 expected_name=reinstall_id, log=log)
+                                                 expected_name=expected_name, log=log)
                 name = prepared['name']
                 destination = root / 'plugins' / name
                 single = destination.with_suffix('.py')
@@ -208,6 +225,8 @@ class Plugins:
                         'installed_at': now, 'updated_at': now,
                         'program_hash': prepared['program_hash'], 'page': prepared['page'],
                     }
+                    if marketplace is not None:
+                        record['marketplace'] = {**marketplace, 'plugin_id': name}
                     store = self.runtime.store
                     sources = load_sources(store)
                     try:
@@ -241,18 +260,63 @@ class Plugins:
                 store.log('info', name, 'plugin.git.installed', data={
                     'url': public_url(url), 'ref': resolved['ref'], 'ref_kind': resolved['ref_kind'],
                     'subdir': resolved_subdir, 'commit': commit, 'enabled': enable,
+                    **({'marketplace_source': marketplace['source_id']} if marketplace is not None else {}),
                 })
                 return {
                     'name': name, 'commit': commit, 'ref': resolved['ref'],
                     'ref_kind': resolved['ref_kind'], 'subdir': resolved_subdir,
-                    'enabled': enable, 'installed': True, 'source': git_sources.describe(name, record),
+                    'enabled': enable, 'installed': True,
+                    'source': git_sources.describe(name, record, runtime=self.runtime),
                 }
+
+    async def unbind_marketplace(self, identifier, *, confirm=False):
+        if confirm is not True:
+            raise ValueError('请确认解除市场绑定')
+        async with self.control.lock:
+            store = self.runtime.store
+            records = load_sources(store)
+            record = records.get(identifier)
+            if not isinstance(record, dict):
+                raise ValueError('该插件不是通过 Git 安装的')
+            binding = git_sources.marketplace_binding(record)
+            if not binding:
+                raise ValueError('该插件未绑定插件市场')
+            updated = copy.deepcopy(record)
+            updated.pop('marketplace', None)
+            branch_resolved = False
+            try:
+                resolved = await resolve_remote_ref(updated['url'], '')
+                updated['ref'] = resolved['ref']
+                updated['ref_kind'] = resolved['ref_kind']
+                branch_resolved = True
+            except (ValueError, RuntimeError):
+                pass
+            records[identifier] = updated
+            save_sources(store, records)
+            self.runtime.registry.revision = uuid.uuid4().hex
+            store.log('warning', identifier, 'plugin.git.marketplace_unbound', data={
+                'source_id': binding['source_id'],
+                'source_name': binding['source_name'],
+                'url': public_url(updated.get('url', '')),
+                'ref': updated.get('ref', ''),
+                'ref_kind': updated.get('ref_kind', ''),
+                'branch_resolved': branch_resolved,
+            })
+            return {
+                'name': identifier,
+                'unbound': True,
+                'branch_resolved': branch_resolved,
+                'previous_source_id': binding['source_id'],
+                'source': git_sources.describe(identifier, updated, runtime=self.runtime),
+            }
 
     async def set_dev(self, identifier, target=None):
         async with self.control.lock:
             store = self.runtime.store
             records = load_sources(store)
             record = records.get(identifier)
+            if record and git_sources.marketplace_binding(record):
+                raise ValueError('市场插件已绑定市场源，请先解除市场绑定后再编辑开发源')
             if not record or not git_sources.sources(identifier, record)[1]:
                 raise ValueError('仅预装 Git 插件支持开发源')
             if git_sources.sources(identifier, record)[0] == 'dev':
@@ -266,7 +330,7 @@ class Plugins:
             record['active'] = 'official'
             save_sources(store, records)
             self.runtime.registry.revision = uuid.uuid4().hex
-            return {'name': identifier, 'source': git_sources.describe(identifier, record)}
+            return {'name': identifier, 'source': git_sources.describe(identifier, record, runtime=self.runtime)}
 
     async def check_git(self, identifier, target=None):
         record = load_sources(self.runtime.store).get(identifier)
@@ -276,7 +340,7 @@ class Plugins:
         current_sdk = plugin_git.sdk_version()
         page = record.get('page') or {}
         changed = page_rebuild_required(record, current_sdk)
-        source = git_sources.describe(identifier, record)
+        source = git_sources.describe(identifier, record, runtime=self.runtime)
         return {**check, 'name': identifier, 'source': source, **git_sources.location(source),
                 'commit': record.get('commit', ''), 'sdk_changed': changed,
                 'page_rebuild_required': changed, 'page_mode': page.get('mode', 'none'),
@@ -309,7 +373,7 @@ class Plugins:
                 return {
                     'name': identifier, 'updated': False, 'commit': record.get('commit', ''),
                     'enabled': was_loaded, 'message': '已是最新版本',
-                    'source': git_sources.describe(identifier, record),
+                    'source': git_sources.describe(identifier, record, runtime=self.runtime),
                 }
             staging_root = root / 'temp'
             staging_root.mkdir(parents=True, exist_ok=True)
@@ -339,7 +403,15 @@ class Plugins:
                     'installed_at': record.get('installed_at', now),
                     'program_hash': new_hash, 'page': prepared['page'],
                 }
-                if mode != 'custom':
+                if mode == 'marketplace' and checked.get('marketplace'):
+                    mkt = checked['marketplace']
+                    new_record['marketplace'] = {
+                        'source_id': mkt['source_id'],
+                        'source_name': mkt['source_name'],
+                        'plugin_id': mkt['plugin_id'],
+                        'use_mirror': bool(mkt.get('use_mirror')),
+                    }
+                elif mode in ('official', 'dev'):
                     new_record['active'] = mode
                     new_record['dev'] = (git_sources.location(new_record) if mode == 'dev'
                                          else git_sources.sources(identifier, record)[2])
@@ -347,7 +419,12 @@ class Plugins:
 
                 async def stop():
                     nonlocal disabled
-                    if await remote_commit(dest) != commit:
+                    if mode == 'marketplace':
+                        current_mkt = await self.runtime.marketplace.resolve_plugin_update(
+                            record['marketplace'], refresh=True)
+                        if current_mkt['commit'] != commit:
+                            raise ValueError('目标提交已变化，请重新检查')
+                    elif await remote_commit(dest) != commit:
                         raise ValueError('目标提交已变化，请重新检查')
                     await self.idle(identifier, force)
                     disabled = True
@@ -429,7 +506,7 @@ class Plugins:
                         'restart_recommended': dependencies_changed,
                         'page': {'mode': prepared['page'].get('mode', 'none'),
                                  'sdk_version': prepared['page'].get('sdk_version', '')},
-                        'source': git_sources.describe(identifier, new_record),
+                        'source': git_sources.describe(identifier, new_record, runtime=self.runtime),
                     }
 
     async def import_archive(self, path, include_data=False):
