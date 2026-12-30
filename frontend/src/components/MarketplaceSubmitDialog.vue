@@ -17,17 +17,9 @@ const store = useConsole()
 const targetSourceId = ref('')
 const draft = reactive({
   id: '',
-  name: '',
-  summary: '',
   repo: '',
-  ref: 'main',
+  commit: '',
   subdir: '',
-  authorName: '',
-  authorGithub: '',
-  category: 'utility',
-  tags: '',
-  icon: 'plugins',
-  license: 'MPL-2.0',
 })
 
 const submittableSources = computed(() =>
@@ -46,60 +38,39 @@ const selectedSource = computed(() =>
   submittableSources.value.find((item) => item.id === targetSourceId.value) || submittableSources.value[0] || null,
 )
 
-const parsedTags = computed(() =>
-  draft.tags
-    .split(/[,，\s]+/)
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean)
-    .slice(0, 8),
-)
-
 const submissionPayload = computed(() => {
-  const repo = draft.repo.trim()
-  const homepage = repo.startsWith('https://') ? repo.replace(/\.git$/i, '') : ''
-  const github = draft.authorGithub.trim()
-  return {
-    id: draft.id.trim(),
-    name: draft.name.trim(),
-    summary: draft.summary.trim(),
-    author: {
-      name: draft.authorName.trim() || github,
-      github,
-      url: github ? `https://github.com/${github}` : '',
-    },
-    repo,
-    ref: draft.ref.trim(),
-    subdir: draft.subdir.trim(),
-    homepage,
-    category: draft.category,
-    tags: parsedTags.value,
-    icon: draft.icon.trim() || 'plugins',
-    license: draft.license.trim(),
+  const payload: Record<string, string> = {
+    repo: draft.repo.trim(),
+    commit: draft.commit.trim().toLowerCase(),
   }
+  const subdir = draft.subdir.trim()
+  if (subdir) payload.subdir = subdir
+  return payload
 })
 
 const previewJson = computed(() => JSON.stringify(submissionPayload.value, null, 2) + '\n')
 
 const validationError = computed(() => {
-  const p = submissionPayload.value
-  if (!p.id) return '请输入插件 ID'
-  if (!/^[a-z][a-z0-9_]{0,40}$/.test(p.id)) return '插件 ID 须匹配 ^[a-z][a-z0-9_]{0,40}$'
-  if (!p.name) return '请输入插件名称'
-  if (!p.summary) return '请输入插件简介'
-  if (!p.author.name) return '请输入作者名称或 GitHub 用户名'
-  if (!/^https:\/\/[^\s?#]+$/i.test(p.repo)) return '仓库地址须为公开 https:// 链接'
+  const id = draft.id.trim()
+  const repo = draft.repo.trim()
+  const commit = draft.commit.trim()
+  if (!id) return '请输入插件 ID'
+  if (!/^[a-z][a-z0-9_]{0,40}$/.test(id)) return '插件 ID 须匹配 ^[a-z][a-z0-9_]{0,40}$'
+  if (!/^https:\/\/[^\s?#]+$/i.test(repo)) return '仓库地址须为公开 https:// 链接'
+  if (!commit) return '请输入完整的 commit 编号'
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(commit)) return 'commit 须为 40 位（或 64 位）十六进制哈希'
   return ''
 })
 
 const prHref = computed(() => {
-  const p = submissionPayload.value
+  const id = draft.id.trim()
   const src = selectedSource.value
   const repoSlug = src?.registry_repository || props.defaultRepository
   const branch = src?.registry_branch || 'main'
   if (src?.submit_pr_url && !src.registry_repository) {
     return src.submit_pr_url
   }
-  const filename = (p.id || 'my_plugin') + '.json'
+  const filename = (id || 'my_plugin') + '.json'
   const query = new URLSearchParams({ filename, value: previewJson.value })
   return `https://github.com/${repoSlug}/new/${encodeURIComponent(branch)}/plugins?${query.toString()}`
 })
@@ -129,17 +100,8 @@ function openGitHubPr() {
           </SSelect>
         </SFormItem>
 
-        <div class="submit-grid">
-          <SFormItem label="插件 ID" for="sub-id" required>
-            <SInput id="sub-id" v-model="draft.id" placeholder="my_plugin" maxlength="41" />
-          </SFormItem>
-          <SFormItem label="插件名称" for="sub-name" required>
-            <SInput id="sub-name" v-model="draft.name" placeholder="我的插件" maxlength="60" />
-          </SFormItem>
-        </div>
-
-        <SFormItem label="简介" for="sub-summary" required>
-          <SInput id="sub-summary" v-model="draft.summary" placeholder="核心能力简介" maxlength="200" />
+        <SFormItem label="插件 ID" for="sub-id" required>
+          <SInput id="sub-id" v-model="draft.id" placeholder="与 plugin.json 的 name 一致" maxlength="41" />
         </SFormItem>
 
         <SFormItem label="插件 Git 仓库" for="sub-repo" required>
@@ -151,37 +113,17 @@ function openGitHubPr() {
           />
         </SFormItem>
 
-        <div class="submit-grid">
-          <SFormItem label="分支或标签" for="sub-ref">
-            <SInput id="sub-ref" v-model="draft.ref" placeholder="main" maxlength="200" />
-          </SFormItem>
-          <SFormItem label="子目录" for="sub-subdir">
-            <SInput id="sub-subdir" v-model="draft.subdir" placeholder="可选" maxlength="300" />
-          </SFormItem>
-        </div>
+        <SFormItem label="Commit 编号" for="sub-commit" required>
+          <SInput
+            id="sub-commit"
+            v-model="draft.commit"
+            placeholder="40 位完整 Git Commit SHA"
+            maxlength="64"
+          />
+        </SFormItem>
 
-        <div class="submit-grid">
-          <SFormItem label="作者名称" for="sub-author" required>
-            <SInput id="sub-author" v-model="draft.authorName" placeholder="作者昵称" maxlength="60" />
-          </SFormItem>
-          <SFormItem label="作者 GitHub" for="sub-gh">
-            <SInput id="sub-gh" v-model="draft.authorGithub" placeholder="github-id" maxlength="39" />
-          </SFormItem>
-        </div>
-
-        <div class="submit-grid">
-          <SFormItem label="分类" for="sub-category" required>
-            <SSelect id="sub-category" v-model="draft.category">
-              <option v-for="cat in categories" :key="cat.id" :value="cat.id">{{ cat.label }}</option>
-            </SSelect>
-          </SFormItem>
-          <SFormItem label="开源协议" for="sub-license">
-            <SInput id="sub-license" v-model="draft.license" placeholder="MPL-2.0" maxlength="40" />
-          </SFormItem>
-        </div>
-
-        <SFormItem label="标签" for="sub-tags">
-          <SInput id="sub-tags" v-model="draft.tags" placeholder="逗号分隔，如 weather, utility" maxlength="200" />
+        <SFormItem label="子目录" for="sub-subdir">
+          <SInput id="sub-subdir" v-model="draft.subdir" placeholder="可选，多插件仓库填写" maxlength="300" />
         </SFormItem>
       </div>
 
@@ -207,18 +149,13 @@ function openGitHubPr() {
 <style scoped>
 .submit-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
 .submit-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-.submit-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 .submit-preview-pane {
@@ -244,7 +181,7 @@ function openGitHubPr() {
   font-size: 11px;
   line-height: 1.65;
   overflow: auto;
-  max-height: 360px;
+  max-height: 320px;
 }
 .submit-error {
   margin: 0;
@@ -252,8 +189,7 @@ function openGitHubPr() {
   color: var(--negative);
 }
 @media (max-width: 760px) {
-  .submit-layout,
-  .submit-grid {
+  .submit-layout {
     grid-template-columns: 1fr;
   }
 }

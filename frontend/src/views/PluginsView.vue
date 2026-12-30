@@ -207,6 +207,7 @@ async function removePlugin() {
         <h2>{{ plugin.label }}</h2>
         <UiBadge v-if="plugin.required" status="enabled" label="基础能力" class="plugin-core-tag" />
         <UiBadge v-else-if="plugin.builtin" status="neutral" label="内置" :dot="false" class="plugin-core-tag" />
+        <UiBadge v-else-if="plugin.source?.marketplace" status="neutral" label="市场" :dot="false" class="plugin-core-tag" />
         <UiBadge v-else-if="plugin.preinstalled" status="neutral" label="预装" :dot="false" class="plugin-core-tag" />
       </div>
       <span class="plugin-id mono">{{ plugin.name }}</span>

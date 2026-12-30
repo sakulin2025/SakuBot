@@ -54,6 +54,7 @@ function submitInstall() {
         <div class="mkt-detail-title">
           <div class="mkt-detail-badges">
             <UiBadge v-if="plugin.verified" status="done" label="官方认证" :dot="false" />
+            <UiBadge v-if="plugin.installed_marketplace_bound" status="neutral" label="市场托管" :dot="false" />
             <UiBadge v-if="plugin.update_available" status="warning" label="可更新" />
             <UiBadge v-else-if="plugin.installed" status="enabled" label="已安装" />
             <UiBadge v-if="!plugin.compatible" status="error" label="版本不兼容" />
@@ -101,13 +102,13 @@ function submitInstall() {
           <span>市场源</span>
           <span>{{ plugin.source_name }}</span>
         </div>
+        <div v-if="plugin.installed_marketplace_bound" class="mkt-detail-row">
+          <span>更新绑定</span>
+          <span>{{ plugin.installed_marketplace_source_name || plugin.installed_marketplace_source_id }}</span>
+        </div>
         <div class="mkt-detail-row">
           <span>仓库</span>
           <code class="mono mkt-code">{{ plugin.repo }}</code>
-        </div>
-        <div v-if="plugin.ref" class="mkt-detail-row">
-          <span>分支 / 标签</span>
-          <code class="mono">{{ plugin.ref }}</code>
         </div>
         <div v-if="plugin.subdir" class="mkt-detail-row">
           <span>子目录</span>
@@ -117,9 +118,9 @@ function submitInstall() {
           <span>页面</span>
           <span>{{ pageModeLabel(plugin.page_mode) }}</span>
         </div>
-        <div v-if="plugin.latest_commit" class="mkt-detail-row">
-          <span>最新提交</span>
-          <code class="mono">{{ plugin.latest_commit.slice(0, 12) }}</code>
+        <div v-if="plugin.commit || plugin.latest_commit" class="mkt-detail-row">
+          <span>注册提交</span>
+          <code class="mono">{{ (plugin.commit || plugin.latest_commit).slice(0, 12) }}</code>
         </div>
         <div v-if="plugin.updated_at" class="mkt-detail-row">
           <span>更新时间</span>

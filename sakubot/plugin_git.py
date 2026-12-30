@@ -306,14 +306,24 @@ async def clone_ref(url, ref_info, destination, log=None):
         raise ValueError('Git 来源引用无效')
     destination.mkdir(parents=True, exist_ok=False)
     await run_git(['init', '-q', str(destination)])
-    fetch_ref = ref if kind == 'commit' else f'refs/{"heads" if kind == "branch" else "tags"}/{ref}'
     if log:
         log('拉取插件仓库 ' + public_url(url) + '\n')
-    await run_git(['-C', str(destination), 'fetch', '--quiet', '--depth', '1', '--no-tags', '--', url, fetch_ref])
-    await run_git(['-C', str(destination), 'checkout', '--quiet', '--detach', 'FETCH_HEAD'])
+    if kind == 'commit':
+        try:
+            await run_git(['-C', str(destination), 'fetch', '--quiet', '--depth', '1', '--no-tags', '--', url, ref])
+            await run_git(['-C', str(destination), 'checkout', '--quiet', '--detach', ref])
+        except RuntimeError:
+            await run_git(['-C', str(destination), 'fetch', '--quiet', '--no-tags', '--', url])
+            await run_git(['-C', str(destination), 'checkout', '--quiet', '--detach', ref])
+    else:
+        fetch_ref = f'refs/{"heads" if kind == "branch" else "tags"}/{ref}'
+        await run_git(['-C', str(destination), 'fetch', '--quiet', '--depth', '1', '--no-tags', '--', url, fetch_ref])
+        await run_git(['-C', str(destination), 'checkout', '--quiet', '--detach', 'FETCH_HEAD'])
     commit = (await run_git(['-C', str(destination), 'rev-parse', 'HEAD'])).strip().lower()
     if not HEX_REF.fullmatch(commit):
         raise RuntimeError('无法解析插件提交版本')
+    if kind == 'commit' and commit != ref:
+        raise RuntimeError('拉取的提交与目标提交编号不一致')
     return commit
 
 
@@ -541,6 +551,22 @@ def save_sources(store, sources):
     store.kv_set(SOURCES_KEY, sources)
 
 
+def public_marketplace(record):
+    raw = record.get('marketplace') if isinstance(record, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    source_id = str(raw.get('source_id') or '').strip()
+    plugin_id = str(raw.get('plugin_id') or '').strip()
+    if not source_id or not plugin_id:
+        return None
+    return {
+        'source_id': source_id,
+        'source_name': str(raw.get('source_name') or source_id).strip(),
+        'plugin_id': plugin_id,
+        'use_mirror': bool(raw.get('use_mirror')),
+    }
+
+
 def public_source(record):
     if not isinstance(record, dict):
         return None
@@ -555,6 +581,7 @@ def public_source(record):
         'installed_at': record.get('installed_at', 0),
         'updated_at': record.get('updated_at', 0),
         'page': {'mode': page.get('mode', 'none'), 'sdk_version': page.get('sdk_version', '')},
+        'marketplace': public_marketplace(record),
     }
 
 

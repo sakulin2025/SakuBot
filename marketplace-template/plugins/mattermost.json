@@ -1,18 +1,4 @@
 {
-  "id": "mattermost",
-  "name": "Mattermost",
-  "summary": "频道、话题、命令、回调与消息投递",
-  "author": {
-    "name": "sakulin2025",
-    "github": "sakulin2025",
-    "url": "https://github.com/sakulin2025"
-  },
   "repo": "https://github.com/sakulin2025/sbp-mattermost.git",
-  "ref": "main",
-  "subdir": "",
-  "homepage": "https://github.com/sakulin2025/sbp-mattermost",
-  "category": "messaging",
-  "tags": ["mattermost", "im", "webhook"],
-  "icon": "chat",
-  "license": "MPL-2.0"
+  "commit": "9bde0658b8178824d270edcc8483af6027226d51"
 }

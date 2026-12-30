@@ -1,18 +1,4 @@
 {
-  "id": "qweather",
-  "name": "和风天气",
-  "summary": "GeoAPI、默认城市、实时/预报/预警天气查询与按需缓存感知",
-  "author": {
-    "name": "sakulin2025",
-    "github": "sakulin2025",
-    "url": "https://github.com/sakulin2025"
-  },
   "repo": "https://github.com/sakulin2025/sbp-qweather.git",
-  "ref": "main",
-  "subdir": "",
-  "homepage": "https://github.com/sakulin2025/sbp-qweather",
-  "category": "utility",
-  "tags": ["weather", "qweather"],
-  "icon": "sun",
-  "license": "MPL-2.0"
+  "commit": "6c9a668b0b98af3f5fbde6c8d59e5ce5c9ed7be0"
 }

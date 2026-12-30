@@ -1,18 +1,4 @@
 {
-  "id": "ha_control",
-  "name": "Home Assistant",
-  "summary": "Home Assistant 连接、房间与实体别名分组、实时查询与智能家居批量控制",
-  "author": {
-    "name": "sakulin2025",
-    "github": "sakulin2025",
-    "url": "https://github.com/sakulin2025"
-  },
   "repo": "https://github.com/sakulin2025/sbp-ha_control.git",
-  "ref": "main",
-  "subdir": "",
-  "homepage": "https://github.com/sakulin2025/sbp-ha_control",
-  "category": "smart_home",
-  "tags": ["home-assistant", "iot", "smart-home"],
-  "icon": "power",
-  "license": "MPL-2.0"
+  "commit": "4cdf4c7cfb758c003a9096a36bb7d809732e6cdb"
 }

@@ -1,18 +1,4 @@
 {
-  "id": "deepseek_balance",
-  "name": "DeepSeek 余额",
-  "summary": "复用框架供应商配置主动查询 DeepSeek 官方账户余额与计费时段状态",
-  "author": {
-    "name": "sakulin2025",
-    "github": "sakulin2025",
-    "url": "https://github.com/sakulin2025"
-  },
   "repo": "https://github.com/sakulin2025/sbp-deepseek_balance.git",
-  "ref": "main",
-  "subdir": "",
-  "homepage": "https://github.com/sakulin2025/sbp-deepseek_balance",
-  "category": "utility",
-  "tags": ["deepseek", "billing", "balance"],
-  "icon": "activity",
-  "license": "MPL-2.0"
+  "commit": "b3b62588f4272a81e307cd1cf4b6d01d08b512ef"
 }

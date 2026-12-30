@@ -14,7 +14,8 @@ from .startup_wake import StartupWake
 
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
            'plugin.git_install','plugin.git_update','plugin.reinstall',
-           'plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev','config.patch','system.restart'}
+           'plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev',
+           'plugin.git_unbind_marketplace','config.patch','system.restart'}
 
 
 class Control:
@@ -102,12 +103,24 @@ class Control:
             'plugin.git_install':({'url':{'type':'string','minLength':1,'maxLength':2000},
                                    'ref':{'type':'string','maxLength':200},
                                    'subdir':{'type':'string','maxLength':300},
-                                   'enable':boolean},('url',)),
+                                   'enable':boolean,
+                                   'marketplace':{
+                                       'type':'object',
+                                       'properties':{
+                                           'source_id':{'type':'string','pattern':'^[a-z][a-z0-9_-]{0,39}$'},
+                                           'source_name':{'type':'string','minLength':1,'maxLength':60},
+                                           'plugin_id':{'type':'string','pattern':'^[a-z][a-z0-9_]{0,40}$'},
+                                           'use_mirror':boolean,
+                                       },
+                                       'required':['source_id','plugin_id'],
+                                       'additionalProperties':False,
+                                   }},('url',)),
             'plugin.reinstall':({'id':base['id']},('id',)),
             'plugin.git_update':(update,('id','check_token')),
             'plugin.git_switch':({**update,**target},('id','mode','check_token')),
             'plugin.git_set_dev':({'id':base['id'],**{k:v for k,v in target.items() if k!='mode'}},('id','url')),
             'plugin.git_remove_dev':({'id':base['id']},('id',)),
+            'plugin.git_unbind_marketplace':({'id':base['id'],'confirm':{'const':True}},('id','confirm')),
             'system.restart':({'reason':{'type':'string','minLength':1,'maxLength':2000}, 'progress':{'type':'string','maxLength':20000},
                                'resume':{'type':'string','maxLength':20000},'send_result_to_source':boolean},('reason',)),
         }
@@ -150,9 +163,12 @@ class Control:
         if action == 'plugin.import': return await self.plugins.import_archive(p['path'],p.get('include_data',False))
         if action == 'plugin.git_install':
             return await self.plugins.install_git(p['url'], p.get('ref',''), p.get('subdir',''),
-                                                  enable=p.get('enable',False), operation_id=op['id'])
+                                                  enable=p.get('enable',False), operation_id=op['id'],
+                                                  marketplace=p.get('marketplace'))
         if action == 'plugin.reinstall':
             return await self.plugins.install_git('', operation_id=op['id'], reinstall_id=p['id'])
+        if action == 'plugin.git_unbind_marketplace':
+            return await self.plugins.unbind_marketplace(p['id'], confirm=p.get('confirm', False))
         if action in ('plugin.git_update','plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev'):
             target = {k:p[k] for k in ('mode','url','ref','subdir') if k in p}
             if action in ('plugin.git_set_dev','plugin.git_remove_dev'):

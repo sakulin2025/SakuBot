@@ -1,18 +1,4 @@
 {
-  "id": "mimo_audio",
-  "name": "MiMo 音频",
-  "summary": "MiMo 语音识别、语音合成与音色管理",
-  "author": {
-    "name": "sakulin2025",
-    "github": "sakulin2025",
-    "url": "https://github.com/sakulin2025"
-  },
   "repo": "https://github.com/sakulin2025/sbp-mimo_audio.git",
-  "ref": "main",
-  "subdir": "",
-  "homepage": "https://github.com/sakulin2025/sbp-mimo_audio",
-  "category": "media",
-  "tags": ["audio", "tts", "asr", "voice"],
-  "icon": "play",
-  "license": "MPL-2.0"
+  "commit": "2e843d57f64ba4129fc650ddbe7348fa65249b76"
 }

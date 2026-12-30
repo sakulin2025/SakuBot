@@ -782,7 +782,8 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_system_plugins_actions_schema_docs_and_dispatch(self):
         actions = ['list', 'scan', 'enable', 'disable', 'reload', 'delete',
-                   'import', 'export', 'git_install', 'git_check', 'git_update', 'git_switch', 'git_set_dev', 'git_remove_dev']
+                   'import', 'export', 'git_install', 'git_check', 'git_update', 'git_switch',
+                   'git_set_dev', 'git_remove_dev', 'git_unbind_marketplace']
         tool = self.runtime.registry.tools['system_plugins']
         self.assertNotIn('plugin_project', self.runtime.registry.tools)
         self.assertEqual(tool.exposure, 'internal')
@@ -829,10 +830,12 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
                                          'include_data': True})
         await plugin.plugins_tool(None, {'action': 'export', 'id': 'demo', 'include_data': True})
         await plugin.plugins_tool(None, {'action': 'disable', 'id': 'demo', 'force': True})
+        await plugin.plugins_tool(None, {'action': 'git_unbind_marketplace', 'id': 'demo', 'confirm': True})
         self.assertEqual(calls, [
             ('plugin.git_install', {'url': 'https://example.com/repo.git', 'ref': 'main', 'subdir': 'pkg', 'enable': True}, None),
             ('plugin.git_update', {'id': 'demo', 'force': True}, None),
             ('plugin.import', {'path': '/data/workspace/artifacts/demo.zip', 'include_data': True}, None),
             ('plugin.export', {'id': 'demo', 'include_data': True}, None),
             ('plugin.toggle', {'id': 'demo', 'force': True, 'enabled': False}, None),
+            ('plugin.git_unbind_marketplace', {'id': 'demo', 'confirm': True}, None),
         ])

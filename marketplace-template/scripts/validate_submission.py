@@ -50,16 +50,26 @@ CATEGORIES = (
     "utility",
     "other",
 )
+CATEGORY_SET = frozenset(CATEGORIES)
+
+GROUP_TO_CATEGORY = {
+    "conversation": "messaging",
+    "smart_home": "smart_home",
+    "media": "media",
+    "productivity": "productivity",
+    "network": "integration",
+}
 
 IGNORED_NAMES = frozenset({"__pycache__", ".git", ".venv", "node_modules", ".DS_Store", ".env"})
 MAX_EXPANDED_BYTES = 150 * 1024 * 1024
 MAX_FILES = 5000
 
-ALLOWED_SUBMISSION_KEYS = frozenset({
-    "id", "name", "summary", "author", "repo", "ref", "subdir",
-    "homepage", "category", "tags", "icon", "license",
+ALLOWED_SUBMISSION_KEYS = frozenset({"repo", "commit", "subdir"})
+REQUIRED_SUBMISSION_KEYS = frozenset({"repo", "commit"})
+AUTO_METADATA_KEYS = frozenset({
+    "id", "name", "label", "summary", "description", "author", "homepage",
+    "category", "tags", "icon", "license", "version", "verified",
 })
-REQUIRED_SUBMISSION_KEYS = frozenset({"id", "name", "summary", "author", "repo", "category"})
 
 
 class ValidationError(ValueError):
@@ -68,6 +78,15 @@ class ValidationError(ValueError):
 
 def _has_control(value: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def _clean_text(value: object, max_len: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = re.sub(r"\s+", " ", value).strip()
+    if not cleaned or _has_control(cleaned):
+        return ""
+    return cleaned[:max_len].strip()
 
 
 def validate_repo_url(url: object, *, allow_file_repo: bool = False) -> str:
@@ -114,6 +133,13 @@ def validate_http_url(url: object, field: str, *, required: bool = False, max_le
     return url
 
 
+def _safe_http_url(url: object, max_len: int = 500) -> str:
+    try:
+        return validate_http_url(url, "url", required=False, max_len=max_len)
+    except ValidationError:
+        return ""
+
+
 def validate_ref(ref: object) -> str:
     if ref in (None, ""):
         return ""
@@ -131,6 +157,15 @@ def validate_ref(ref: object) -> str:
     if not re.fullmatch(r"[A-Za-z0-9._/@+-]+", ref):
         raise ValidationError("ref 包含不支持的字符")
     return ref
+
+
+def validate_commit(commit: object) -> str:
+    if not isinstance(commit, str):
+        raise ValidationError("commit 必须是字符串")
+    cleaned = commit.strip().lower()
+    if not HEX_REF_RE.fullmatch(cleaned):
+        raise ValidationError("commit 须为完整的 40 位（或 64 位）十六进制提交编号")
+    return cleaned
 
 
 def validate_subdir(subdir: object) -> str:
@@ -162,6 +197,42 @@ def normalize_repo_key(url: str) -> str:
     return f"{scheme}://{host}{port}{path}"
 
 
+def github_owner_from_repo(repo_url: str) -> str:
+    parsed = urlsplit(repo_url.strip())
+    if parsed.scheme.lower() != "https" or (parsed.hostname or "").lower() != "github.com":
+        return ""
+    parts = [part for part in parsed.path.strip("/").split("/") if part]
+    if len(parts) < 2:
+        return ""
+    owner = parts[0].strip()
+    return owner if GITHUB_USER_RE.fullmatch(owner) else ""
+
+
+def default_homepage_from_repo(repo_url: str) -> str:
+    if not repo_url.startswith("https://"):
+        return ""
+    return repo_url[:-4] if repo_url.endswith(".git") else repo_url
+
+
+def sanitize_tags(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    tags: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        clean = item.strip().lower()
+        if not 1 <= len(clean) <= 24 or _has_control(clean):
+            continue
+        if clean not in seen:
+            seen.add(clean)
+            tags.append(clean)
+        if len(tags) >= 8:
+            break
+    return tags
+
+
 def validate_submission_data(
     data: object,
     *,
@@ -170,103 +241,35 @@ def validate_submission_data(
 ) -> dict:
     if not isinstance(data, dict):
         raise ValidationError("提交文件必须是 JSON 对象")
+    if "ref" in data:
+        raise ValidationError("注册插件必须提供精确的 commit 编号，不支持使用 ref 分支或标签")
     unknown = sorted(set(data) - ALLOWED_SUBMISSION_KEYS)
     if unknown:
+        meta_fields = [key for key in unknown if key in AUTO_METADATA_KEYS]
+        if meta_fields:
+            raise ValidationError(
+                f"包含不允许手动填写的元信息字段（由市场自动获取）：{', '.join(meta_fields)}"
+            )
         raise ValidationError(f"包含不允许的字段：{', '.join(unknown)}")
     missing = sorted(REQUIRED_SUBMISSION_KEYS - set(data))
     if missing:
         raise ValidationError(f"缺少必填字段：{', '.join(missing)}")
 
-    plugin_id = data["id"]
-    if not isinstance(plugin_id, str) or not ID_RE.fullmatch(plugin_id):
-        raise ValidationError("id 须匹配 ^[a-z][a-z0-9_]{0,40}$")
+    plugin_id = expected_id.strip() if isinstance(expected_id, str) else ""
+    if not plugin_id or not ID_RE.fullmatch(plugin_id):
+        raise ValidationError("插件文件名（ID）须匹配 ^[a-z][a-z0-9_]{0,40}$")
     if plugin_id in RESERVED_IDS:
         raise ValidationError(f"id '{plugin_id}' 与 SakuBot 系统/内置/保留插件冲突")
-    if expected_id and plugin_id != expected_id:
-        raise ValidationError(f"id '{plugin_id}' 与文件名 '{expected_id}.json' 不一致")
-
-    name = data["name"]
-    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or _has_control(name):
-        raise ValidationError("name 须为 1～60 字符的非空字符串")
-    name = name.strip()
-
-    summary = data["summary"]
-    if not isinstance(summary, str) or not 1 <= len(summary.strip()) <= 200 or _has_control(summary):
-        raise ValidationError("summary 须为 1～200 字符的非空字符串")
-    summary = summary.strip()
-
-    author_raw = data["author"]
-    if not isinstance(author_raw, dict):
-        raise ValidationError("author 必须是对象（包含 name、可选 github 与 url）")
-    author_unknown = sorted(set(author_raw) - {"name", "github", "url"})
-    if author_unknown:
-        raise ValidationError(f"author 包含不支持的字段：{', '.join(author_unknown)}")
-    author_name = author_raw.get("name")
-    if not isinstance(author_name, str) or not 1 <= len(author_name.strip()) <= 60 or _has_control(author_name):
-        raise ValidationError("author.name 须为 1～60 字符")
-    author_github = author_raw.get("github", "")
-    if author_github not in ("", None):
-        if not isinstance(author_github, str) or not GITHUB_USER_RE.fullmatch(author_github.strip()):
-            raise ValidationError("author.github 不是有效的 GitHub 用户名")
-        author_github = author_github.strip()
-    else:
-        author_github = ""
-    author_url = validate_http_url(author_raw.get("url", ""), "author.url")
-    if not author_url and author_github:
-        author_url = f"https://github.com/{author_github}"
 
     repo = validate_repo_url(data["repo"], allow_file_repo=allow_file_repo)
-    ref = validate_ref(data.get("ref", ""))
+    commit = validate_commit(data["commit"])
     subdir = validate_subdir(data.get("subdir", ""))
-    homepage = validate_http_url(data.get("homepage", ""), "homepage")
-    if not homepage and repo.startswith("https://"):
-        homepage = repo[:-4] if repo.endswith(".git") else repo
-
-    category = data["category"]
-    if not isinstance(category, str) or category not in CATEGORIES:
-        raise ValidationError(f"category 须为以下之一：{', '.join(CATEGORIES)}")
-
-    tags_raw = data.get("tags", [])
-    if not isinstance(tags_raw, list) or len(tags_raw) > 8:
-        raise ValidationError("tags 必须是最多 8 项的字符串数组")
-    tags = []
-    seen_tags = set()
-    for item in tags_raw:
-        if not isinstance(item, str) or not 1 <= len(item.strip()) <= 24 or _has_control(item):
-            raise ValidationError("每个 tag 须为 1～24 字符")
-        clean = item.strip().lower()
-        if clean not in seen_tags:
-            seen_tags.add(clean)
-            tags.append(clean)
-
-    icon = data.get("icon", "plugins")
-    if icon in (None, ""):
-        icon = "plugins"
-    if not isinstance(icon, str) or not ICON_RE.fullmatch(icon.strip()):
-        raise ValidationError("icon 格式无效")
-    icon = icon.strip()
-
-    license_name = data.get("license", "")
-    if license_name in (None, ""):
-        license_name = ""
-    elif not isinstance(license_name, str) or len(license_name.strip()) > 40 or _has_control(license_name):
-        raise ValidationError("license 须为不超过 40 字符的字符串")
-    else:
-        license_name = license_name.strip()
 
     return {
         "id": plugin_id,
-        "name": name,
-        "summary": summary,
-        "author": {"name": author_name.strip(), "github": author_github, "url": author_url},
         "repo": repo,
-        "ref": ref,
+        "commit": commit,
         "subdir": subdir,
-        "homepage": homepage,
-        "category": category,
-        "tags": tags,
-        "icon": icon,
-        "license": license_name,
     }
 
 
@@ -326,43 +329,20 @@ def _run_git(args: list[str], *, timeout: int = 90) -> str:
     return completed.stdout
 
 
-def _resolve_ref(repo_url: str, ref: str) -> tuple[str, str]:
-    """Return (resolved_ref_name, fetch_refspec)."""
-    if not ref:
-        output = _run_git(["ls-remote", "--symref", "--", repo_url, "HEAD"], timeout=30)
-        branch = ""
-        for line in output.splitlines():
-            left, _, right = line.partition("\t")
-            if right.strip() == "HEAD" and left.startswith("ref: refs/heads/"):
-                branch = left[len("ref: refs/heads/"):].strip()
-                break
-        if not branch:
-            raise ValidationError("无法解析仓库默认分支，请显式指定 ref")
-        return branch, f"refs/heads/{branch}"
-    if ref.startswith("refs/heads/"):
-        name = ref[len("refs/heads/"):]
-        out = _run_git(["ls-remote", "--", repo_url, ref], timeout=30)
-        if not any(line.endswith("\t" + ref) for line in out.splitlines()):
-            raise ValidationError(f"远程分支不存在：{name}")
-        return name, ref
-    if ref.startswith("refs/tags/"):
-        name = ref[len("refs/tags/"):]
-        out = _run_git(["ls-remote", "--", repo_url, ref], timeout=30)
-        if not any(line.endswith("\t" + ref) for line in out.splitlines()):
-            raise ValidationError(f"远程标签不存在：{name}")
-        return name, ref
-    if HEX_REF_RE.fullmatch(ref):
-        return ref.lower(), ref.lower()
-    out = _run_git(
-        ["ls-remote", "--", repo_url, f"refs/heads/{ref}", f"refs/tags/{ref}"],
-        timeout=30,
-    )
-    refs = {line.partition("\t")[2].strip() for line in out.splitlines() if "\t" in line}
-    if f"refs/heads/{ref}" in refs:
-        return ref, f"refs/heads/{ref}"
-    if f"refs/tags/{ref}" in refs:
-        return ref, f"refs/tags/{ref}"
-    raise ValidationError(f"远程分支或标签不存在：{ref}")
+def _fetch_pinned_commit(repo_dir: Path, repo_url: str, commit: str) -> None:
+    _run_git(["init", "-q", str(repo_dir)])
+    try:
+        _run_git([
+            "-C", str(repo_dir), "fetch", "--quiet", "--depth", "1", "--no-tags",
+            "--", repo_url, commit,
+        ])
+    except ValidationError:
+        # Fallback for Git servers that disallow fetching raw commit SHAs directly.
+        _run_git(["-C", str(repo_dir), "fetch", "--quiet", "--no-tags", "--", repo_url])
+    try:
+        _run_git(["-C", str(repo_dir), "checkout", "--quiet", "--detach", commit])
+    except ValidationError:
+        raise ValidationError(f"仓库中未找到指定提交：{commit}") from None
 
 
 def _find_package(repo: Path, subdir: str) -> Path:
@@ -469,24 +449,172 @@ def _has_extension_export(tree: ast.Module) -> bool:
     return False
 
 
+def _extract_init_hints(tree: ast.Module) -> dict:
+    docstring = ast.get_docstring(tree) or ""
+    if not docstring:
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name == "Extension":
+                docstring = ast.get_docstring(node) or ""
+                break
+    doc_summary = ""
+    if docstring:
+        first_para = docstring.strip().split("\n\n", 1)[0]
+        doc_summary = _clean_text(first_para, 200)
+
+    icon = ""
+    group_id = ""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Attribute) and func.attr in ("page", "management")):
+            continue
+        for kw in node.keywords:
+            if kw.arg == "icon" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                candidate = kw.value.value.strip()
+                if ICON_RE.fullmatch(candidate) and not icon:
+                    icon = candidate
+            elif kw.arg == "group_id" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                candidate = kw.value.value.strip()
+                if candidate in GROUP_TO_CATEGORY and not group_id:
+                    group_id = candidate
+
+    return {
+        "docstring": doc_summary,
+        "icon": icon,
+        "category": GROUP_TO_CATEGORY.get(group_id, ""),
+    }
+
+
+def _strip_markdown(text: str) -> str:
+    text = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    text = re.sub(r"__([^_]+)__", r"\1", text)
+    text = re.sub(r"~~([^~]+)~~", r"\1", text)
+    text = re.sub(r"(?<!\w)\*([^*]+)\*(?!\w)", r"\1", text)
+    return _clean_text(text, 200)
+
+
+def _extract_readme_summary(package: Path, repo_dir: Path) -> str:
+    candidates = [
+        package / "README.md",
+        package / "readme.md",
+        repo_dir / "README.md",
+        repo_dir / "readme.md",
+    ]
+    seen: set[Path] = set()
+    for path in candidates:
+        if path in seen or path.is_symlink() or not path.is_file():
+            continue
+        seen.add(path)
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError):
+            continue
+        in_fence = False
+        paragraph: list[str] = []
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if line.startswith("```") or line.startswith("~~~"):
+                in_fence = not in_fence
+                if paragraph:
+                    break
+                continue
+            if in_fence:
+                continue
+            if not line:
+                if paragraph:
+                    break
+                continue
+            if (line.startswith("#") or line.startswith(">") or line.startswith("<")
+                    or line.startswith("![") or line.startswith("[![")
+                    or re.fullmatch(r"[-=*_]{3,}", line)
+                    or re.match(r"^(?:[-*+]|\d+\.)\s+", line)):
+                if paragraph:
+                    break
+                continue
+            paragraph.append(line)
+        summary = _strip_markdown(" ".join(paragraph))
+        if summary:
+            return summary
+    return ""
+
+
+def _detect_license(package: Path, repo_dir: Path) -> str:
+    names = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")
+    candidates = [package / name for name in names] + [repo_dir / name for name in names]
+    seen: set[Path] = set()
+    for path in candidates:
+        if path in seen or path.is_symlink() or not path.is_file():
+            continue
+        seen.add(path)
+        try:
+            head = path.read_text(encoding="utf-8-sig", errors="replace")[:2000]
+        except OSError:
+            continue
+        lower = head.lower()
+        if "mozilla public license" in lower and "2.0" in lower:
+            return "MPL-2.0"
+        if "apache license" in lower and "2.0" in lower:
+            return "Apache-2.0"
+        if "mit license" in lower or "permission is hereby granted, free of charge" in lower:
+            return "MIT"
+        if "gnu affero general public license" in lower and "version 3" in lower:
+            return "AGPL-3.0"
+        if "gnu lesser general public license" in lower and "version 3" in lower:
+            return "LGPL-3.0"
+        if "gnu general public license" in lower and "version 3" in lower:
+            return "GPL-3.0"
+        if "isc license" in lower:
+            return "ISC"
+        if "redistribution and use in source and binary forms" in lower:
+            return "BSD-3-Clause" if "neither the name of" in lower else "BSD-2-Clause"
+    return ""
+
+
+def _extract_author(manifest: dict, repo_url: str, git_author: str) -> dict:
+    gh_owner = github_owner_from_repo(repo_url)
+    raw = manifest.get("author")
+    if isinstance(raw, dict):
+        name = _clean_text(raw.get("name"), 60)
+        gh_raw = raw.get("github")
+        github = gh_raw.strip() if isinstance(gh_raw, str) and GITHUB_USER_RE.fullmatch(gh_raw.strip()) else ""
+        url = _safe_http_url(raw.get("url"))
+        if not github and gh_owner and (not name or name.lower() == gh_owner.lower()):
+            github = gh_owner
+        if not url and github:
+            url = f"https://github.com/{github}"
+        if name or github:
+            return {"name": name or github, "github": github, "url": url}
+    elif isinstance(raw, str):
+        name = _clean_text(raw, 60)
+        if name:
+            github = gh_owner if gh_owner and name.lower() == gh_owner.lower() else ""
+            url = f"https://github.com/{github}" if github else ""
+            return {"name": name, "github": github, "url": url}
+
+    if gh_owner:
+        return {"name": gh_owner, "github": gh_owner, "url": f"https://github.com/{gh_owner}"}
+    clean_git = _clean_text(git_author, 60)
+    return {"name": clean_git, "github": "", "url": ""}
+
+
 def inspect_remote_plugin(entry: dict, *, allow_file_repo: bool = False) -> dict:
-    """Shallow-clone target plugin repository and validate full SakuBot package rules."""
+    """Fetch exact pinned commit of target plugin repository, validate, and auto-extract metadata."""
     repo_url = validate_repo_url(entry["repo"], allow_file_repo=allow_file_repo)
-    resolved_ref, fetch_spec = _resolve_ref(repo_url, entry.get("ref", ""))
+    pinned_commit = validate_commit(entry["commit"])
     with tempfile.TemporaryDirectory(prefix="sakubot-mkt-") as tmp:
         repo_dir = Path(tmp) / "repo"
         repo_dir.mkdir()
-        _run_git(["init", "-q", str(repo_dir)])
-        _run_git([
-            "-C", str(repo_dir), "fetch", "--quiet", "--depth", "1", "--no-tags",
-            "--", repo_url, fetch_spec,
-        ])
-        _run_git(["-C", str(repo_dir), "checkout", "--quiet", "--detach", "FETCH_HEAD"])
-        head_info = _run_git(["-C", str(repo_dir), "show", "-s", "--format=%H%n%cI", "HEAD"]).splitlines()
+        _fetch_pinned_commit(repo_dir, repo_url, pinned_commit)
+        head_info = _run_git(["-C", str(repo_dir), "show", "-s", "--format=%H%n%cI%n%an", "HEAD"]).splitlines()
         commit = head_info[0].strip().lower() if head_info else ""
         updated_at = head_info[1].strip() if len(head_info) > 1 else ""
-        if not HEX_REF_RE.fullmatch(commit):
-            raise ValidationError("无法解析插件提交哈希")
+        git_author = head_info[2].strip() if len(head_info) > 2 else ""
+        if commit != pinned_commit:
+            raise ValidationError("检出的提交与声明的 commit 编号不一致")
 
         package = _find_package(repo_dir, entry.get("subdir", ""))
         resolved_subdir = "" if package == repo_dir else package.relative_to(repo_dir).as_posix()
@@ -566,17 +694,47 @@ def inspect_remote_plugin(entry: dict, *, allow_file_repo: bool = False) -> dict
             elif any(web_dir.iterdir()):
                 raise ValidationError("web 目录缺少 index.html 或 dist/index.html")
 
+        init_hints = _extract_init_hints(init_tree)
+        name = _clean_text(manifest.get("label") or manifest.get("title"), 60) or entry["id"]
+
+        raw_icon = manifest.get("icon")
+        icon = raw_icon.strip() if isinstance(raw_icon, str) and ICON_RE.fullmatch(raw_icon.strip()) else ""
+        if not icon:
+            icon = init_hints["icon"] or "plugins"
+
+        summary = (
+            _clean_text(manifest.get("summary") or manifest.get("description"), 200)
+            or init_hints["docstring"]
+            or _extract_readme_summary(package, repo_dir)
+        )
+
+        raw_category = manifest.get("category")
+        category = raw_category.strip() if isinstance(raw_category, str) and raw_category.strip() in CATEGORY_SET else ""
+        if not category:
+            category = init_hints["category"]
+
+        tags = sanitize_tags(manifest.get("tags"))
+        license_name = _clean_text(manifest.get("license"), 40) or _detect_license(package, repo_dir)
+        homepage = _safe_http_url(manifest.get("homepage")) or default_homepage_from_repo(repo_url)
+        author = _extract_author(manifest, repo_url, git_author)
+
         return {
-            "resolved_ref": resolved_ref,
             "resolved_subdir": resolved_subdir,
+            "commit": commit,
+            "latest_commit": commit,
+            "name": name,
+            "summary": summary,
+            "author": author,
+            "homepage": homepage,
+            "category": category,
+            "tags": tags,
+            "icon": icon,
+            "license": license_name,
             "version": version,
             "requires_sakubot": requires_sakubot,
             "page_mode": page_mode,
             "dependencies": dependencies,
-            "latest_commit": commit,
             "updated_at": updated_at,
-            "manifest_label": str(manifest.get("label") or "").strip(),
-            "manifest_icon": str(manifest.get("icon") or "").strip(),
         }
 
 
@@ -649,11 +807,14 @@ def main(argv: list[str] | None = None) -> int:
 
     for entry in targets:
         if args.skip_remote:
-            checked_rows.append((entry["id"], "PASS (static)", entry["repo"]))
+            checked_rows.append((entry["id"], "PASS (static)", f"{entry['repo']}@{entry['commit'][:12]}"))
             continue
         try:
             info = inspect_remote_plugin(entry, allow_file_repo=args.allow_file_repo)
-            detail = f"{info['resolved_ref']}@{info['latest_commit'][:8]} ({info['version'] or 'unversioned'}, page={info['page_mode']})"
+            detail = (
+                f"{info['name']}@{info['commit'][:12]} "
+                f"({info['version'] or 'unversioned'}, icon={info['icon']}, page={info['page_mode']})"
+            )
             checked_rows.append((entry["id"], "PASS", detail))
         except ValidationError as exc:
             errors.append(f"{entry['id']}: {exc}")

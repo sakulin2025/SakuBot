@@ -254,17 +254,27 @@ export interface Delivery {
   at: number
 }
 
-export type GitMode = 'custom' | 'official' | 'dev'
+export type GitMode = 'custom' | 'official' | 'dev' | 'marketplace'
 export interface GitLocation {
   url: string
   ref: string
   ref_kind: string
   subdir: string
 }
+export interface PluginMarketplaceBinding {
+  source_id: string
+  source_name: string
+  plugin_id: string
+  use_mirror?: boolean
+  version?: string
+  updated_at?: string
+  verified?: boolean
+}
 export interface PluginSource {
   active: GitMode
   official?: GitLocation | null
   dev?: GitLocation | null
+  marketplace?: PluginMarketplaceBinding | null
   type: 'git'
   url: string
   ref: string
@@ -318,6 +328,7 @@ export interface PluginGitCheck {
   current_sdk_version: string
   local_modified: boolean
   checked_at: number
+  marketplace?: PluginMarketplaceBinding | null
 }
 export interface MarketplaceCategory {
   id: string
@@ -358,6 +369,7 @@ export interface MarketplacePlugin {
   summary: string
   author: MarketplaceAuthor
   repo: string
+  commit: string
   ref: string
   subdir: string
   homepage: string
@@ -388,6 +400,9 @@ export interface MarketplacePlugin {
   installed_has_git: boolean
   installed_commit: string
   installed_repo_matches: boolean
+  installed_marketplace_bound: boolean
+  installed_marketplace_source_id: string
+  installed_marketplace_source_name: string
   update_available: boolean
 }
 export interface MarketplaceSnapshot {
