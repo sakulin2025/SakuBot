@@ -35,6 +35,7 @@ from .status_metrics import StatusMetrics
 from .main_activity import MainActivity
 from .idle_compression import IdleCompression
 from .update_check import UpdateChecker
+from .plugin_marketplace import PluginMarketplace
 
 
 class Runtime:
@@ -85,6 +86,7 @@ class Runtime:
         self.main_activity = MainActivity(self)
         self.idle_compression = IdleCompression(self)
         self.update_check = UpdateChecker(store)
+        self.marketplace = PluginMarketplace(self)
 
     async def start(self, strict=False):
         self.states.pause_events()
