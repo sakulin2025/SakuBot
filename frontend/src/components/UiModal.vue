@@ -35,7 +35,10 @@ onBeforeUnmount(() => {
       </SButton>
     </div>
     <div class="modal-content"><slot /></div>
-    <div v-if="$slots.footer" class="modal-footer"><slot name="footer" /></div>
+    <div v-if="$slots.footer || $slots['footer-left']" class="modal-footer">
+      <div v-if="$slots['footer-left']" class="modal-footer-left"><slot name="footer-left" /></div>
+      <div v-if="$slots.footer" class="modal-footer-actions"><slot name="footer" /></div>
+    </div>
   </dialog>
 </template>
 
@@ -76,9 +79,21 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 10px;
   padding: 17px 25px;
+  flex-wrap: wrap;
+}
+.modal-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.modal-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
 }
 @media (max-width: 700px) {
   .modal-header {

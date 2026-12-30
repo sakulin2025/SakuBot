@@ -82,13 +82,13 @@ event: accepted
 data: {"type":"accepted","seq":1,"request_id":"q1"}
 
 event: run.started
-data: {"type":"run.started","seq":2,"run_id":"r1","request_id":"q1","request_ids":["q1"],"persona_id":"default","persona_name":"默认人格","persona_avatar":"/api/personas/default/avatar/0123456789abcdef01234567"}
+data: {"type":"run.started","seq":2,"run_id":"r1","request_id":"q1","request_ids":["q1"],"persona_id":"default","persona_name":"小凛","persona_avatar":"/api/personas/default/avatar/0123456789abcdef01234567"}
 
 event: message
-data: {"type":"message","seq":3,"run_id":"r1","request_id":"q1","request_ids":["q1"],"persona_id":"default","persona_name":"默认人格","persona_avatar":"/api/personas/default/avatar/0123456789abcdef01234567","response_id":"m1","part_index":0,"content":{"type":"text","text":"上午有一次组会。"}}
+data: {"type":"message","seq":3,"run_id":"r1","request_id":"q1","request_ids":["q1"],"persona_id":"default","persona_name":"小凛","persona_avatar":"/api/personas/default/avatar/0123456789abcdef01234567","response_id":"m1","part_index":0,"content":{"type":"text","text":"上午有一次组会。"}}
 
 event: message
-data: {"type":"message","seq":4,"run_id":"r1","request_id":"q1","request_ids":["q1"],"persona_id":"default","persona_name":"默认人格","persona_avatar":"/api/personas/default/avatar/0123456789abcdef01234567","response_id":"m2","part_index":0,"content":{"type":"text","text":"下午没有已登记的安排。"}}
+data: {"type":"message","seq":4,"run_id":"r1","request_id":"q1","request_ids":["q1"],"persona_id":"default","persona_name":"小凛","persona_avatar":"/api/personas/default/avatar/0123456789abcdef01234567","response_id":"m2","part_index":0,"content":{"type":"text","text":"下午没有已登记的安排。"}}
 
 event: run.finished
 data: {"type":"run.finished","seq":5,"run_id":"r1","request_id":"q1","request_ids":["q1"],"status":"done"}

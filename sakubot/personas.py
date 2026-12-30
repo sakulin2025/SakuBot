@@ -89,7 +89,7 @@ class Personas:
         migrate_saved(store)
         if store.kv_get("personas") is None:
             now = time.time()
-            store.kv_set("personas", {"default": {"id": "default", "name": "默认人格",
+            store.kv_set("personas", {"default": {"id": "default", "name": "小凛",
                 "prompt": config.legacy_persona or DEFAULT_PROMPT, "created": now, "updated": now, "visible_plugins": None}})
 
         if legacy := getattr(config, "legacy_notices", None):

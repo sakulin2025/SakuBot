@@ -719,6 +719,92 @@ h3 {
   justify-content: space-between;
   gap: 10px;
 }
+.plugin-name-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  flex-wrap: wrap;
+}
+.plugin-state-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.plugin-state-dot.enabled {
+  background: var(--positive);
+}
+.plugin-state-dot.pending_configuration {
+  background: var(--warning);
+}
+.plugin-state-dot.unavailable {
+  background: var(--negative);
+}
+.plugin-state-dot.warning {
+  background: var(--warning);
+}
+.plugin-state-dot.idle {
+  background: var(--muted);
+}
+.plugin-name-row h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.plugin-core-tag {
+  font-size: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.plugin-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.plugin-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  box-shadow: 0 1px 2px var(--shadow-color);
+  transition:
+    background var(--s-motion),
+    border-color var(--s-motion),
+    color var(--s-motion),
+    transform var(--s-motion);
+}
+.plugin-action:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+}
+.plugin-action:focus-visible {
+  outline: 0;
+  box-shadow: var(--s-ring);
+}
+.plugin-action-danger:hover:not(:disabled) {
+  color: var(--negative);
+  border-color: var(--negative-border);
+  background: var(--negative-soft);
+}
+.plugin-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
 .plugin-required {
   font-size: 9px;
   display: flex;
@@ -1287,6 +1373,14 @@ details summary {
   }
   .plugin-card-bottom {
     margin-top: 22px;
+  }
+  .plugin-actions {
+    gap: 4px;
+  }
+  .plugin-action {
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
   }
   .plugin-required {
     font-size: 8px;

@@ -2,7 +2,7 @@
   <img src="docs/assets/sakubot.svg" alt="SakuBot" width="408" />
 </h1>
 
-<p align="center">v1.0.0</p>
+<p align="center">v1.0.1</p>
 
 除另有声明外，本仓库的源代码采用 [Mozilla Public License 2.0（MPL-2.0）](LICENSE) 授权。
 
