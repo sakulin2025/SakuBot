@@ -1,4 +1,7 @@
 import importlib.util
+import zipfile
+import shutil
+import hashlib
 import json
 import os
 import subprocess
@@ -25,7 +28,6 @@ from sakubot.plugin_marketplace import (
     FAILURE_TTL,
     SUCCESS_TTL,
     PluginMarketplace,
-    normalize_repo_key,
     parse_index_payload,
     resolve_index_url,
     rewrite_git_url,
@@ -189,7 +191,7 @@ class FakeRegistry:
 
 def make_index(plugins: list[dict], *, repo: str = 'sakulin2025/sakubot-marketplace', branch: str = 'main') -> dict:
     return {
-        'schema_version': 1,
+        'schema_version': 2,
         'registry': {
             'name': 'Test Marketplace',
             'repository': repo,
@@ -202,216 +204,120 @@ def make_index(plugins: list[dict], *, repo: str = 'sakulin2025/sakubot-marketpl
     }
 
 
-def sample_entry(
-    plugin_id: str = 'demo_plugin',
-    *,
-    repo: str = 'https://github.com/example/sbp-demo_plugin.git',
-    version: str = '1.2.0',
-    requires_sakubot: str = '>=1.0.0',
-    commit: str = 'a' * 40,
-    latest_commit: str | None = None,
-    verified: bool = True,
-    **overrides,
-) -> dict:
-    effective_commit = commit if latest_commit is None else latest_commit
-    entry = {
-        'id': plugin_id,
-        'name': '演示插件',
-        'summary': '用于测试的市场插件',
-        'author': {'name': 'tester', 'github': 'tester', 'url': 'https://github.com/tester'},
-        'repo': repo,
-        'commit': effective_commit,
-        'ref': '',
-        'subdir': '',
-        'homepage': repo[:-4] if repo.endswith('.git') else repo,
-        'category': 'utility',
-        'tags': ['demo', 'test'],
-        'icon': 'plugins',
-        'license': 'MPL-2.0',
-        'verified': verified,
-        'version': version,
-        'requires_sakubot': requires_sakubot,
-        'page_mode': 'none',
-        'dependencies': [],
-        'latest_commit': effective_commit,
-        'updated_at': '2026-12-30T00:00:00Z',
-        'stars': 7,
-    }
-    entry.update(overrides)
-    return entry
+def sample_entry(plugin_id='demo_plugin', *, publisher='tester', repo='https://github.com/example/demo.zip',
+                 version='1.2.0', **overrides):
+    return {'id': plugin_id, 'name': 'Demo', 'version': version, 'publisher': publisher,
+            'revision': 1, 'web': {'build': 'none'},
+            'package_id': plugin_id + '@' + publisher, 'artifact': {'url': repo, 'sha256': 'a' * 64},
+            **overrides}
+
+
+validator = _load_template_module('validate_submission', TEMPLATE_ROOT / 'scripts/validate_submission.py')
+builder = _load_template_module('market_builder', TEMPLATE_ROOT / 'scripts/build_index.py')
 
 
 class MarketplaceTemplateTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.validator = _load_template_module(
-            'sakubot_mkt_validator', TEMPLATE_ROOT / 'scripts' / 'validate_submission.py'
-        )
-        cls.builder = _load_template_module(
-            'sakubot_mkt_builder', TEMPLATE_ROOT / 'scripts' / 'build_index.py'
-        )
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = init_repo(Path(tmp.name) / 'market')
+        shutil.copy(TEMPLATE_ROOT / 'registry.json', self.root)
+        self.package = self.root / 'plugins/alice/weather'
+        write_plugin(self.package, 'weather', summary='test', requirements='requests>=2')
+        self.base = commit_all(self.root)
 
-    def test_bundled_template_passes_static_validation_and_index_check(self):
-        self.assertEqual(self.validator.main(['--root', str(TEMPLATE_ROOT), '--all', '--skip-remote']), 0)
-        self.assertEqual(self.builder.main(['--root', str(TEMPLATE_ROOT), '--offline', '--check']), 0)
-        for file in sorted((TEMPLATE_ROOT / 'plugins').glob('*.json')):
-            raw = json.loads(file.read_text(encoding='utf-8'))
-            self.assertLessEqual(set(raw), {'repo', 'commit', 'subdir'})
-            self.assertTrue(self.validator.HEX_REF_RE.fullmatch(raw['commit']))
-        index_data = json.loads((TEMPLATE_ROOT / 'index.json').read_text(encoding='utf-8'))
-        ids = {item['id'] for item in index_data['plugins']}
-        self.assertEqual(len(ids), 9)
-        self.assertIn('minecraft_status', ids)
-        self.assertIn('qq', ids)
-        self.assertTrue(all(item['verified'] for item in index_data['plugins']))
-        self.assertTrue(all(item['commit'] == item['latest_commit'] and item['commit'] for item in index_data['plugins']))
+    def test_incremental_release_owner_version_and_rebuild(self):
+        root = self.root
+        index = builder.build(root, root / 'first')
+        item = index['plugins'][0]
+        self.assertEqual(item['package_id'], 'weather@alice')
+        self.assertEqual(item['summary'], 'test')
+        self.assertEqual(item['dependencies'], ['requests>=2'])
+        self.assertEqual(index, builder.build(root, root / 'second'))
+        shutil.copy(root / 'first/index.json', root)
+        self.assertEqual(builder.build(root, root / 'next'), index)
+        self.assertFalse(list((root / 'next').glob('*.zip')))
+        self.assertEqual(builder.build(root, root / 'rebuilt', True), index)
+        (self.package / 'new.py').write_text('a=2')
+        commit_all(root)
+        with self.assertRaises(ValueError):
+            builder.build(root, root / 'invalid')
+        with self.assertRaises(ValueError):
+            builder.check_pr(root, self.base, 'alice')
+        base = git(root, 'rev-parse', 'HEAD')
+        write_plugin(self.package, 'weather', '1.0.1')
+        commit_all(root)
+        builder.check_pr(root, base, 'Alice')
+        with self.assertRaises(ValueError):
+            builder.check_pr(root, base, 'bob')
+        self.assertEqual(builder.build(root, root / 'new')['plugins'][0]['version'], '1.0.1')
 
-    def test_submission_schema_requires_commit_and_rejects_manual_metadata(self):
-        sha = 'a' * 40
-        base = {
-            'repo': 'https://github.com/alice/sbp-demo_ok.git',
-            'commit': sha.upper(),
-        }
-        valid = self.validator.validate_submission_data(base, expected_id='demo_ok')
-        self.assertEqual(valid, {
-            'id': 'demo_ok',
-            'repo': 'https://github.com/alice/sbp-demo_ok.git',
-            'commit': sha,
-            'subdir': '',
-        })
+    def test_prebuilt_wasm_and_excluded_sources(self):
+        write_plugin(self.package, 'weather', prebuilt=True, source_web=True)
+        binary = self.package / 'web/dist/engine.wasm'
+        binary.write_bytes(b'\x00asm\x01\x00\x00\x00')
+        manifest = self.package / 'plugin.json'
+        data = json.loads(manifest.read_text())
+        data['web'] = {'build': 'prebuilt'}
+        manifest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'WASM'):
+            builder.build(self.root, self.root / 'invalid')
+        data['web']['assets'] = [{'path': 'web/dist/engine.wasm', 'origin': 'example', 'purpose': 'test'}]
+        manifest.write_text(json.dumps(data))
+        out = self.root / 'out'
+        with patch.object(builder, 'compile_page', side_effect=AssertionError):
+            entry = builder.build(self.root, out)['plugins'][0]
+        self.assertEqual(entry['web'], {'build': 'prebuilt'})
+        with zipfile.ZipFile(next(out.glob('*.zip'))) as archive:
+            self.assertNotIn('web/index.html', archive.namelist())
+            self.assertEqual(archive.read('web/dist/engine.wasm'), binary.read_bytes())
+        (self.package / 'native.so').write_bytes(b'test')
+        with self.assertRaisesRegex(ValueError, '原生库'):
+            builder.build(self.root, out)
 
-        # Rejects ref, short commit, missing commit, and hand-authored metadata fields
-        with self.assertRaisesRegex(self.validator.ValidationError, 'commit'):
-            self.validator.validate_submission_data({**base, 'ref': 'main'}, expected_id='demo_ok')
-        with self.assertRaisesRegex(self.validator.ValidationError, 'commit'):
-            self.validator.validate_submission_data({'repo': base['repo'], 'commit': 'abc1234'}, expected_id='demo_ok')
-        with self.assertRaisesRegex(self.validator.ValidationError, '缺少必填字段'):
-            self.validator.validate_submission_data({'repo': base['repo']}, expected_id='demo_ok')
-        for forbidden_key, val in (
-            ('name', 'Demo'),
-            ('summary', 'Manual summary'),
-            ('icon', 'chat'),
-            ('author', {'name': 'alice'}),
-            ('category', 'utility'),
-            ('verified', True),
-        ):
-            with self.assertRaisesRegex(self.validator.ValidationError, '自动获取'):
-                self.validator.validate_submission_data({**base, forbidden_key: val}, expected_id='demo_ok')
-        for reserved in ('memory', 'office', 'pdf', 'affect'):
-            with self.assertRaises(self.validator.ValidationError):
-                self.validator.validate_submission_data(base, expected_id=reserved)
-        with self.assertRaises(self.validator.ValidationError):
-            self.validator.validate_submission_data({**base, 'repo': 'file:///tmp/repo'}, expected_id='demo_ok')
-        with self.assertRaises(self.validator.ValidationError):
-            self.validator.validate_submission_data(
-                {**base, 'repo': 'https://user:pass@github.com/alice/sbp-demo_ok.git'}, expected_id='demo_ok'
-            )
+    def test_sdk_revision_and_deterministic_rebuild(self):
+        write_plugin(self.package, 'weather', source_web=True)
+        out = self.root / 'dist'
 
-    def test_remote_inspection_pins_commit_and_auto_extracts_metadata(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            plugin_repo = init_repo(base / 'sbp-hello_mkt')
-            write_plugin(
-                plugin_repo,
-                name='hello_mkt',
-                version='1.3.0',
-                label='Hello Market',
-                icon='chat',
-                category='productivity',
-                tags=['Demo', 'Tool'],
-                requires_sakubot='>=1.0.0',
-                requirements='httpx>=0.27\n',
-                readme='# Hello Market\n\nAuto-extracted **summary** with `plugin_data` preserved.\n',
-                license_file='MIT License\n\nPermission is hereby granted, free of charge...',
-                prebuilt=True,
-            )
-            commit_v1 = commit_all(plugin_repo, 'v1 pinned commit')
+        def compile_fixture(source, dest):
+            dest.mkdir(parents=True)
+            (dest / 'index.html').write_text('compiled')
 
-            # Push a newer unreviewed commit to main that MUST NOT be used by the marketplace
-            write_plugin(
-                plugin_repo,
-                name='hello_mkt',
-                version='9.9.9',
-                label='Unreviewed Head',
-                icon='moon',
-                summary='Should not appear',
-                requires_sakubot='>=1.0.0',
-                prebuilt=True,
-            )
-            commit_all(plugin_repo, 'v9 unreviewed')
+        with patch.object(builder, 'compile_page', side_effect=compile_fixture) as compiler:
+            first = builder.build(self.root, out)
+            self.assertEqual(first['plugins'][0]['revision'], 1)
+            shutil.copy(out / 'index.json', self.root)
+            self.assertEqual(first, builder.build(self.root, out))
+            self.assertEqual(compiler.call_count, 1)
+            with patch.dict(builder.SDK, generation=2):
+                second = builder.build(self.root, out)
+                self.assertEqual(second['plugins'][0]['revision'], 2)
+                shutil.copy(out / 'index.json', self.root)
+                self.assertEqual(second, builder.build(self.root, out, True))
+            self.assertEqual(len(list(out.glob('*.zip'))), 2)
+            write_plugin(self.package, 'weather', '1.0.1', source_web=True)
+            latest = builder.build(self.root, out)['plugins'][0]
+            self.assertEqual(latest['revision'], 1)
 
-            registry_dir = base / 'registry'
-            (registry_dir / 'plugins').mkdir(parents=True)
-            (registry_dir / 'registry.json').write_text(
-                json.dumps({'name': 'Local Market', 'repository': 'owner/mkt', 'branch': 'main'}),
-                encoding='utf-8',
-            )
-            (registry_dir / 'verified.json').write_text(json.dumps(['hello_mkt']), encoding='utf-8')
-            (registry_dir / 'plugins' / 'hello_mkt.json').write_text(
-                json.dumps({
-                    'repo': plugin_repo.as_uri(),
-                    'commit': commit_v1,
-                }),
-                encoding='utf-8',
-            )
+    def test_bad_source_and_paths(self):
+        for kwargs in [{'syntax_error': True}, {'export_extension': False}, {'version': 'vbad'}]:
+            write_plugin(self.package, 'weather', **kwargs)
+            with self.assertRaises(ValueError):
+                builder.build(self.root, self.root / 'invalid')
+        write_plugin(self.package, 'weather')
+        (self.package / 'link').symlink_to('plugin.json')
+        with self.assertRaises(ValueError):
+            builder.build(self.root, self.root / 'invalid')
 
-            self.assertEqual(
-                self.validator.main(['--root', str(registry_dir), '--all', '--allow-file-repo']),
-                0,
-            )
-            index_data = self.builder.build_index(
-                registry_dir, offline=False, allow_file_repo=True, fetch_stars=False
-            )
-            self.assertEqual(len(index_data['plugins']), 1)
-            item = index_data['plugins'][0]
-            self.assertEqual(item['id'], 'hello_mkt')
-            self.assertEqual(item['name'], 'Hello Market')
-            self.assertEqual(item['icon'], 'chat')
-            self.assertEqual(item['summary'], 'Auto-extracted summary with plugin_data preserved.')
-            self.assertEqual(item['category'], 'productivity')
-            self.assertEqual(item['tags'], ['demo', 'tool'])
-            self.assertEqual(item['license'], 'MIT')
-            self.assertEqual(item['author']['name'], 'Test Author')
-            self.assertTrue(item['verified'])
-            self.assertEqual(item['version'], '1.3.0')
-            self.assertEqual(item['requires_sakubot'], '>=1.0.0')
-            self.assertEqual(item['page_mode'], 'prebuilt')
-            self.assertEqual(item['dependencies'], ['httpx>=0.27'])
-            self.assertEqual(item['commit'], commit_v1)
-            self.assertEqual(item['latest_commit'], commit_v1)
-            self.assertEqual(item['ref'], '')
-
-            # Reject broken packages: syntax error, missing Extension, symlink, bad requirement URL
-            bad_cases = [
-                ('bad_syntax', dict(syntax_error=True)),
-                ('no_ext', dict(export_extension=False)),
-                ('bad_req', dict(requirements='pkg @ https://example.com/pkg.whl\n')),
-            ]
-            for cid, kwargs in bad_cases:
-                bad_repo = init_repo(base / cid)
-                write_plugin(bad_repo, name=cid, **kwargs)
-                bad_sha = commit_all(bad_repo)
-                with self.assertRaises(self.validator.ValidationError):
-                    self.validator.inspect_remote_plugin(
-                        {'id': cid, 'repo': bad_repo.as_uri(), 'commit': bad_sha, 'subdir': ''},
-                        allow_file_repo=True,
-                    )
-
-            symlink_repo = init_repo(base / 'sym_plugin')
-            write_plugin(symlink_repo, name='sym_plugin')
-            try:
-                (symlink_repo / 'escape.txt').symlink_to('/etc/hosts')
-            except OSError:
-                symlink_supported = False
-            else:
-                symlink_supported = True
-            if symlink_supported:
-                sym_sha = commit_all(symlink_repo)
-                with self.assertRaises(self.validator.ValidationError):
-                    self.validator.inspect_remote_plugin(
-                        {'id': 'sym_plugin', 'repo': symlink_repo.as_uri(), 'commit': sym_sha, 'subdir': ''},
-                        allow_file_repo=True,
-                    )
+    def test_zip_rejects_unsafe_entries_and_identity_mismatch(self):
+        from sakubot.marketplace_package import unpack
+        path = self.root / 'test.zip'
+        for key in ('../escape', '/absolute', 'a/../../z', 'a\\b', 'normal'):
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.write(self.package / 'plugin.json', 'plugin.json')
+                archive.writestr(key, 'test')
+            with self.assertRaises(ValueError):
+                unpack(path, self.root / 'extracted', 'other', '1.0.0')
 
 
 class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -477,13 +383,6 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
             rewrite_git_url('https://gitlab.com/team/plugin.git', 'https://gh-proxy.com/'),
             'https://gitlab.com/team/plugin.git',
         )
-        self.assertEqual(
-            normalize_repo_key(
-                'https://gh-proxy.com/https://github.com/Sakulin2025/sbp-qq.git',
-                'https://gh-proxy.com/',
-            ),
-            normalize_repo_key('https://github.com/sakulin2025/sbp-qq'),
-        )
         with self.assertRaises(ValueError):
             validate_mirror('https://mirror.example.com/{unknown}', '镜像')
         with self.assertRaises(ValueError):
@@ -502,7 +401,7 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ids, ['valid_one', 'xss_link'])
         self.assertEqual(parsed['skipped'], 2)
         xss_item = next(item for item in parsed['plugins'] if item['id'] == 'xss_link')
-        self.assertTrue(xss_item['homepage'].startswith('https://'))
+        self.assertEqual(xss_item['homepage'], '')
 
     async def test_caching_etag_304_and_stale_fallback(self):
         calls = []
@@ -552,7 +451,7 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         await mkt.snapshot()
         self.assertEqual(len(calls), 3)
 
-    async def test_settings_token_security_and_multi_source_dedup(self):
+    async def test_settings_token_security_and_multi_source_identity(self):
         received_tokens = []
 
         async def fake_fetch(url, *, etag='', token=''):
@@ -608,7 +507,7 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(by_url['https://custom.example.com/index.json'], '')
 
         by_id = {item['id']: item for item in snap['items']}
-        self.assertEqual(by_id['shared_plugin']['name'], '来自官方源')
+        self.assertEqual([i['source_id'] for i in snap['items'] if i['id'] == 'shared_plugin'], ['official', 'custom'])
         self.assertIn('custom_only', by_id)
 
         received_tokens.clear()
@@ -626,187 +525,225 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
                 'sources': [{'id': 'only_custom', 'name': 'X', 'kind': 'url', 'url': 'https://a.example/i.json'}]
             })
 
-    async def test_marketplace_binding_checks_marketplace_commit_and_supports_unbind(self):
-        plugin_repo = init_repo(Path(self.tmp.name) / 'sbp-local_mkt')
-        write_plugin(plugin_repo, name='local_mkt', version='1.0.0', requires_sakubot='>=1.0.0')
-        commit_v1 = commit_all(plugin_repo, 'v1')
+    async def test_market_sdk_installs_without_node_and_updates_by_revision(self):
+        root = Path(self.tmp.name) / 'market'
+        root.mkdir()
+        shutil.copy(TEMPLATE_ROOT / 'registry.json', root)
+        write_plugin(root / 'plugins/alice/weather', 'weather', source_web=True)
+        out = root / 'dist'
 
-        write_plugin(plugin_repo, name='local_mkt', version='1.1.0', requires_sakubot='>=1.0.0')
-        commit_v2 = commit_all(plugin_repo, 'v2')
+        def build_page(source, dest):
+            dest.mkdir(parents=True)
+            (dest / 'index.html').write_text('compiled-' + str(builder.SDK['generation']))
 
-        # Unreviewed repo HEAD ahead of marketplace
-        write_plugin(plugin_repo, name='local_mkt', version='2.0.0', requires_sakubot='>=1.0.0')
-        commit_v3 = commit_all(plugin_repo, 'v3 unreviewed')
+        self.enterContext(patch.object(builder, 'compile_page', side_effect=build_page))
+        self.enterContext(patch('sakubot.plugin_marketplace.LOCAL_MARKET', out))
+        self.enterContext(patch('sakubot.marketplace_package.LOCAL_MARKET', out))
+        self.enterContext(patch('sakubot.plugin_git.build_page', side_effect=AssertionError('unexpected local build')))
+        market = self.runtime.marketplace = PluginMarketplace(self.runtime)
+        control = self.runtime.control
+        builder.build(root, out)
+        shutil.copy(out / 'index.json', root)
+        op = await market.install('official', 'weather@alice')
+        await control.execute(control.operations.get(op['operation_id']))
+        web = self.data_root / 'plugins/weather@alice/web'
+        self.assertFalse((web / 'index.html').exists())
+        self.assertEqual((web / 'dist/index.html').read_text(), 'compiled-1')
+        with patch.dict(builder.SDK, generation=2):
+            builder.build(root, out)
+        self.assertTrue((await market.snapshot())['items'][0]['update_available'])
+        check = await control.plugins.check_git('weather@alice')
+        self.assertEqual(check['relation'], 'ahead')
+        self.assertFalse(check['sdk_changed'])
+        result = await control.plugins.update_git('weather@alice', check_token=check['check_token'])
+        self.assertEqual(result['source']['marketplace']['revision'], 2)
+        self.assertEqual((web / 'dist/index.html').read_text(), 'compiled-2')
+        self.assertFalse((await market.snapshot())['items'][0]['update_available'])
+        shutil.copy(root / 'index.json', out)
+        check = await control.plugins.check_git('weather@alice')
+        self.assertEqual(check['relation'], 'behind')
+        self.assertTrue(check['warnings'])
 
-        market_state = {
-            'commit': commit_v1,
-            'version': '1.0.0',
-            'listed': True,
-            'error': False,
-        }
+    async def test_two_publishers_isolate_runtime_and_state(self):
+        from sakubot.runtime import Runtime
+        from sakubot.plugin_packages import export_package
+        runtime = Runtime(self.config, self.store)
+        registry = runtime.registry
+        registry.runtime = runtime
+        for owner in ('dev1', 'dev-2'):
+            name = 'weather@' + owner
+            folder = self.data_root / 'plugins' / name
+            write_plugin(folder, 'weather')
+            (folder / '__init__.py').write_text("""
+from sakubot.plugin import Plugin
+class Extension(Plugin):
+    name = 'weather'
+    def __init__(self, runtime):
+        super().__init__(runtime)
+        self.configure({'label': self.id})
+    def setup(self):
+        self.state.set('owner', self.id)
+        self.page('panel', 'Weather', self.data_dir)
+        self.trigger_source('updated', 'Updated')
+""")
+            await registry.enable(name)
+            self.assertEqual(self.store.kv_get(name + ':owner'), name)
+            self.assertTrue((self.data_root / 'plugin_data' / name).is_dir())
+            self.assertIn(name + '.updated', runtime.scripts.sources.sources)
+            self.assertEqual(registry.pages[name, 'panel']['route'], '/extensions/' + name + '/panel')
+        self.assertFalse((self.data_root / 'plugin_data/weather').exists())
+        await registry.disable('weather@dev1')
+        self.assertTrue(registry.loaded('weather@dev-2'))
+        self.assertNotIn('weather@dev1.updated', runtime.scripts.sources.sources)
+        self.assertIn('weather@dev-2.updated', runtime.scripts.sources.sources)
+        package = export_package(self.config, self.store, 'weather@dev-2', True)
+        with zipfile.ZipFile(package) as z:
+            self.assertEqual(json.loads(z.read('plugin/plugin.json'))['name'], 'weather')
+            self.assertEqual(json.loads(z.read('sakubot-plugin.json'))['id'], 'weather@dev-2')
 
-        async def fake_fetch(url, *, etag='', token=''):
-            if market_state['error']:
-                raise RuntimeError('市场源暂不可达')
-            plugins = []
-            if market_state['listed']:
-                plugins.append(sample_entry(
-                    'local_mkt',
-                    repo=plugin_repo.as_uri(),
-                    version=market_state['version'],
-                    requires_sakubot='>=1.0.0',
-                    commit=market_state['commit'],
-                ))
-            plugins.append(sample_entry('future_only', version='2.0.0', requires_sakubot='>=99.0.0'))
-            return {'status': 200, 'etag': '', 'data': make_index(plugins)}
+    async def test_migrate_owner_preserves_config_and_rejects_collision(self):
+        from sakubot import preinstalled
+        old = self.data_root / 'plugins/weather'
+        write_plugin(old, 'weather')
+        data = self.data_root / 'plugin_data/weather'
+        data.mkdir()
+        (data / 'config.json').write_text('{"kept":true}')
+        self.store.kv_set('weather:settings', {'old': True})
+        self.store.kv_set('conversation.current', 'weather.home')
+        self.store.kv_set('personas', {'one': {'visible_plugins': ['weather']}})
+        self.config.settings.plugins = ['weather']
+        save_sources(self.store, {'weather': {'marketplace': {'source_id': 'official',
+            'package_id': 'alice/weather', 'plugin_id': 'weather'}}})
+        new = self.data_root / 'plugins/weather@alice'
+        new.mkdir()
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            preinstalled.bootstrap(self.config, self.store)
+        self.assertTrue(old.is_dir())
+        new.rmdir()
+        for _ in range(2):
+            preinstalled.bootstrap(self.config, self.store)
+        self.assertEqual(self.config.settings.plugins, ['weather@alice'])
+        self.assertEqual(self.store.kv_get('personas')['one']['visible_plugins'], ['weather@alice'])
+        self.assertEqual(self.store.kv_get('weather@alice:settings'), {'old': True})
+        self.assertEqual(self.store.kv_get('conversation.current'), 'weather@alice.home')
+        self.assertTrue((new / '__init__.py').is_file())
+        self.assertEqual((data.with_name('weather@alice') / 'config.json').read_text(), '{"kept":true}')
 
-        mkt = PluginMarketplace(
-            self.runtime, fetcher=fake_fetch, clock=self.clock, allow_file_repo=True
-        )
-        self.runtime.marketplace = mkt
-
-        snap = await mkt.snapshot()
-        items = {item['id']: item for item in snap['items']}
-        self.assertTrue(items['local_mkt']['compatible'])
-        self.assertFalse(items['local_mkt']['installed'])
-        self.assertFalse(items['future_only']['compatible'])
-        self.assertIn(__version__, items['future_only']['compatibility_reason'])
-
+    async def test_package_lifecycle_and_conflict(self):
+        root = Path(self.tmp.name) / 'market'
+        root.mkdir()
+        shutil.copy(TEMPLATE_ROOT / 'registry.json', root)
+        package = root / 'plugins/alice/weather'
+        write_plugin(package, 'weather')
+        write_plugin(root / 'plugins/bob/weather', 'weather')
+        dist = root / 'dist'
+        builder.build(root, dist)
+        self.enterContext(patch('sakubot.plugin_marketplace.LOCAL_MARKET', dist))
+        self.enterContext(patch('sakubot.marketplace_package.LOCAL_MARKET', dist))
+        market = self.runtime.marketplace = PluginMarketplace(self.runtime)
+        control = self.runtime.control
+        self.assertEqual(len((await market.snapshot())['items']), 2)
+        receipt = await market.install('official', 'weather@alice')
+        op = control.operations.get(receipt['operation_id'])
+        result = await control.execute(op)
+        self.assertEqual(result['source']['marketplace']['version'], '1.0.0')
+        one, two = (await market.snapshot())['items']
+        self.assertTrue(one['installed'])
+        self.assertFalse(two['conflict'])
+        self.assertFalse(two['installed'])
+        self.assertNotIn('installed_state', one)
+        other = await market.install('official', 'weather@bob')
+        await control.execute(control.operations.get(other['operation_id']))
+        self.assertTrue(all(item['installed'] for item in (await market.snapshot())['items']))
         with self.assertRaises(ValueError):
-            await mkt.install('official', 'future_only')
+            await market.install('official', 'weather@bob')
+        self.assertTrue((self.data_root / 'plugins/weather@bob/plugin.json').is_file())
+        write_plugin(package, 'weather', '1.1.0')
+        index = builder.build(root, dist)
+        check = await control.plugins.check_git('weather@alice')
+        self.assertTrue(check['update_available'])
+        archive = next(dist.glob('alice.*1.1.0-r1.zip'))
+        good = archive.read_bytes()
+        archive.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'SHA-256'):
+            await control.plugins.update_git('weather@alice', check_token=check['check_token'])
+        self.assertEqual(load_sources(self.store)['weather@alice']['ref'], '1.0.0')
+        archive.write_bytes(good)
+        await control.plugins.update_git('weather@alice', check_token=check['check_token'])
+        self.assertFalse((await control.plugins.check_git('weather@alice'))['update_available'])
+        index['plugins'][0]['artifact']['sha256'] = 'f' * 64
+        (dist / 'index.json').write_text(json.dumps(index))
+        with self.assertRaisesRegex(ValueError, '摘要'):
+            await control.plugins.check_git('weather@alice')
+        index['plugins'].pop(0)
+        (dist / 'index.json').write_text(json.dumps(index))
+        with self.assertRaisesRegex(ValueError, '已不在'):
+            await control.plugins.check_git('weather@alice')
 
-        # Install from marketplace -> pins commit_v1 (NOT repo HEAD commit_v3!) and records marketplace binding
-        receipt = await mkt.install('official', 'local_mkt', enable=True)
-        op = self.runtime.control.operations.get(receipt['operation_id'], private=True)
-        self.assertEqual(op['action'], 'plugin.git_install')
-        self.assertEqual(op['payload']['ref'], commit_v1)
-        self.assertEqual(op['payload']['marketplace']['source_id'], 'official')
-        result = await self.runtime.control.execute(op)
-        self.assertEqual(result['name'], 'local_mkt')
-        self.assertEqual(result['commit'], commit_v1)
-        self.assertEqual(result['ref_kind'], 'commit')
-        self.assertEqual(result['source']['active'], 'marketplace')
-        self.assertEqual(result['source']['marketplace']['source_id'], 'official')
-        self.assertTrue(result['enabled'])
+    async def test_preinstalled_reinstall_and_development_round_trip(self):
+        from sakubot import preinstalled
+        root = Path(self.tmp.name) / 'market'
+        root.mkdir()
+        shutil.copy(TEMPLATE_ROOT / 'registry.json', root)
+        package = root / 'plugins/sakulin2025/qq'
+        write_plugin(package, 'qq', '1.2.0')
+        dist = root / 'dist'
+        builder.build(root, dist)
+        self.enterContext(patch('sakubot.plugin_marketplace.LOCAL_MARKET', dist))
+        self.enterContext(patch('sakubot.marketplace_package.LOCAL_MARKET', dist))
+        self.enterContext(patch.object(preinstalled, 'PACKAGES', root / 'absent'))
+        self.runtime.marketplace = PluginMarketplace(self.runtime)
+        control = self.runtime.control
+        self.store.kv_set('qq@sakulin2025:settings', 'kept')
+        receipt = control.submit('plugin.reinstall', {'id': 'qq@sakulin2025'})
+        result = await control.execute(control.operations.get(receipt['operation_id']))
+        self.assertFalse(result['enabled'])
+        self.assertEqual(result['source']['marketplace']['package_id'], 'qq@sakulin2025')
+        dev = init_repo(root / 'dev')
+        write_plugin(dev, 'qq', '1.3.0')
+        commit_all(dev)
+        await control.plugins.set_dev('qq@sakulin2025', {'url': dev.as_uri(), 'ref': 'main'})
+        for mode in ['dev', 'official']:
+            target = {'mode': mode}
+            check = await control.plugins.check_git('qq@sakulin2025', target)
+            result = await control.plugins.update_git('qq@sakulin2025', target=target, check_token=check['check_token'], confirm=True)
+            self.assertEqual(result['source']['active'], 'dev' if mode == 'dev' else 'marketplace')
+            self.assertEqual(result['source']['dev']['url'], dev.as_uri())
+        self.assertEqual(self.store.kv_get('qq@sakulin2025:settings'), 'kept')
+        self.assertEqual(load_sources(self.store)['qq@sakulin2025']['ref'], '1.2.0')
 
-        # Installed version on disk is v1 (not repo HEAD v3)
-        installed_manifest = json.loads((self.config.root / 'plugins' / 'local_mkt' / 'plugin.json').read_text())
-        self.assertEqual(installed_manifest['version'], '1.0.0')
+    async def test_legacy_preinstalled_migration_without_bundles(self):
+        from sakubot import preinstalled
+        self.enterContext(patch.object(preinstalled, 'PACKAGES', self.data_root / 'no-image-bundles'))
+        self.store.kv_set(preinstalled.KEY, {'ids': ['qq', 'mattermost']})
+        for name in ['qq', 'mattermost']:
+            write_plugin(self.data_root / 'plugins' / name, name)
+        save_sources(self.store, {
+            'qq': {'url': 'https://github.com/sakulin2025/sbp-qq.git', 'ref': 'main', 'program_hash': 'keep'},
+            'mattermost': {'active': 'dev', 'url': 'https://example.com/custom.git', 'ref': 'feature'},
+        })
+        preinstalled.bootstrap(self.config, self.store)
+        sources = load_sources(self.store)
+        self.assertEqual(sources['qq@sakulin2025']['marketplace']['package_id'], 'qq@sakulin2025')
+        self.assertEqual(sources['qq@sakulin2025']['program_hash'], 'keep')
+        self.assertEqual(sources['mattermost@sakulin2025']['active'], 'dev')
+        self.assertEqual(sources['mattermost@sakulin2025']['ref'], 'feature')
+        preinstalled.bootstrap(self.config, self.store)
+        self.assertEqual(sources, load_sources(self.store))
 
-        # Duplicate install is rejected
-        with self.assertRaises(ValueError):
-            await mkt.install('official', 'local_mkt')
-
-        # Check update goes to MARKETPLACE (still at v1) -> ignores unreviewed v2/v3 on repo main!
-        check_v1 = await self.runtime.control.plugins.check_git('local_mkt')
-        self.assertEqual(check_v1['relation'], 'same')
-        self.assertEqual(check_v1['remote_commit'], commit_v1)
-        self.assertFalse(check_v1['update_available'])
-        self.assertEqual(check_v1['source']['active'], 'marketplace')
-        self.assertEqual(check_v1['marketplace']['source_id'], 'official')
-
-        # Cannot switch repo/branch directly while still bound to marketplace
-        with self.assertRaisesRegex(ValueError, '解除市场绑定'):
-            await self.runtime.control.plugins.check_git(
-                'local_mkt', {'mode': 'custom', 'url': plugin_repo.as_uri(), 'ref': 'main'}
-            )
-
-        # Marketplace advances to commit_v2 (still behind repo HEAD commit_v3)
-        market_state['commit'] = commit_v2
-        market_state['version'] = '1.1.0'
-
-        refreshed_snap = await mkt.snapshot(refresh=True)
-        mkt_item = next(item for item in refreshed_snap['items'] if item['id'] == 'local_mkt')
-        self.assertTrue(mkt_item['installed_marketplace_bound'])
-        self.assertEqual(mkt_item['installed_marketplace_source_id'], 'official')
-        self.assertTrue(mkt_item['update_available'])
-
-        # git_check fetches commit_v2 from marketplace and verifies it against repo
-        check_v2 = await self.runtime.control.plugins.check_git('local_mkt')
-        self.assertEqual(check_v2['relation'], 'ahead')
-        self.assertEqual(check_v2['ahead'], 1)
-        self.assertEqual(check_v2['behind'], 0)
-        self.assertEqual(check_v2['remote_commit'], commit_v2)
-        self.assertTrue(check_v2['update_available'])
-
-        # git_update pulls EXACTLY commit_v2 (1.1.0), NOT repo HEAD commit_v3 (2.0.0)
-        updated = await self.runtime.control.plugins.update_git(
-            'local_mkt', check_token=check_v2['check_token']
-        )
-        self.assertTrue(updated['updated'])
-        self.assertEqual(updated['commit'], commit_v2)
-        self.assertEqual(updated['source']['active'], 'marketplace')
-        self.assertEqual(updated['source']['marketplace']['source_id'], 'official')
-        installed_manifest = json.loads((self.config.root / 'plugins' / 'local_mkt' / 'plugin.json').read_text())
-        self.assertEqual(installed_manifest['version'], '1.1.0')
-
-        # Immediately checking again sees 'same' (commit_v2), still ignoring unreviewed commit_v3
-        check_after_v2 = await self.runtime.control.plugins.check_git('local_mkt')
-        self.assertEqual(check_after_v2['relation'], 'same')
-        self.assertEqual(check_after_v2['remote_commit'], commit_v2)
-
-        # If marketplace is unreachable or plugin is delisted, check_git fails loudly instead of falling back to repo
-        market_state['error'] = True
-        with self.assertRaisesRegex(ValueError, '无法从市场源'):
-            await self.runtime.control.plugins.check_git('local_mkt')
-        market_state['error'] = False
-        market_state['listed'] = False
-        with self.assertRaisesRegex(ValueError, '已不在市场源'):
-            await self.runtime.control.plugins.check_git('local_mkt')
-        market_state['listed'] = True
-
-        # Unbind marketplace requires explicit confirm=True
-        with self.assertRaises(ValueError):
-            self.runtime.control.submit('plugin.git_unbind_marketplace', {'id': 'local_mkt', 'confirm': False})
-        with self.assertRaisesRegex(ValueError, '请确认解除市场绑定'):
-            await self.runtime.control.plugins.unbind_marketplace('local_mkt', confirm=False)
-
-        unbind_receipt = self.runtime.control.submit(
-            'plugin.git_unbind_marketplace', {'id': 'local_mkt', 'confirm': True}
-        )
-        unbind_op = self.runtime.control.operations.get(unbind_receipt['operation_id'], private=True)
-        unbind_result = await self.runtime.control.execute(unbind_op)
-        self.assertTrue(unbind_result['unbound'])
-        self.assertTrue(unbind_result['branch_resolved'])
-        self.assertEqual(unbind_result['source']['active'], 'custom')
-        self.assertIsNone(unbind_result['source']['marketplace'])
-        self.assertEqual(unbind_result['source']['ref'], 'main')
-        self.assertEqual(unbind_result['source']['ref_kind'], 'branch')
-        self.assertEqual(unbind_result['source']['commit'], commit_v2)
-
-        # After unbinding, git_check inspects the Git repository directly and discovers commit_v3!
-        check_repo = await self.runtime.control.plugins.check_git('local_mkt')
-        self.assertEqual(check_repo['relation'], 'ahead')
-        self.assertEqual(check_repo['ahead'], 1)
-        self.assertEqual(check_repo['remote_commit'], commit_v3)
-        self.assertIsNone(check_repo['marketplace'])
-
-        updated_repo = await self.runtime.control.plugins.update_git(
-            'local_mkt', check_token=check_repo['check_token']
-        )
-        self.assertTrue(updated_repo['updated'])
-        self.assertEqual(updated_repo['commit'], commit_v3)
-        self.assertEqual(updated_repo['source']['active'], 'custom')
-        installed_manifest = json.loads((self.config.root / 'plugins' / 'local_mkt' / 'plugin.json').read_text())
-        self.assertEqual(installed_manifest['version'], '2.0.0')
-
-    async def test_marketplace_rejects_install_without_commit(self):
-        async def fake_fetch(url, *, etag='', token=''):
-            return {
-                'status': 200,
-                'etag': '',
-                'data': make_index([sample_entry('no_sha_plugin', commit='')]),
-            }
-
-        mkt = PluginMarketplace(self.runtime, fetcher=fake_fetch, clock=self.clock)
-        with self.assertRaisesRegex(ValueError, 'commit'):
-            await mkt.install('official', 'no_sha_plugin')
+    async def test_download_and_hash_verification(self):
+        from sakubot.marketplace_package import download
+        client = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=b'zip')))
+        path = self.data_root / 'sample.zip'
+        with patch('sakubot.marketplace_package.httpx.AsyncClient', return_value=client):
+            await download('https://example.org/test.zip', path, hashlib.sha256(b'zip').hexdigest())
+        self.assertEqual(path.read_bytes(), b'zip')
 
     async def test_marketplace_http_api_routes_and_auth(self):
-        sha = 'b' * 40
+        sha = 'a' * 64
 
         async def fake_fetch(url, *, etag='', token=''):
-            return {'status': 200, 'etag': '', 'data': make_index([sample_entry('api_demo', commit=sha)])}
+            return {'status': 200, 'etag': '', 'data': make_index([sample_entry('api_demo')])}
 
         self.runtime.marketplace = PluginMarketplace(self.runtime, fetcher=fake_fetch, clock=self.clock)
         app = FastAPI()
@@ -826,7 +763,7 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(resp.status_code, 200)
             body = resp.json()
             self.assertEqual(body['items'][0]['id'], 'api_demo')
-            self.assertEqual(body['items'][0]['commit'], sha)
+            self.assertEqual(body['items'][0]['artifact']['sha256'], sha)
 
             refreshed = await client.post('/api/plugin-marketplace/refresh', headers=headers, json={})
             self.assertEqual(refreshed.status_code, 200)
@@ -842,21 +779,14 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
             install_resp = await client.post(
                 '/api/plugin-marketplace/install',
                 headers=headers,
-                json={'source_id': 'official', 'plugin_id': 'api_demo', 'enable': False, 'use_mirror': True},
+                json={'source_id': 'official', 'package_id': 'api_demo@tester', 'enable': False, 'use_mirror': True},
             )
             self.assertEqual(install_resp.status_code, 200)
             op = self.runtime.control.operations.get(install_resp.json()['operation_id'], private=True)
-            self.assertEqual(
-                op['payload']['url'],
-                'https://gh-proxy.com/https://github.com/example/sbp-demo_plugin.git',
-            )
-            self.assertEqual(op['payload']['ref'], sha)
-            self.assertEqual(op['payload']['marketplace'], {
-                'source_id': 'official',
-                'source_name': '官方插件市场',
-                'plugin_id': 'api_demo',
-                'use_mirror': True,
-            })
+            self.assertEqual(op['action'], 'plugin.marketplace_install')
+            self.assertEqual(op['payload']['package_id'], 'api_demo@tester')
+            self.assertEqual(op['payload']['sha256'], sha)
+            self.assertTrue(op['payload']['use_mirror'])
 
             # Unbind marketplace endpoint requires confirm=True
             unbind_ok = await client.post(

@@ -21,6 +21,6 @@ functions:
 
 每日时间起点包含、终点不包含，支持跨午夜。起止相同表示全天。单项不限时间时 start_time/end_time 同为 null。单项区间与主区间同时生效。系统能力始终可用，总开关只控制未来抽选；已经生成的待投递事件继续按相同事件 ID 投递。
 
-DeepSeek 谷时段示例条件：`{state_id:"deepseek_balance.pricing_period",operator:"eq",value:"off_peak"}`。这是可选示例，先确认实际状态存在；系统不自动启用该条件、不请求余额、不切换模型。
+DeepSeek 谷时段示例条件：`{state_id:"deepseek_balance@sakulin2025.pricing_period",operator:"eq",value:"off_peak"}`。这是可选示例，先确认实际状态存在；系统不自动启用该条件、不请求余额、不切换模型。
 
 删除安排时会一并删除其精确绑定，保留通配绑定与历史，不中断正在运行的任务。仅修改执行器不改变随机轮询倒计时或今日次数。bindings=[]表示不做绑定变更，解绑须显式action=delete。

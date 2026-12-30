@@ -11,3 +11,8 @@ backups
 extensions/*
 !extensions/requirements.lock
 sakubot/system/*/web/dist
+.codegraph
+.openidea
+.happier
+marketplace-template
+start.sh

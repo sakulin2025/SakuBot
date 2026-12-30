@@ -34,7 +34,7 @@ class Sources:
         self.lock = asyncio.Lock()
 
     def declare(self, owner, key, name, parameters, event_schema, *, id_description="", subscribe=None, options=None, match=None, validate=None, legacy_ids=()):
-        if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9_.*:-]{1,128}',key):
+        if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9_@.*:-]{1,128}',key):
             raise ValueError('触发源名称无效')
         full = owner + '.' + key
         if full in self.sources:
@@ -154,7 +154,7 @@ class Sources:
         return all(value in ('',None,[]) or payload.get(field)==value for field,value in params.items())
 
     async def emit(self, owner, key, payload, *, uid=None, subscription=None, retry_on_full=False):
-        if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,512}',key):
+        if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9_@.:-]{1,512}',key):
             raise ValueError('实际事件名称无效，不能带通配符')
         full = owner + '.' + key
         if self.scripts.stopping or not self.scripts.runtime.registry.loaded(owner):

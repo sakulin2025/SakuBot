@@ -3,6 +3,7 @@ import importlib
 import importlib.util
 import json
 import re
+from .components import PLUGIN_ID
 import time
 import uuid
 import sys
@@ -111,7 +112,7 @@ class Plugin:
     def __init__(self, runtime):
         self.runtime = runtime
         self.jobs = []
-        self.id = self.name
+        self.id = getattr(type(self), "_runtime_id", self.name)
 
     def availability(self):
         return {"available": True, "reason": ""}
@@ -415,6 +416,8 @@ class Registry:
 
     async def dispatch(self, plugin, path, request, webhook=False):
         from fastapi import HTTPException
+        if webhook:
+            plugin = self.runtime.store.kv_get('plugins:legacy-hooks', {}).get(plugin, plugin)
         if not self.loaded(plugin):
             raise HTTPException(404, "插件未启用")
         if webhook:
@@ -741,7 +744,7 @@ class Registry:
             raise ValueError("名称已由框架工具来源使用")
         if self.loaded(name):
             return
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name):
+        if not re.fullmatch(PLUGIN_ID, name):
             raise ValueError("插件名称无效")
         if required(name):
             module = importlib.import_module("sakubot.system." + name)
@@ -764,6 +767,9 @@ class Registry:
             module = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = module
             spec.loader.exec_module(module)
+        if '@' in name:
+            # A separate module is loaded per owner. Bind before __init__ can access data_dir.
+            module.Extension._runtime_id = name
         plugin = module.Extension(self.runtime)
         plugin.id = name
         try:
@@ -834,7 +840,7 @@ class Registry:
                 continue
             for path in sorted(root.iterdir()):
                 name = path.name if path.is_dir() else path.stem
-                if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name):
+                if not re.fullmatch(PLUGIN_ID, name):
                     continue
                 if name in RETIRED or required(name):
                     continue

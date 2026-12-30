@@ -14,12 +14,63 @@ PACKAGES = Path(__file__).resolve().parent.parent / 'preinstalled'
 KEY = 'preinstalled:state'
 
 
+def package_id(name):
+    return name.partition('@')[0] + '@sakulin2025'
+
+
+def bundle_ids():
+    # Older offline images may still supply Git bundles keyed by short name.
+    manifest = repository_manifest()
+    return tuple(name if name in manifest else package_id(name) for name in IDS)
+
+
 def repository_manifest():
     try:
         data = json.loads((PACKAGES / 'sources.json').read_text())
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def market_binding(name, version=''):
+    return {'source_id': 'official', 'source_name': 'SakuBot 插件市场',
+            'plugin_id': name.partition('@')[0], 'package_id': package_id(name), 'version': version}
+
+
+def migrate_sources(config, store):
+    sources = plugin_git.load_sources(store)
+    ids = set((store.kv_get(KEY) or {}).get('ids', []))
+    changed = False
+    for name, record in sources.items():
+        if not isinstance(record, dict):
+            continue
+        old = record.get('marketplace') or {}
+        if not isinstance(old, dict) or old.get('package_id'):
+            continue
+        url = str(record.get('url') or '').removesuffix('.git')
+        bundled = name in IDS and name in ids
+        original = (url == f'https://github.com/sakulin2025/sbp-{name}'
+                    and record.get('ref') == 'main' and not record.get('subdir'))
+        if not (bundled and (original or record.get('active') == 'dev') or old):
+            continue
+        try:
+            manifest = json.loads((config.root / 'plugins' / name / 'plugin.json').read_text())
+            version = manifest.get('version', '')
+        except (OSError, ValueError, AttributeError):
+            continue
+        if old:
+            # Only migrate identities that can be tied to their original publisher.
+            if not url.startswith('https://github.com/sakulin2025/sbp-') or url.split('/')[-1] != 'sbp-' + name:
+                continue
+        if record.get('active') == 'dev':
+            version = ''
+        else:
+            record['active'] = 'marketplace'
+        record['marketplace'] = {**old, **market_binding(name, version),
+                                 'source_id': old.get('source_id', 'official')}
+        changed = True
+    if changed:
+        plugin_git.save_sources(store, sources)
 
 
 def git_source(record):
@@ -41,7 +92,7 @@ def occupied(config, name):
 def missing(config):
     bundles = repository_manifest()
     rows = []
-    for name in IDS:
+    for name in bundle_ids():
         if occupied(config, name):
             continue
         try:
@@ -50,16 +101,19 @@ def missing(config):
         except (OSError, ValueError):
             label = None
         rows.append({'id': name, 'label': label or name,
-                     'installable': git_source(bundles.get(name)) is not None})
+                     'installable': not PACKAGES.is_dir() or bool((bundles.get(name) or {}).get('package_id') or git_source(bundles.get(name)))})
     return rows
 
 
 def reinstall_source(config, name):
-    if name not in IDS:
+    if name not in bundle_ids():
         raise ValueError('不属于预装插件')
     if occupied(config, name):
         raise ValueError('同名插件已存在')
-    source = git_source(repository_manifest().get(name))
+    bundle = repository_manifest().get(name)
+    if (not bundle and not PACKAGES.is_dir()) or (bundle or {}).get('package_id'):
+        return market_binding(name)
+    source = git_source(bundle)
     if not source:
         raise ValueError('预装插件缺少有效的 Git 来源，无法安装')
     return source
@@ -91,7 +145,9 @@ def bind_repositories(config, store, names):
     sources = plugin_git.load_sources(store)
     sdk = plugin_git.sdk_version()
     for name in names:
-        if name in sources or not git_source(bundles.get(name)) or not bundles[name].get('commit'):
+        bundle_record = bundles.get(name, {})
+        market = bundle_record.get('package_id') == package_id(name)
+        if name in sources or not (market or git_source(bundle_record) and bundle_record.get('commit')):
             continue
         try:
             program = program_path(config.root, name)
@@ -106,6 +162,13 @@ def bind_repositories(config, store, names):
         mode = 'source' if (web / 'index.html').is_file() else (
             'prebuilt' if (web / 'dist/index.html').is_file() else 'none')
         record = bundles[name]
+        if market:
+            release = record['version'] if matched else ''
+            binding = market_binding(name, release)
+            if matched:
+                binding.update(revision=record['revision'], web=record['web'])
+            record = {'url': '', 'ref': release, 'ref_kind': 'release', 'subdir': '',
+                      'commit': record['sha256'], 'marketplace': binding}
         now = time.time()
         sources[name] = {
             **record, 'commit': record['commit'] if matched else '',
@@ -118,6 +181,9 @@ def bind_repositories(config, store, names):
 
 
 def bootstrap(config, store):
+    from .plugin_migration import migrate
+    migrate_sources(config, store)
+    migrate(config, store)
     if not PACKAGES.is_dir():
         return
     state = store.kv_get(KEY)
@@ -129,13 +195,14 @@ def bootstrap(config, store):
     fresh = state.get('status') == 'installing'
     convert = not state.get('messaging_converted')
     # Retired bundles remain installed as ordinary third-party plugins.
-    ids = state['ids'] = [name for name in state.get('ids', []) if name in IDS]
+    catalog = bundle_ids()
+    ids = state['ids'] = [name for name in state.get('ids', []) if name in catalog]
     # Older images recorded one flag for the whole initial catalog. Only
     # consider new IDs once, so unbinding an existing repository is durable.
     processed = set(state.get('repository_ids', ids if state.get('repositories_bound') else []))
     candidates = set(ids) - processed
-    for name in IDS:
-        install = fresh or (convert and name in FORMER_BUILTINS)
+    for name in catalog:
+        install = fresh or (convert and name.partition('@')[0] in FORMER_BUILTINS)
         if not install and name in ids:
             continue
         try:
@@ -158,8 +225,8 @@ def bootstrap(config, store):
             ids.append(name)
             if name not in processed:
                 candidates.add(name)
-    if (set(IDS) - processed or candidates) and bind_repositories(config, store, sorted(candidates)):
-        state['repository_ids'] = sorted(processed.union(IDS))
+    if (set(catalog) - processed or candidates) and bind_repositories(config, store, sorted(candidates)):
+        state['repository_ids'] = sorted(processed.union(catalog))
         state['repositories_bound'] = True
     state.update(status='complete', messaging_converted=True)
     if state != store.kv_get(KEY):

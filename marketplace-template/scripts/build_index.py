@@ -1,317 +1,186 @@
-#!/usr/bin/env python3
-"""Aggregate plugins/*.json and verified.json into the static marketplace index.json."""
-from __future__ import annotations
-
+"""Build versioned runtime ZIPs and the v2 catalog without network or plugin imports."""
 import argparse
-import datetime as dt
+import hashlib
 import json
 import os
-import sys
-import urllib.error
-import urllib.request
+import shutil
+import subprocess
+import tempfile
+import zipfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
-from validate_submission import (  # noqa: E402
-    CATEGORY_SET,
-    ValidationError,
-    _clean_text,
-    _safe_http_url,
-    default_homepage_from_repo,
-    github_owner_from_repo,
-    inspect_remote_plugin,
-    load_all_submissions,
-    sanitize_tags,
-    validate_registry_files,
-)
+from packaging.version import Version
+from validate_submission import inspect_package, _scan_package_tree, REPO_SLUG_RE
 
 
-def _github_repo_slug(repo_url: str) -> str:
-    parsed = urlsplit(repo_url)
-    if parsed.scheme.lower() != "https" or (parsed.hostname or "").lower() != "github.com":
-        return ""
-    parts = [part for part in parsed.path.strip("/").split("/") if part]
-    if len(parts) < 2:
-        return ""
-    owner, repo = parts[0], parts[1]
-    if repo.lower().endswith(".git"):
-        repo = repo[:-4]
-    return f"{owner}/{repo}" if owner and repo else ""
+SDK = json.loads(Path(__file__).with_name('sdk.json').read_text())
 
 
-def _fetch_github_repo_meta(slug: str) -> dict | None:
-    if not slug:
-        return None
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "SakuBot-Marketplace-Builder/1.0",
-    }
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(f"https://api.github.com/repos/{slug}", headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            if resp.status != 200:
-                return None
-            payload = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, ValueError, OSError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    stars = payload.get("stargazers_count")
-    owner = payload.get("owner") if isinstance(payload.get("owner"), dict) else {}
-    license_obj = payload.get("license") if isinstance(payload.get("license"), dict) else {}
-    spdx = str(license_obj.get("spdx_id") or "").strip()
-    if spdx.upper() in ("NOASSERTION", "NONE"):
-        spdx = ""
-    return {
-        "stars": int(stars) if isinstance(stars, int) and stars >= 0 else 0,
-        "description": _clean_text(payload.get("description"), 200),
-        "homepage": _safe_http_url(payload.get("homepage")) or _safe_http_url(payload.get("html_url")),
-        "owner_login": str(owner.get("login") or "").strip(),
-        "owner_url": _safe_http_url(owner.get("html_url")),
-        "license": _clean_text(spdx, 40),
-        "topics": sanitize_tags(payload.get("topics")),
-    }
+def compile_page(source, output):
+    # The container sees just one page and a disposable output directory.
+    output.mkdir(parents=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        web = Path(tmp) / 'web'
+        shutil.copytree(source, web, ignore=lambda path, names: ['dist'] if Path(path) == source else [])
+        (web / 'dist').mkdir()
+        subprocess.run([
+            'docker', 'run', '--rm', '--pull=never', '--network=none', '--read-only',
+            '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=256',
+            '--user', f'{os.getuid()}:{os.getgid()}', '--tmpfs', '/tmp',
+            '-v', f'{web}:/web:ro', '-v', f'{output.resolve()}:/web/dist:rw',
+            'sakubot-page-sdk:' + SDK['commit'],
+        ], check=True, timeout=240)
+    _scan_package_tree(output)
+    if not (output / 'index.html').is_file():
+        raise ValueError('SDK 未生成页面入口')
 
 
-def _load_existing_plugins(output_path: Path) -> dict[str, dict]:
-    if not output_path.is_file():
-        return {}
-    try:
-        data = json.loads(output_path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
-    items = data.get("plugins") if isinstance(data, dict) else None
-    if not isinstance(items, list):
-        return {}
-    return {
-        item["id"]: item
-        for item in items
-        if isinstance(item, dict) and isinstance(item.get("id"), str)
-    }
+def runtime_tree(package, files, dest, release):
+    mode = release['web']['build']
+    for relative in files:
+        if relative.parts[0] == 'web' and (mode != 'prebuilt' or relative.parts[:2] != ('web', 'dist')):
+            continue
+        target = dest / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(package / relative, target)
+    if mode == 'sdk':
+        compile_page(package / 'web', dest / 'web/dist')
+    (dest / 'sakubot-release.json').write_text(json.dumps(release, sort_keys=True))
+    return _scan_package_tree(dest)
 
 
-def _default_author(repo_url: str) -> dict:
-    owner = github_owner_from_repo(repo_url)
-    if owner:
-        return {"name": owner, "github": owner, "url": f"https://github.com/{owner}"}
-    return {"name": "", "github": "", "url": ""}
+def write_archive(package, files, output):
+    with zipfile.ZipFile(output, 'w') as archive:
+        for relative in sorted(files):
+            info = zipfile.ZipInfo(relative.as_posix())
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            info.compress_type = zipfile.ZIP_STORED
+            archive.writestr(info, (package / relative).read_bytes())
+    with output.open("rb") as archive_file:
+        return hashlib.file_digest(archive_file, "sha256").hexdigest()
 
 
-def build_index(
-    root: Path,
-    *,
-    offline: bool = False,
-    allow_file_repo: bool = False,
-    fetch_stars: bool = True,
-    strict: bool = False,
-    existing_path: Path | None = None,
-) -> dict:
-    registry, verified_ids = validate_registry_files(root)
-    verified_set = set(verified_ids)
-    submissions = load_all_submissions(root, allow_file_repo=allow_file_repo)
-    existing = _load_existing_plugins(existing_path) if existing_path else {}
-
-    plugins = []
-    for entry in submissions:
-        prior = existing.get(entry["id"], {})
-        same_prior = (
-            isinstance(prior, dict)
-            and prior.get("repo") == entry["repo"]
-            and (prior.get("commit") or prior.get("latest_commit")) == entry["commit"]
-            and str(prior.get("subdir") or "") == entry["subdir"]
-        )
-        prior_author = prior.get("author") if same_prior and isinstance(prior.get("author"), dict) else None
-        meta = {
-            "name": str(prior.get("name") or entry["id"]) if same_prior else entry["id"],
-            "summary": str(prior.get("summary") or "") if same_prior else "",
-            "author": prior_author or _default_author(entry["repo"]),
-            "homepage": str(prior.get("homepage") or default_homepage_from_repo(entry["repo"]))
-            if same_prior else default_homepage_from_repo(entry["repo"]),
-            "category": str(prior.get("category") or "other") if same_prior else "other",
-            "tags": list(prior.get("tags") or []) if same_prior else [],
-            "icon": str(prior.get("icon") or "plugins") if same_prior else "plugins",
-            "license": str(prior.get("license") or "") if same_prior else "",
-            "version": str(prior.get("version") or "") if same_prior else "",
-            "requires_sakubot": str(prior.get("requires_sakubot") or "") if same_prior else "",
-            "page_mode": str(prior.get("page_mode") or "none") if same_prior else "none",
-            "dependencies": list(prior.get("dependencies") or []) if same_prior else [],
-            "updated_at": str(prior.get("updated_at") or "") if same_prior else "",
-            "stars": int(prior.get("stars") or 0) if same_prior else 0,
-        }
-        subdir = entry["subdir"]
-
-        if not offline:
-            try:
-                info = inspect_remote_plugin(entry, allow_file_repo=allow_file_repo)
-                meta["name"] = info["name"]
-                meta["summary"] = info["summary"]
-                meta["author"] = info["author"]
-                meta["homepage"] = info["homepage"]
-                meta["category"] = info["category"] or "other"
-                meta["tags"] = info["tags"]
-                meta["icon"] = info["icon"]
-                meta["license"] = info["license"]
-                meta["version"] = info["version"]
-                meta["requires_sakubot"] = info["requires_sakubot"]
-                meta["page_mode"] = info["page_mode"]
-                meta["dependencies"] = info["dependencies"]
-                meta["updated_at"] = info["updated_at"]
-                subdir = info["resolved_subdir"]
-            except ValidationError as exc:
-                if strict or not same_prior:
-                    raise ValidationError(f"{entry['id']}: {exc}") from None
-                print(f"WARN: {entry['id']} 同步失败，保留上次快照：{exc}", file=sys.stderr)
-
-            if fetch_stars:
-                gh = _fetch_github_repo_meta(_github_repo_slug(entry["repo"]))
-                if gh:
-                    meta["stars"] = gh["stars"]
-                    if not meta["summary"] and gh["description"]:
-                        meta["summary"] = gh["description"]
-                    if not meta["license"] and gh["license"]:
-                        meta["license"] = gh["license"]
-                    if not meta["tags"] and gh["topics"]:
-                        meta["tags"] = gh["topics"]
-                    if meta["category"] == "other" and gh["topics"]:
-                        for topic in gh["topics"]:
-                            if topic in CATEGORY_SET and topic != "other":
-                                meta["category"] = topic
-                                break
-                    if not meta["author"].get("name") and gh["owner_login"]:
-                        meta["author"] = {
-                            "name": gh["owner_login"],
-                            "github": gh["owner_login"],
-                            "url": gh["owner_url"] or f"https://github.com/{gh['owner_login']}",
-                        }
-                    if not meta["homepage"] and gh["homepage"]:
-                        meta["homepage"] = gh["homepage"]
-
-        plugins.append({
-            "id": entry["id"],
-            "name": meta["name"],
-            "summary": meta["summary"],
-            "author": meta["author"],
-            "repo": entry["repo"],
-            "commit": entry["commit"],
-            "ref": "",
-            "subdir": subdir,
-            "homepage": meta["homepage"],
-            "category": meta["category"] if meta["category"] in CATEGORY_SET else "other",
-            "tags": meta["tags"],
-            "icon": meta["icon"] or "plugins",
-            "license": meta["license"],
-            "verified": entry["id"] in verified_set,
-            "version": meta["version"],
-            "requires_sakubot": meta["requires_sakubot"],
-            "page_mode": meta["page_mode"],
-            "dependencies": meta["dependencies"],
-            "latest_commit": entry["commit"],
-            "updated_at": meta["updated_at"],
-            "stars": meta["stars"],
-        })
-
-    plugins.sort(key=lambda item: (not item["verified"], item["id"]))
-    repo_slug = registry["repository"]
-    branch = registry["branch"]
-    return {
-        "schema_version": 1,
-        "registry": {
-            "name": registry["name"],
-            "repository": repo_slug,
-            "branch": branch,
-            "homepage": registry["homepage"],
-            "submit_pr_url": f"https://github.com/{repo_slug}/new/{branch}/plugins",
-        },
-        "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "plugins": plugins,
-    }
+def source_hash(package, files):
+    digest = hashlib.sha256()
+    for path in sorted(files):
+        digest.update(path.as_posix().encode() + b'\0')
+        digest.update(hashlib.sha256((package / path).read_bytes()).digest())
+    return digest.hexdigest()
 
 
-def _strip_timestamp(payload: dict) -> dict:
-    return {key: value for key, value in payload.items() if key != "generated_at"}
+def check_pr(root, base, actor):
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=root)
+    paths = git('diff', '--no-renames', '--name-only', '-z', base, 'HEAD').decode().strip('\0').split('\0')
+    publisher = actor.lower()
+    changes = set()
+    for path in paths:
+        parts = path.split('/')
+        if len(parts) < 4 or parts[:2] != ['plugins', publisher]:
+            raise ValueError(f'只能修改自己的插件目录：{path!r}')
+        changes.add('/'.join(parts[:3]))
+    for path in sorted(changes):
+        package = root / path
+        if not package.exists() and not package.is_symlink():
+            print('下架', path)
+            continue
+        if (root / 'plugins').is_symlink():
+            raise ValueError('插件根目录不能为符号链接')
+        meta = inspect_package(package, publisher, package.name)
+        Version(meta['version'])
+        if meta['page_mode'] == 'sdk':
+            with tempfile.TemporaryDirectory() as tmp:
+                compile_page(package / 'web', Path(tmp) / 'dist')
+        previous = git('ls-tree', base, '--', path + '/plugin.json')
+        if previous:
+            old = json.loads(git('show', f'{base}:{path}/plugin.json'))
+            if Version(meta['version']) <= Version(old['version']):
+                raise ValueError(f'{path} 修改后须递增版本号')
+        print(path, meta['version'], 'dependencies:', json.dumps(meta['dependencies'], ensure_ascii=False))
+        summary = os.environ.get('GITHUB_STEP_SUMMARY')
+        if summary:
+            with open(summary, 'a', encoding='utf-8') as report:
+                report.write(f"### {package.name}@{publisher} · {meta['version']}\n")
+                report.write(f"页面模式：{meta['page_mode']}\n\n")
+                report.write('Python 依赖：' + ', '.join(meta['dependencies']) + '\n')
 
 
-def _offline_signature(payload: dict) -> dict:
-    return {
-        "schema_version": payload.get("schema_version"),
-        "registry": payload.get("registry"),
-        "plugins": [
-            {
-                "id": item.get("id"),
-                "repo": item.get("repo"),
-                "commit": item.get("commit"),
-                "latest_commit": item.get("latest_commit"),
-                "subdir": item.get("subdir", ""),
-                "verified": bool(item.get("verified")),
-            }
-            for item in (payload.get("plugins") or [])
-            if isinstance(item, dict)
-        ],
-    }
+def build(root, output, rebuild=False):
+    registry = json.loads((root / 'registry.json').read_text())
+    slug = registry['repository']
+    if not REPO_SLUG_RE.fullmatch(slug):
+        raise ValueError('市场仓库名称无效')
+    index = root / 'index.json'
+    if not index.exists() and (output / 'index.json').is_file():
+        index = output / 'index.json'
+    previous = json.loads(index.read_text()) if index.exists() else {}
+    old = {row['package_id']: row for row in previous.get('plugins', [])} if previous.get('schema_version') == 2 else {}
+    output.mkdir(parents=True, exist_ok=True)
+    rows = []
+    base = f'https://github.com/{slug}'
+    directory = root / 'plugins'
+    if directory.is_symlink():
+        raise ValueError('插件根目录不能为符号链接')
+    for owner in sorted(directory.iterdir()):
+        if owner.name == '.gitkeep':
+            continue
+        if owner.is_symlink() or not owner.is_dir():
+            raise ValueError(f'发布者路径无效：{owner}')
+        for package in sorted(owner.iterdir()):
+            if package.is_symlink() or not package.is_dir():
+                raise ValueError(f'插件路径无效：{package}')
+            key = package.name + '@' + owner.name
+            files = _scan_package_tree(package)
+            fingerprint = source_hash(package, files)
+            prior = old.get(key)
+            if prior and not prior.get('revision'):
+                prior = None
+            unchanged = prior and prior['source_hash'] == fingerprint
+            sdk = {'build': 'sdk', 'sdk_version': SDK['version'], 'sdk_commit': SDK['commit'],
+                   'generation': SDK['generation']}
+            sdk_changed = unchanged and prior.get('web', {}).get('build') == 'sdk' and prior['web'] != sdk
+            if unchanged and prior.get('revision') and not sdk_changed and not rebuild and registry == previous.get('registry'):
+                rows.append(prior)
+                continue
+            meta = inspect_package(package, owner.name, package.name)
+            version = Version(meta['version'])
+            if prior and not unchanged and version <= Version(prior['version']):
+                raise ValueError(f'{key} 必须递增版本号')
+            if meta['page_mode'] == 'sdk':
+                meta['web'] = sdk
+            revision = prior.get('revision', 0) if unchanged else 0
+            if not revision or sdk_changed:
+                revision += 1
+            tag = f"{owner.name}.{package.name}-v{meta['version']}-r{revision}"
+            filename = tag + '.zip'
+            release = dict(package_id=key, version=meta['version'], revision=revision, web=meta['web'])
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / 'runtime'
+                selected = runtime_tree(package, files, dest, release)
+                sha = write_archive(dest, selected, Path(tmp) / filename)
+                if unchanged and prior.get('revision') == revision and sha != prior['artifact']['sha256']:
+                    raise ValueError(f'{key} 同一修订的产物发生变化，请检查工具链或递增 SDK generation')
+                shutil.copyfile(Path(tmp) / filename, output / filename)
+            meta['homepage'] = meta['homepage'] or f'{base}/tree/main/plugins/{owner.name}/{package.name}'
+            rows.append(dict(meta, id=package.name, publisher=owner.name, package_id=key,
+                             source_hash=fingerprint, revision=revision, artifact={
+                                 'url': f'{base}/releases/download/{tag}/{filename}', 'sha256': sha}))
+    result = {'schema_version': 2, 'registry': registry, 'plugins': rows}
+    pending = output / '.index.tmp'
+    pending.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+    pending.replace(output / 'index.json')
+    return result
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build SakuBot marketplace index.json.")
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
-    parser.add_argument("--output", type=Path, default=None)
-    parser.add_argument("--offline", action="store_true", help="Build index without remote Git/GitHub queries.")
-    parser.add_argument("--allow-file-repo", action="store_true", help="Allow file:// repos for local testing.")
-    parser.add_argument("--no-stars", action="store_true", help="Skip GitHub repository metadata/stars API queries.")
-    parser.add_argument("--strict", action="store_true", help="Fail if any plugin repository cannot be synced.")
-    parser.add_argument("--check", action="store_true", help="Verify output matches existing index.json.")
-    args = parser.parse_args(argv)
-
-    root = args.root.resolve()
-    output = (args.output or (root / "index.json")).resolve()
-
-    try:
-        index_data = build_index(
-            root,
-            offline=args.offline,
-            allow_file_repo=args.allow_file_repo,
-            fetch_stars=not args.no_stars,
-            strict=args.strict,
-            existing_path=output,
-        )
-    except ValidationError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
-
-    if args.check:
-        if not output.is_file():
-            print(f"ERROR: {output} 不存在", file=sys.stderr)
-            return 1
-        current = json.loads(output.read_text(encoding="utf-8-sig"))
-        mismatch = (
-            _offline_signature(current) != _offline_signature(index_data)
-            if args.offline
-            else _strip_timestamp(current) != _strip_timestamp(index_data)
-        )
-        if mismatch:
-            print("ERROR: index.json 与当前 plugins/*.json 不同步，请重新生成", file=sys.stderr)
-            return 1
-        print(f"OK: {output.name} 包含 {len(index_data['plugins'])} 个插件，与源清单一致")
-        return 0
-
-    if output.is_file():
-        try:
-            current = json.loads(output.read_text(encoding="utf-8-sig"))
-            if _strip_timestamp(current) == _strip_timestamp(index_data):
-                index_data["generated_at"] = current.get("generated_at", index_data["generated_at"])
-        except (OSError, ValueError):
-            pass
-
-    output.write_text(json.dumps(index_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"Generated {output} with {len(index_data['plugins'])} plugins.")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--base')
+    parser.add_argument('--actor')
+    parser.add_argument('--rebuild', action='store_true')
+    parser.add_argument('--output', type=Path, default=Path('dist'))
+    args = parser.parse_args()
+    if args.base:
+        check_pr(Path.cwd(), args.base, args.actor)
+    else:
+        build(Path.cwd(), args.output, args.rebuild)

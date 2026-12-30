@@ -19,7 +19,7 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | `sakubot/system/system_control` | 随系统启动的主智能体工具、Skill 和管理接口 |
 | `frontend/src/views/settings/RestartSystemAction.vue` | 「设置 → 系统维护」中的重启入口 |
 
-「设置 → 系统维护 → 重新安装已删除的预装插件」通过 `GET /api/preinstalled-plugins/missing` 列出当前镜像预装清单中缺少本地程序的插件。没有有效 Git 来源的条目显示“无法安装”。重装通过 `POST /api/system-operations` 提交 `{"action":"plugin.reinstall","payload":{"id":"qq"}}`。服务端只使用镜像清单声明的仓库、引用和子目录，从 Git 拉取并核对包名。成功后恢复预装标记和 Git 更新入口，默认停用，保留未清除的配置与数据。拉取失败时不使用镜像中的旧程序替代。
+「设置 → 系统维护 → 重新安装已删除的预装插件」通过 `GET /api/preinstalled-plugins/missing` 列出当前镜像预装清单中缺少本地程序的插件。没有有效来源的条目显示“无法安装”。重装通过 `POST /api/system-operations` 提交 `{"action":"plugin.reinstall","payload":{"id":"qq"}}`。服务端按预装清单从市场下载对应发行包并验证摘要、包名和版本。成功后恢复预装标记和市场绑定，默认停用，保留未清除的配置与数据。
 
 控制台重启与智能体管理工具使用同一套底层服务。队列和操作查询 API 不依赖插件生命周期。插件停用会取消尚未执行的智能体管理请求；正在执行的操作由核心收尾。
 
@@ -52,10 +52,10 @@ Git 安装使用 `git_install`，传 `url` 和可选的 `ref`、`subdir`、`enab
 
 ## 使用 Git 开发插件
 
-1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装插件的 `source.official` 只读，`source.dev` 是可选开发源。
+1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装和市场插件通过 `source.marketplace.package_id` 绑定发行包，`source.dev` 是可选开发源。
 2. 使用 `workspace_shell` 在容器的 `/data/workspace/projects/<id>` 克隆或初始化独立仓库。通过文件工具或 Shell 编辑、检查、测试，核对 `git status` 和 `git diff`，按用户授权提交和推送。不要直接修改 `/data/plugins`。部署读取 Git 提交，未提交文件不会随更新生效。
-3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回官方最新版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
-4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。同一提交且本地干净时无需更新，仍可换源或重建页面。
+3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装和市场插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回绑定的市场版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
+4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。市场包按插件版本和构建修订 marketplace.revision 比较，remote_commit 为安装包 SHA-256，版本见 marketplace.version。
 5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。
 6. 变更排队，在本轮结束后执行。用 `system_operations` 查看结果。框架在暂存目录校验同名包、解析依赖并构建页面，失败时恢复原程序和来源。成功后保留启用状态、配置和业务数据，依赖变化时按提示重启。历史版本由 Git 管理，回退可切至明确的提交，无法撤销业务数据迁移或外部操作。
 

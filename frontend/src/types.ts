@@ -261,14 +261,22 @@ export interface GitLocation {
   ref_kind: string
   subdir: string
 }
+export interface MarketplaceWeb {
+  build: 'sdk' | 'prebuilt' | 'none'
+  sdk_version?: string
+  sdk_commit?: string
+  generation?: number
+}
 export interface PluginMarketplaceBinding {
+  revision?: number
+  web?: MarketplaceWeb
   source_id: string
   source_name: string
   plugin_id: string
   use_mirror?: boolean
   version?: string
   updated_at?: string
-  verified?: boolean
+  package_id: string
 }
 export interface PluginSource {
   active: GitMode
@@ -335,6 +343,7 @@ export interface MarketplaceCategory {
   label: string
 }
 export interface MarketplaceSource {
+  local_market?: boolean
   id: string
   name: string
   kind: 'github' | 'url'
@@ -368,23 +377,23 @@ export interface MarketplacePlugin {
   name: string
   summary: string
   author: MarketplaceAuthor
-  repo: string
-  commit: string
-  ref: string
-  subdir: string
+  package_id: string
+  publisher: string
+  artifact: { url: string; sha256: string }
+  conflict: boolean
   homepage: string
   category: string
   tags: string[]
   icon: string
   license: string
-  verified: boolean
   version: string
   requires_sakubot: string
-  page_mode: 'source' | 'prebuilt' | 'none'
+  page_mode: MarketplaceWeb['build']
+  web: MarketplaceWeb
+  revision: number
+  installed_revision: number
   dependencies: string[]
-  latest_commit: string
   updated_at: string
-  stars: number
   source_id: string
   source_name: string
   submit_pr_url: string
@@ -393,16 +402,6 @@ export interface MarketplacePlugin {
   compatibility_reason: string
   installed: boolean
   installed_version: string
-  installed_builtin: boolean
-  installed_preinstalled: boolean
-  installed_loaded: boolean
-  installed_state: string
-  installed_has_git: boolean
-  installed_commit: string
-  installed_repo_matches: boolean
-  installed_marketplace_bound: boolean
-  installed_marketplace_source_id: string
-  installed_marketplace_source_name: string
   update_available: boolean
 }
 export interface MarketplaceSnapshot {

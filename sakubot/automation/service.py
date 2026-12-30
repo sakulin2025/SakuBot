@@ -121,7 +121,7 @@ class Scripts:
             wake.validate(value)
             value['script_id'] = ''
             value['params'] = {}
-        if not isinstance(value.get('source'),str) or not re.fullmatch(r'[A-Za-z0-9_.*:-]{1,512}',value['source']):
+        if not isinstance(value.get('source'),str) or not re.fullmatch(r'[A-Za-z0-9_@.*:-]{1,512}',value['source']):
             raise ValueError('来源 ID 无效')
         source = self.sources.resolve(value['source'])
         value.setdefault('name', ((script['name'] if script else '唤醒主智能体') + ' · ' + (source['name'] if source else value['source']))[:100])

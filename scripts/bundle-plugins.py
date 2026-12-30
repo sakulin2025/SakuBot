@@ -1,37 +1,41 @@
-"""Export only committed plugin files from BuildKit Git sources."""
+"""Install selected immutable marketplace artifacts into the offline image layer."""
+import asyncio
 import json
-import subprocess
+import shutil
 import sys
-import tarfile
+import tempfile
 from pathlib import Path
 
+from sakubot.marketplace_package import distribution_metadata, stage_release
+from sakubot.plugin_git import validate_package
+from sakubot.plugin_marketplace import default_source, parse_index_payload
 
-def export(root, output, base, names):
+
+async def export(root, output, names):
+    local = (root / 'index.json').is_file()
+    index = root / ('index.json' if local else 'remote-index.json')
+    catalog = parse_index_payload(json.loads(index.read_bytes()), default_source())
+    releases = {item['package_id']: item for item in catalog['plugins']}
     output.mkdir(parents=True, exist_ok=True)
     sources = {}
     for name in names:
-        repo = 'sbp-' + name
-        directory = root / repo
-        git = ['git', '-c', 'safe.directory=' + str(directory), '-C', str(directory)]
-        commit = subprocess.check_output([*git, 'rev-parse', '--verify', 'HEAD^{commit}'], text=True).strip()
-        target = output / name
-        target.mkdir()
-        with subprocess.Popen([*git, 'archive', '--format=tar', commit], stdout=subprocess.PIPE) as process:
-            with tarfile.open(fileobj=process.stdout, mode='r|') as archive:
-                for entry in archive:
-                    if not entry.isdir() and not entry.isfile():
-                        raise ValueError(f'{name}: unexpected entry {entry.name}')
-                    archive.extract(entry, target, filter='data')
-            process.stdout.read()
-            if process.wait():
-                raise RuntimeError(f'git archive failed: {name}')
-        if not (target / '__init__.py').is_file() or json.loads((target / 'plugin.json').read_text())['name'] != name:
-            raise ValueError(f'Invalid plugin package: {name}')
-        sources[name] = {'url': base.rstrip('/') + '/' + repo + '.git', 'commit': commit,
-                         'ref': 'main', 'ref_kind': 'branch', 'subdir': ''}
-        print(name, commit)
+        key = name + '@sakulin2025'
+        if key not in releases:
+            raise ValueError(f'Missing compiled marketplace release: {key}')
+        item = releases[key]
+        artifact = item['artifact']
+        metadata = distribution_metadata(item)
+        release = {'url': artifact['url'], 'ref': item['version'], 'commit': artifact['sha256'],
+                   'local_market': local, 'marketplace': metadata}
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            await stage_release(stage, release, name, local_directory=root)
+            validate_package(stage / 'repo', expected_name=name)
+            shutil.copytree(stage / 'repo', output / key)
+        sources[key] = {**metadata, 'sha256': artifact['sha256']}
+        print(key, item['version'], 'r' + str(item['revision']))
     (output / 'sources.json').write_text(json.dumps(sources, indent=2))
 
 
 if __name__ == '__main__':
-    export(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:])
+    asyncio.run(export(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]))

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+from ..components import PLUGIN_ID
 import time
 import uuid
 from pathlib import Path
@@ -138,8 +139,8 @@ class Repository:
         params = schema(data.get('parameters', old.get('parameters', {'type':'object','properties':{}}) if old else {'type':'object','properties':{}}))
         sources = data.get('event_sources', old.get('event_sources', list(dict.fromkeys(row['source'] for row in self.list('bindings') if row.get('script_id')==key))) if old else [])
         plugins = data.get('tool_plugins', old.get('tool_plugins') if old else None)
-        if (not isinstance(sources, list) or len(sources)>100 or any(not isinstance(v,str) or not re.fullmatch(r'[A-Za-z0-9_.*:-]{1,256}',v) for v in sources)
-                or (plugins is not None and (not isinstance(plugins,list) or any(not isinstance(v,str) or not re.fullmatch(r'[a-zA-Z_]\w*',v) for v in plugins)))):
+        if (not isinstance(sources, list) or len(sources)>100 or any(not isinstance(v,str) or not re.fullmatch(r'[A-Za-z0-9_@.*:-]{1,256}',v) for v in sources)
+                or (plugins is not None and (not isinstance(plugins,list) or any(not isinstance(v,str) or not re.fullmatch(PLUGIN_ID,v) for v in plugins)))):
             raise ValueError('event_sources 或 tool_plugins 格式无效')
         from .script_check import check
         report = check(code)

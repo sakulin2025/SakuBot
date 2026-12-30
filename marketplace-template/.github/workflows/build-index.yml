@@ -1,56 +1,78 @@
-name: Build Marketplace Index
-
+name: Publish marketplace
 on:
   push:
-    branches:
-      - main
-    paths:
-      - 'plugins/**'
-      - 'verified.json'
-      - 'registry.json'
-      - 'scripts/build_index.py'
-      - 'scripts/validate_submission.py'
-  schedule:
-    - cron: '0 4 * * *'
+    branches: [main]
+    paths: ['plugins/**', 'registry.json', 'scripts/**']
   workflow_dispatch:
-
 permissions:
-  contents: write
-
+  contents: read
 concurrency:
-  group: build-marketplace-index
+  group: marketplace-publish
   cancel-in-progress: false
-
 jobs:
   build:
+    outputs:
+      commit: ${{ steps.checkout.outputs.commit }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install packaging
+      - run: sh scripts/prepare-sdk.sh
+      - name: Build changed packages or rebuild on demand
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then args+=(--rebuild); fi
+          python scripts/build_index.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marketplace-releases
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+          ref: main
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
         with:
-          python-version: '3.12'
-
-      - name: Install build dependency
-        run: python3 -m pip install --no-cache-dir packaging
-
-      - name: Aggregate index.json
+          name: marketplace-releases
+          path: dist
+      - name: Publish archives before replacing the catalog
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/build_index.py
-
-      - name: Commit updated index.json
-        shell: bash
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if git diff --quiet -- index.json; then
-            echo "index.json has no changes."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          test "$(git rev-parse HEAD)" = "$BUILT_COMMIT" || { echo "Market changed, rerun on main"; exit 1; }
+          shopt -s nullglob
+          for file in dist/*.zip; do
+            tag=$(basename "$file" .zip)
+            [[ "$tag" =~ ^[a-z0-9-]+[.][a-z][a-z0-9_]*-v[0-9][a-zA-Z0-9.+-]*-r[0-9]+$ ]]
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release download "$tag" --pattern "$tag.zip" --dir "$RUNNER_TEMP"
+              cmp "$file" "$RUNNER_TEMP/$tag.zip"
+            else
+              gh release create "$tag" "$file" --target "$(git rev-parse HEAD)" --title "$tag" --notes "$tag" --latest=false
+            fi
+          done
+          cp dist/index.json index.json
           git add index.json
-          git commit -m "chore(index): update marketplace index [skip ci]"
-          git push
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh marketplace catalog [skip ci]'
+          git push origin HEAD:main

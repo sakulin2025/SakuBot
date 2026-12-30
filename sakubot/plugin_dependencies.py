@@ -248,9 +248,9 @@ async def restore(root, store, bundled):
 
 if __name__ == '__main__':
     # BuildKit supplies only committed plugin trees. Use the runtime parser and resolver.
-    bundles, output, lock = map(Path, sys.argv[1:])
+    bundles, output, lock, *wheel_dirs = map(Path, sys.argv[1:])
     base = installed()
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / 'prefix'
-        resolve(target, collect(bundles), base, [], online=True, lock=lock)
+        resolve(target, collect(bundles), base, wheel_dirs, online=True, lock=lock)
         shutil.copytree(target / 'wheels', output)

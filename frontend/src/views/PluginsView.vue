@@ -245,8 +245,8 @@ async function removePlugin() {
             class="plugin-action"
             icon="git"
             :disabled="busy"
-            title="Git 来源与更新"
-            aria-label="Git 来源与更新"
+            title="插件来源与更新"
+            aria-label="插件来源与更新"
             @click="gitSourcePlugin = plugin"
           />
           <SButton

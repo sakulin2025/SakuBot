@@ -1,21 +1,9 @@
-name: Validate Plugin Submission
-
+name: Validate plugin source
 on:
   pull_request:
-    paths:
-      - 'plugins/**'
-      - 'verified.json'
-      - 'registry.json'
-      - 'scripts/**'
-      - '.github/workflows/validate-pr.yml'
-
+    paths: ['plugins/**']
 permissions:
   contents: read
-
-concurrency:
-  group: validate-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   validate:
     runs-on: ubuntu-24.04
@@ -24,44 +12,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-
-      - name: Install validation dependency
-        run: python3 -m pip install --no-cache-dir packaging
-
-      - name: Detect changed plugin submissions
-        id: changed
-        shell: bash
+          python-version: '3.13'
+      - run: python -m pip install packaging
+      - name: Check ownership, source and version against base
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          ACTOR: ${{ github.event.pull_request.user.login }}
         run: |
-          mapfile -t plugin_files < <(git diff --name-only --diff-filter=ACM "$BASE_SHA" "$HEAD_SHA" -- 'plugins/*.json')
-          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- 'verified.json' | grep -q .; then
-            echo "verified_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "verified_changed=false" >> "$GITHUB_OUTPUT"
-          fi
-          printf '%s\n' "${plugin_files[@]}" > /tmp/changed-plugins.txt
-          echo "count=${#plugin_files[@]}" >> "$GITHUB_OUTPUT"
-
-      - name: Warn when verified.json is modified in a PR
-        if: steps.changed.outputs.verified_changed == 'true'
-        run: |
-          echo "::notice file=verified.json::verified.json 仅应由仓库维护者审核变更。"
-          echo "> [!WARNING]" >> "$GITHUB_STEP_SUMMARY"
-          echo "> 本 PR 修改了 \`verified.json\`（官方认证插件列表），需由仓库维护者复核。" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Static check across all submissions
-        run: python3 scripts/validate_submission.py --all --skip-remote
-
-      - name: Remote package validation for changed plugins
-        if: steps.changed.outputs.count != '0'
-        shell: bash
-        run: |
-          mapfile -t files < /tmp/changed-plugins.txt
-          python3 scripts/validate_submission.py --files "${files[@]}"
+          mkdir "$RUNNER_TEMP/checker"
+          for file in build_index.py validate_submission.py sdk.json sdk.Dockerfile prepare-sdk.sh; do
+            git show "$BASE:scripts/$file" > "$RUNNER_TEMP/checker/$file"
+          done
+          sh "$RUNNER_TEMP/checker/prepare-sdk.sh"
+          python "$RUNNER_TEMP/checker/build_index.py" --base "$BASE" --actor "$ACTOR"

@@ -102,7 +102,7 @@ class Runtime:
         try:
             from . import plugin_dependencies, preinstalled
             preinstalled.bootstrap(self.config, self.store)
-            await plugin_dependencies.restore(self.config.root, self.store, preinstalled.IDS)
+            await plugin_dependencies.restore(self.config.root, self.store, preinstalled.bundle_ids())
             self.registry.tool_sources[self.mcp.id] = "MCP"
             await self.registry.load(self)
             from .tts_voices import catalog

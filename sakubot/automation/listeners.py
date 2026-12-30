@@ -76,7 +76,7 @@ class Listeners:
         if action not in ('create','update'):raise ValueError('操作无效')
         for key in ('name','source','source_params','prompt','once','enabled','block_scripts','send_result_to_source'):
             if key in args:row[key]=args[key]
-        if not re.fullmatch(r'[A-Za-z0-9_.*:-]{1,512}',row['source']):raise ValueError('事件ID无效')
+        if not re.fullmatch(r'[A-Za-z0-9_@.*:-]{1,512}',row['source']):raise ValueError('事件ID无效')
         wake.validate(row)
         if len(str(row['source_params']))>50000:raise ValueError('订阅参数过大')
         source=self.service.sources.resolve(row['source'])

@@ -666,7 +666,7 @@ onUnmounted(() => { mounted = false; clearInterval(timer) });
           <label>来源 ID</label
           ><SInput
             v-model="binding.source"
-            placeholder="例如 mattermost.slash.*"
+            placeholder="例如 mattermost@sakulin2025.slash.*"
             required
             @change="loadOptions"
           />

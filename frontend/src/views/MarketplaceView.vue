@@ -58,7 +58,7 @@ const filtered = computed(() => {
     if (statusFilter.value === 'compatible' && !item.compatible) return false
     if (!keyword) return true
     const haystack = [
-      item.id,
+      item.package_id,
       item.name,
       item.summary,
       item.author.name,
@@ -74,9 +74,9 @@ const filtered = computed(() => {
 function syncSelectedDetail() {
   if (!detailPlugin.value || !snapshot.value) return
   const updated = snapshot.value.items.find(
-    (item) => item.id === detailPlugin.value!.id && item.source_id === detailPlugin.value!.source_id,
+    (item) => item.package_id === detailPlugin.value!.package_id && item.source_id === detailPlugin.value!.source_id,
   )
-  if (updated) detailPlugin.value = updated
+  detailPlugin.value = updated ?? null
 }
 
 async function load(force = false, sourceId = '') {
@@ -133,7 +133,7 @@ async function installPlugin(payload: { plugin: MarketplacePlugin; enable: boole
       method: 'POST',
       body: {
         source_id: payload.plugin.source_id,
-        plugin_id: payload.plugin.id,
+        package_id: payload.plugin.package_id,
         enable: payload.enable,
         use_mirror: payload.useMirror,
       },
@@ -157,7 +157,7 @@ async function installPlugin(payload: { plugin: MarketplacePlugin; enable: boole
 function openGitUpdate(pluginId: string) {
   const local = store.plugins.find((item) => item.name === pluginId)
   if (!local?.source) {
-    store.toast('该插件未绑定 Git 来源', true)
+    store.toast('该插件未绑定更新来源', true)
     return
   }
   detailPlugin.value = null
@@ -167,12 +167,8 @@ function openGitUpdate(pluginId: string) {
 function cardStatus(item: MarketplacePlugin): { status: string; label: string } {
   if (!item.compatible) return { status: 'error', label: '不兼容' }
   if (item.update_available) return { status: 'warning', label: '可更新' }
-  if (item.installed) {
-    if (item.installed_state === 'enabled') return { status: 'enabled', label: '已启用' }
-    if (item.installed_state === 'pending_configuration') return { status: 'pending_configuration', label: '待配置' }
-    if (item.installed_state === 'unavailable') return { status: 'unavailable', label: '不可用' }
-    return { status: 'disabled', label: '已安装' }
-  }
+  if (item.installed) return { status: 'done', label: '已安装' }
+  if (item.conflict) return { status: 'warning', label: '该 ID 已由其他来源安装' }
   return { status: 'neutral', label: categoryMap.value[item.category] || item.category }
 }
 
@@ -254,28 +250,21 @@ watch(
       <SButton size="small" icon="refresh" @click="load(true)">重试</SButton>
     </div>
     <div v-else-if="filtered.length" class="plugin-grid">
-      <section v-for="item in filtered" :key="item.source_id + ':' + item.id" class="plugin-card mkt-card">
+      <section v-for="item in filtered" :key="item.source_id + ':' + item.package_id" class="plugin-card mkt-card">
         <div class="plugin-card-top mkt-card-top">
           <span class="plugin-icon"><UiIcon :name="item.icon || 'plugins'" :size="26" /></span>
           <div class="mkt-card-badges">
-            <UiBadge v-if="item.verified" status="done" label="官方" :dot="false" />
             <UiBadge v-if="item.version" status="neutral" :label="'v' + item.version" :dot="false" />
           </div>
         </div>
 
         <div class="plugin-name-row">
           <h2>{{ item.name }}</h2>
-          <UiBadge v-if="item.installed_preinstalled" status="neutral" label="预装" :dot="false" class="plugin-core-tag" />
         </div>
 
         <div class="mkt-meta-row">
-          <span class="plugin-id mono">{{ item.id }}</span>
-          <span v-if="item.author.name" class="mkt-meta-sep">·</span>
-          <span v-if="item.author.name" class="mkt-meta-author">{{ item.author.name }}</span>
-          <span v-if="item.stars > 0" class="mkt-stars">
-            <UiIcon name="star" :size="12" />
-            {{ item.stars }}
-          </span>
+          <span class="plugin-id mono">{{ item.package_id }}</span>
+          <span v-if="enabledSources.length > 1" class="mkt-meta-author">{{ item.source_name }}</span>
         </div>
 
         <p class="mkt-summary">{{ item.summary || '—' }}</p>
@@ -319,16 +308,16 @@ watch(
               <UiIcon name="external" :size="16" />
             </a>
             <SButton
-              v-if="item.installed && item.installed_has_git"
+              v-if="item.installed"
               class="plugin-action"
               :icon="item.update_available ? 'gitUpdate' : 'git'"
               :disabled="installing"
-              :title="item.update_available ? '检查更新' : 'Git 来源'"
-              :aria-label="item.update_available ? '检查更新' : 'Git 来源'"
-              @click="openGitUpdate(item.id)"
+              :title="item.update_available ? '检查更新' : '更新来源'"
+              :aria-label="item.update_available ? '检查更新' : '更新来源'"
+              @click="openGitUpdate(item.package_id)"
             />
             <SButton
-              v-else-if="!item.installed"
+              v-else-if="!item.installed && !item.conflict"
               class="plugin-action"
               icon="download"
               :disabled="installing || !item.compatible"
@@ -365,8 +354,6 @@ watch(
   <MarketplaceSubmitDialog
     :open="submitOpen"
     :sources="snapshot?.sources || []"
-    :categories="snapshot?.categories || []"
-    :default-repository="snapshot?.default_repository || 'sakulin2025/sakubot-marketplace'"
     @close="submitOpen = false"
   />
 
@@ -452,21 +439,10 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mkt-meta-sep {
-  opacity: 0.5;
-}
 .mkt-meta-author {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.mkt-stars {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: auto;
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
 }
 .mkt-summary {
   margin: 10px 0 0;

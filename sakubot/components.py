@@ -8,6 +8,16 @@ ALIASES = {'pdf': 'office', 'documents': 'office', 'spreadsheets': 'office'}
 RETIRED = frozenset({'affect', 'team', 'subagents', 'virtual_life'})
 
 
+SHORT_ID = r'[a-z][a-z0-9_]{0,40}'
+PUBLISHER_ID = r'[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?'
+PACKAGE_ID = SHORT_ID + '@' + PUBLISHER_ID
+PLUGIN_ID = SHORT_ID + '(?:@' + PUBLISHER_ID + ')?'
+
+
+def short_id(identifier):
+    return identifier.partition('@')[0]
+
+
 def system_ids():
     return [p.name for p in sorted(SYSTEM_ROOT.iterdir()) if p.is_dir() and (p / '__init__.py').is_file()]
 

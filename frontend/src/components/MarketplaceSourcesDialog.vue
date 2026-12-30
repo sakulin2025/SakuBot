@@ -16,6 +16,7 @@ interface EditableSource {
   submit_pr_url: string
   enabled: boolean
   builtin: boolean
+  local_market?: boolean
   status?: MarketplaceSource['status']
   error?: string
 }
@@ -71,6 +72,7 @@ watch(
       enabled: item.enabled,
       builtin: item.builtin,
       status: item.status,
+      local_market: item.local_market,
       error: item.error,
     }))
     rawMirror.value = props.settings.raw_mirror
@@ -182,7 +184,7 @@ function resetOfficial(index: number) {
   if (!current?.builtin) return
   list.value.splice(index, 1, {
     id: 'official',
-    name: '官方插件市场',
+    name: 'SakuBot 插件市场',
     kind: 'github',
     repository: props.defaultRepository,
     branch: 'main',
@@ -240,7 +242,7 @@ function submitAll() {
         <div v-for="(item, index) in list" :key="item.id" class="mkt-source-row">
           <div class="mkt-source-main">
             <div class="mkt-source-title">
-              <strong>{{ item.name }}</strong>
+              <strong>{{ item.name }}{{ item.local_market ? '（本地）' : '' }}</strong>
               <UiBadge v-if="item.builtin" status="neutral" label="默认" :dot="false" />
               <UiBadge :status="statusBadge(item).status" :label="statusBadge(item).label" />
             </div>
@@ -263,8 +265,8 @@ function submitAll() {
               class="plugin-action"
               icon="refresh"
               :disabled="saving"
-              title="恢复默认官方源"
-              aria-label="恢复默认官方源"
+              title="恢复默认源"
+              aria-label="恢复默认源"
               @click="resetOfficial(index)"
             />
             <SButton
@@ -369,7 +371,7 @@ function submitAll() {
             maxlength="500"
           />
         </SFormItem>
-        <SFormItem label="Git 克隆镜像" for="mkt-git-mirror">
+        <SFormItem label="安装包下载镜像" for="mkt-git-mirror">
           <SInput
             id="mkt-git-mirror"
             v-model="gitMirror"

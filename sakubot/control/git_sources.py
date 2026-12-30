@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from .. import plugin_git as git, preinstalled
+from ..marketplace_package import release_key
 from ..plugin_packages import program_path, tree_version
 
 
@@ -19,7 +20,9 @@ def marketplace_binding(record):
 
 def sources(name, record):
     if marketplace_binding(record):
-        return 'marketplace', None, None
+        active = 'dev' if record.get('active') == 'dev' else 'marketplace'
+        dev = location(record) if active == 'dev' else record.get('dev')
+        return active, {'url': '', 'ref': '', 'ref_kind': 'release', 'subdir': ''}, dev
     bundle = preinstalled.repository_manifest().get(name) if name in preinstalled.IDS else None
     if not preinstalled.git_source(bundle):
         return 'custom', None, None
@@ -45,14 +48,14 @@ def describe(name, record, runtime=None):
 
 async def resolve(runtime, name, record, target):
     binding = marketplace_binding(record)
-    if binding:
-        if target:
-            raise ValueError('市场插件已绑定市场源，请先解除市场绑定后再修改仓库或分支')
+    if binding and (target == {'mode': 'official'} or (not target and record.get('active') != 'dev')):
         marketplace = getattr(runtime, 'marketplace', None)
         if marketplace is None:
             raise ValueError('插件市场服务不可用')
+        if binding['package_id'] != name:
+            raise ValueError('市场来源与已安装插件身份不一致')
         resolved = await marketplace.resolve_plugin_update(binding, refresh=True)
-        return 'marketplace', location(resolved), resolved['marketplace']
+        return 'marketplace', {**location(resolved), 'commit': resolved['commit'], 'local_market': resolved.get('local_market', False)}, resolved['marketplace']
 
     active, official, dev = sources(name, record)
     mode = target.get('mode', active)
@@ -139,13 +142,26 @@ def fingerprint(root, name):
 
 async def preview(runtime, name, record, target):
     mode, dest, mkt_meta = await resolve(runtime, name, record, target)
-    commit = dest['ref'] if mode == 'marketplace' else await git.remote_commit(dest)
+    commit = dest['commit'] if mode == 'marketplace' else await git.remote_commit(dest)
     root = runtime.config.root
     inspect_pkg = bool(target) or (
         mode == 'marketplace'
         and (dest['url'] != record.get('url') or dest['subdir'] != record.get('subdir', ''))
     )
-    relation, ahead, behind = await compare(root, record, dest, commit, name, inspect_pkg)
+    if mode == 'marketplace':
+        ahead = behind = None
+        previous = record['marketplace'].get('version')
+        if record.get('active') == 'dev' or not previous:
+            relation = 'unknown'
+        else:
+            old, new = release_key(record['marketplace']), release_key(mkt_meta)
+            if old == new and record.get('ref_kind') == 'release' and record.get('commit') not in ('', commit):
+                raise ValueError('市场同版本同修订安装包摘要已变化，拒绝覆盖')
+            relation = 'same' if old == new else ('ahead' if new > old else 'behind')
+    else:
+        # A distribution archive has no Git ancestry. Never fetch its URL as a repository.
+        previous = {} if record.get('ref_kind') == 'release' else record
+        relation, ahead, behind = await compare(root, previous, dest, commit, name, inspect_pkg)
     digest = fingerprint(root, name)
     modified = digest != record.get('program_hash')
     warnings = []
@@ -153,11 +169,13 @@ async def preview(runtime, name, record, target):
         warnings.append({'behind': '目标落后，将回退版本', 'diverged': '提交历史已分叉，将覆盖当前版本',
                          'unrelated': '没有共同历史，将替换为其他实现',
                          'unknown': '无法验证提交关系'}[relation])
+    if mode == 'marketplace' and relation == 'unknown':
+        warnings[-1] = '将使用市场发行包替换当前程序，无法比较原版本'
     if modified:
         warnings.append('本地程序已修改，更新将覆盖本地改动')
     if dest['subdir'] != record.get('subdir', '') and relation == 'same':
         warnings.append('同一提交的插件子目录发生变化，将替换程序')
-    snapshot = [name, record, mode, dest, commit, digest, relation, warnings]
+    snapshot = [name, record, mode, dest, commit, digest, relation, warnings, mkt_meta]
     token = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     return mode, dest, digest, dict(remote_commit=commit, relation=relation, ahead=ahead, behind=behind,
         update_available=relation == 'ahead', local_modified=modified, warnings=warnings,

@@ -13,7 +13,7 @@ from .restart import Restart
 from .startup_wake import StartupWake
 
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
-           'plugin.git_install','plugin.git_update','plugin.reinstall',
+           'plugin.marketplace_install','plugin.git_install','plugin.git_update','plugin.reinstall',
            'plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev',
            'plugin.git_unbind_marketplace','config.patch','system.restart'}
 
@@ -90,7 +90,8 @@ class Control:
     def validate(action, payload):
         from ..plugin import object_schema
         boolean={'type':'boolean'}
-        base={'id':{'type':'string','pattern':'^[a-z][a-z0-9_]{0,40}$'}, 'force':boolean}
+        from ..components import PLUGIN_ID, PACKAGE_ID
+        base={'id':{'type':'string','pattern':'^' + PLUGIN_ID + '$'}, 'force':boolean}
         target={'mode':{'enum':['custom','official','dev']}, 'url':{'type':'string','minLength':1,'maxLength':2000},
                 'ref':{'type':'string','maxLength':200},'subdir':{'type':'string','maxLength':300}}
         update={**base,'confirm':boolean,'check_token':{'type':'string','pattern':'^[0-9a-f]{64}$'}}
@@ -104,17 +105,13 @@ class Control:
                                    'ref':{'type':'string','maxLength':200},
                                    'subdir':{'type':'string','maxLength':300},
                                    'enable':boolean,
-                                   'marketplace':{
-                                       'type':'object',
-                                       'properties':{
-                                           'source_id':{'type':'string','pattern':'^[a-z][a-z0-9_-]{0,39}$'},
-                                           'source_name':{'type':'string','minLength':1,'maxLength':60},
-                                           'plugin_id':{'type':'string','pattern':'^[a-z][a-z0-9_]{0,40}$'},
-                                           'use_mirror':boolean,
-                                       },
-                                       'required':['source_id','plugin_id'],
-                                       'additionalProperties':False,
-                                   }},('url',)),
+                                   },('url',)),
+            'plugin.marketplace_install':({
+                'source_id':{'type':'string','pattern':'^[a-z][a-z0-9_-]{0,39}$'},
+                'package_id':{'type':'string','pattern':'^' + PACKAGE_ID + '$'},
+                'plugin_id':base['id'],'sha256':{'type':'string','pattern':'^[a-f0-9]{64}$'},
+                'use_mirror':boolean,'enable':boolean,
+            },('source_id','package_id','plugin_id','sha256')),
             'plugin.reinstall':({'id':base['id']},('id',)),
             'plugin.git_update':(update,('id','check_token')),
             'plugin.git_switch':({**update,**target},('id','mode','check_token')),
@@ -163,8 +160,9 @@ class Control:
         if action == 'plugin.import': return await self.plugins.import_archive(p['path'],p.get('include_data',False))
         if action == 'plugin.git_install':
             return await self.plugins.install_git(p['url'], p.get('ref',''), p.get('subdir',''),
-                                                  enable=p.get('enable',False), operation_id=op['id'],
-                                                  marketplace=p.get('marketplace'))
+                                                  enable=p.get('enable',False), operation_id=op['id'])
+        if action == 'plugin.marketplace_install':
+            return await self.plugins.install_git('', marketplace=p, enable=p.get('enable',False), operation_id=op['id'])
         if action == 'plugin.reinstall':
             return await self.plugins.install_git('', operation_id=op['id'], reinstall_id=p['id'])
         if action == 'plugin.git_unbind_marketplace':

@@ -10,7 +10,7 @@ from sakubot.store import encode
 
 
 _CHANGE_PREFIX = 'changed.'
-_STATE_ID = re.compile(r'[a-z][a-z0-9_]*\.[A-Za-z0-9_:-]+')
+_STATE_ID = re.compile(r'[a-z][a-z0-9_@-]*\.[A-Za-z0-9_:-]+')
 
 
 def _valid_identifier(identifier):

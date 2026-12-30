@@ -96,7 +96,7 @@
           "ha_control"
         ],
         "sources": [
-          "ha_control.entity_state_changed.*"
+          "ha_control@sakulin2025.entity_state_changed.*"
         ],
         "offset": 0,
         "limit": 10000

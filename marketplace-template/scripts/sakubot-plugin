@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Prepare a source snapshot and open a marketplace PR using authenticated gh."""
+import argparse
+import json
+import shutil
+import subprocess
+import tempfile
+import uuid
+from pathlib import Path
+
+from validate_submission import ID_RE, RESERVED_IDS, inspect_package
+from packaging.version import Version
+
+
+def run(*command, cwd=None):
+    return subprocess.check_output(command, cwd=cwd, text=True).strip()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=['init', 'validate', 'publish'])
+    parser.add_argument('path', type=Path, help='插件目录')
+    parser.add_argument('--market', default='sakulin2025/sakubot-marketplace')
+    args = parser.parse_args()
+    directory = args.path.resolve()
+    if args.action == 'init':
+        name = directory.name
+        if not ID_RE.fullmatch(name) or name in RESERVED_IDS:
+            parser.error('目录名须为可用的插件短 ID')
+        directory.mkdir(parents=True, exist_ok=False)
+        (directory / 'plugin.json').write_text(json.dumps(
+            {'name': name, 'label': name, 'version': '1.0.0'}, indent=2) + '\n')
+        (directory / '__init__.py').write_text(
+            f'from sakubot.plugin import Plugin\n\n\nclass Extension(Plugin):\n    name = {name!r}\n')
+        return
+    publishing = args.action == 'publish'
+    owner = run('gh', 'api', 'user', '--jq', '.login').lower() if publishing else 'local'
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / 'snapshot'
+        if publishing:
+            if Path(run('git', 'rev-parse', '--show-toplevel', cwd=directory)).resolve() != directory:
+                parser.error('请从插件独立 Git 仓库的根目录发布')
+            if run('git', 'status', '--porcelain', cwd=directory):
+                parser.error('请先提交本地更改')
+            archive = Path(tmp) / 'source.tar'
+            run('git', 'archive', '--output', str(archive), 'HEAD', cwd=directory)
+            import tarfile
+            with tarfile.open(archive) as tar:
+                if any(not (entry.isfile() or entry.isdir()) for entry in tar):
+                    parser.error('插件中存在非常规文件')
+                tar.extractall(source, filter='data')
+        else:
+            shutil.copytree(directory, source, symlinks=True, ignore=shutil.ignore_patterns(
+                '.git', '.venv', '__pycache__', 'node_modules', '.DS_Store'))
+        name = json.loads((source / 'plugin.json').read_text())['name']
+        meta = inspect_package(source, owner, name)
+        version = Version(meta['version'])
+        print(f'{name}@{owner} {version}')
+        if not publishing:
+            return
+        market = Path(tmp) / 'market'
+        run('gh', 'repo', 'clone', args.market, str(market), '--', '--depth=1', '--branch=main')
+        dest = market / 'plugins' / owner / name
+        if dest.parent.is_symlink() or dest.is_symlink():
+            parser.error('市场目录无效')
+        if dest.exists():
+            if Version(json.loads((dest / 'plugin.json').read_text())['version']) >= version:
+                parser.error('发布版本必须高于当前版本')
+            shutil.rmtree(dest)
+        shutil.copytree(source, dest)
+        branch = f'plugin/{name}-{uuid.uuid4().hex[:10]}'
+        run('git', 'switch', '-c', branch, cwd=market)
+        run('git', 'add', '-f', '--', str(dest), cwd=market)
+        title = f'{name}@{owner} v{version}'
+        run('git', 'commit', '-m', title, cwd=market)
+        remote = 'origin'
+        if args.market.split('/')[0].lower() != owner:
+            run('gh', 'repo', 'fork', args.market, '--clone=false', '--remote=false', cwd=market)
+            remote = f'https://github.com/{owner}/{args.market.split("/")[-1]}.git'
+        run('git', '-c', 'credential.https://github.com.helper=!gh auth git-credential',
+            'push', remote, branch, cwd=market)
+        print(run('gh', 'pr', 'create', '--repo', args.market, '--base', 'main', '--head',
+                  f'{owner}:{branch}', '--title', title, '--body', title, cwd=market))
+
+
+if __name__ == '__main__':
+    main()

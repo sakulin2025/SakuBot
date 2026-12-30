@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from .components import RETIRED
+from .components import RETIRED, PUBLISHER_ID
 from .plugin_packages import IGNORED, MAX_EXPANDED, MAX_FILES, check_requirements, identifier, tree_version
 
 SDK = Path('/app/plugin-sdk')
@@ -23,6 +23,15 @@ BUILD_TIMEOUT = 180
 SCHEMES = {'https', 'http', 'ssh', 'git', 'file'}
 SEMVER = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$')
 HEX_REF = re.compile(r'^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$')
+
+
+def git_identity(name, url):
+    """Only a canonical GitHub repository URL supplies a marketplace publisher."""
+    match = re.fullmatch(r'(?:(?:https|ssh)://(?:git@)?github[.]com/|git@github[.]com:)'
+                         r'([^/]+)/[a-zA-Z0-9_.-]+/?', url, re.IGNORECASE)
+    if match and re.fullmatch(PUBLISHER_ID, match[1].lower()):
+        return name + '@' + match[1].lower()
+    return name
 
 
 def _has_control(value):
@@ -401,11 +410,13 @@ def validate_package(package, *, expected_name=''):
         raise ValueError('plugin.json 必须是对象')
     try:
         name = identifier(metadata.get('name'))
+        if '@' in name:
+            raise ValueError('插件清单只允许短 ID')
     except ValueError:
         raise
     if name in RETIRED:
         raise ValueError('插件功能已移除')
-    if expected_name and name != expected_name:
+    if expected_name and name != expected_name.partition('@')[0]:
         raise ValueError('插件清单的 name 与当前插件不一致，不能更改来源或插件 ID')
     version = metadata.get('version')
     if version not in (None, ''):
@@ -563,6 +574,10 @@ def public_marketplace(record):
         'source_id': source_id,
         'source_name': str(raw.get('source_name') or source_id).strip(),
         'plugin_id': plugin_id,
+        'package_id': str(raw.get('package_id') or ''),
+        'version': str(raw.get('version') or ''),
+        'revision': raw.get('revision', 0),
+        'web': raw.get('web', {}),
         'use_mirror': bool(raw.get('use_mirror')),
     }
 
@@ -588,6 +603,8 @@ def public_source(record):
 def page_rebuild_required(record, current_sdk=None):
     page = record.get('page') if isinstance(record, dict) else None
     if not isinstance(page, dict) or page.get('mode') != 'source':
+        return False
+    if (record.get('marketplace') or {}).get('package_id') and record.get('active') != 'dev':
         return False
     current = sdk_version() if current_sdk is None else current_sdk
     return page.get('sdk_version', '') != current

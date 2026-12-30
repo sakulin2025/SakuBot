@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+from .components import PLUGIN_ID, short_id
 import shutil
 import stat
 import tempfile
@@ -24,7 +25,7 @@ IGNORED = {'__pycache__', '.git', '.venv', 'node_modules', '.DS_Store', '.env'}
 
 
 def identifier(value):
-    if not isinstance(value, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,40}', value) or builtin(value) or value in ALIASES:
+    if not isinstance(value, str) or not re.fullmatch(PLUGIN_ID, value) or builtin(value) or value in ALIASES:
         raise ValueError('第三方插件 ID 无效或与系统能力重名')
     return value
 
@@ -108,7 +109,7 @@ def export_package(config, store, name, include_data=False):
                 if metadata.is_file():
                     archive.write(metadata, 'plugin/plugin.json')
                 else:
-                    archive.writestr('plugin/plugin.json', json.dumps({'name': name, 'label': name}))
+                    archive.writestr('plugin/plugin.json', json.dumps({'name': short_id(name), 'label': name}))
             if include_data:
                 folder = config.root / 'plugin_data' / name
                 if folder.is_dir() and not folder.is_symlink():
@@ -206,10 +207,10 @@ def staged_import(config, store, content, include_data=False):
             except (SyntaxError, UnicodeError):
                 raise ValueError('插件入口不是有效 Python 文件') from None
             manifest = program / 'plugin.json'
-            metadata = json.loads(manifest.read_text()) if manifest.is_file() else {'name': name, 'label': name}
-            if not isinstance(metadata, dict) or metadata.get('name', name) != name:
+            metadata = json.loads(manifest.read_text()) if manifest.is_file() else {'name': short_id(name), 'label': name}
+            if not isinstance(metadata, dict) or metadata.get('name', short_id(name)) != short_id(name):
                 raise ValueError('插件 ID 与清单不一致')
-            manifest.write_text(json.dumps({**metadata, 'name': name}, ensure_ascii=False, indent=2))
+            manifest.write_text(json.dumps({**metadata, 'name': short_id(name)}, ensure_ascii=False, indent=2))
             def publish():
                 # Preserve existing state outside data before explicitly replacing any imported state.
                 backup = None

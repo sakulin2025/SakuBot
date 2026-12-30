@@ -16,6 +16,10 @@ memory_search、memory_write、tool_search、tool_load 和 mcp_tools 兼容入�
 
 ## 1. 安装位置与当前实现
 
+市场插件使用 `短ID@小写发布者`。清单与类中的 `name` 保持短 ID，使用 `self.id` 获取实际身份。程序、配置目录分别为 `/data/plugins/qq@dev1` 和 `/data/plugin_data/qq@dev1`。使用 `self.state`、`self.data_dir` 和宿主页面上下文，避免硬编码目录和来源。内置及无发布者的本地插件保留短 ID。
+
+不同发布者的同名插件可以同时安装。普通工具函数名全局唯一，冲突时拒绝后注册的工具。技能和函数保留完整插件归属，脚本授权填写完整运行时 ID。当前工具调用参数保持不变。
+
 部署目录 `~/ContainerService/napcat/data/sakubot` 挂载为容器 `/data`，与 `~/KeepCoding/sakubot` 源码分离。下文 `data/` 均指此运行数据目录。外部插件从 `/data/plugins` 读取，支持两种形式：
 
 ```text
@@ -468,6 +472,8 @@ onMounted(async () => { rows.value = await host.api<string[]>('records') })
 
 ### 外部页面构建
 
+市场发布支持 `web.build` 为 `sdk`、`prebuilt` 或 `none`。标准页面由市场编译，自定义技术栈由作者提交 `web/dist`，无页面插件直接打包。WASM 等资源的提交要求见[市场指南](../marketplace-template/CONTRIBUTING.md)。市场安装与镜像预装使用相同的编译后 ZIP。以下本地编译行为适用于 Git 开发和手动构建。
+
 `frontend/build-plugins.mjs` 默认扫描源码 `sakubot/plugins/*/web`；可指定目录，例如 `node frontend/build-plugins.mjs extensions`，不会自动扫描 volume。手动放置或 ZIP 导入的外部插件需自行构建并带上 `web/dist`；Git 安装的仓库可只提供 `web/index.html` 等页面源码，在暂存目录由运行镜像内置的 `/app/plugin-sdk/build-page.mjs` 构建，也可仅提供 `web/dist/index.html` 作为预构建页面（两者都有时从源码重建，标记 `source` 或 `prebuilt`）。服务端构建不执行 `npm install`，也不支持自定义 npm 依赖，只在安装或手动更新操作中于服务端暂存目录构建，不在后台自动重建。手动构建参考以下 Vite 配置，放到 `frontend/vite.external-plugin.config.ts`，仅作为开发示例：
 
 ```ts
@@ -519,7 +525,7 @@ export default defineConfig({
 
 ## 12. 当前边界
 
-已实现的是外部 Python 插件发现与加载、公共插件 API、动态工具与 Agent、预构建及 Git 安装页面构建、即时启停、入口重载、外部插件删除、Git 来源安装/手动检查更新，以及基于 GitHub PR 索引的多源插件市场（详见 [插件市场](plugin-marketplace.md)）。
+已实现的是外部 Python 插件发现与加载、公共插件 API、动态工具与 Agent、预构建及 Git 安装页面构建、即时启停、入口重载、外部插件删除、Git 来源安装/手动检查更新，以及基于源码 PR 和版本化 ZIP 的多源插件市场（详见 [插件市场](plugin-marketplace.md)）。
 
 以下能力尚未实现：
 
@@ -860,10 +866,10 @@ class Extension(Plugin):
 
 ## 使用 Git 开发插件
 
-1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装插件的 `source.official` 只读，`source.dev` 是可选开发源。
+1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装和市场插件通过 `source.marketplace.package_id` 绑定发行包，`source.dev` 是可选开发源。
 2. 使用 `workspace_shell` 在容器的 `/data/workspace/projects/<id>` 克隆或初始化独立仓库。通过文件工具或 Shell 编辑、检查、测试，核对 `git status` 和 `git diff`，按用户授权提交和推送。不要直接修改 `/data/plugins`。部署读取 Git 提交，未提交文件不会随更新生效。
-3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回官方最新版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
-4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。同一提交且本地干净时无需更新，仍可换源或重建页面。
+3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装和市场插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回绑定的市场版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
+4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。市场包按插件版本和构建修订 marketplace.revision 比较，remote_commit 为安装包 SHA-256，版本见 marketplace.version。
 5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。
 6. 变更排队，在本轮结束后执行。用 `system_operations` 查看结果。框架在暂存目录校验同名包、解析依赖并构建页面，失败时恢复原程序和来源。成功后保留启用状态、配置和业务数据，依赖变化时按提示重启。历史版本由 Git 管理，回退可切至明确的提交，无法撤销业务数据迁移或外部操作。
 
@@ -895,7 +901,7 @@ meta={
 
 模板支持已声明变量的属性或常量键访问、条件和 `default/lower/upper/trim/join/length` 过滤器；不支持循环、函数调用、导入或算术表达式。可选的 `sender`、`channel`、`conversation.current` 使用 `{% if ... %}` 保护。模板变量及默认内容由 `/api/wake-prompt` 提供，`POST /api/wake-prompt/preview` 只渲染本地数据，不调用模型或发送消息。
 
-QQ 的 `main_sessions` 为 `{type: "group" | "private", number: "数字号码"}` 列表。每项动态声明为 `qq.group_号码` 或 `qq.private_号码`；配置变化只增删相应对话源，不重载插件。`owner_id` 只用于身份识别及兼容 `owner` 工具目标，主会话匹配不再以主人 QQ 为准。选中的会话不会再次经过外部回应唤醒。
+QQ 的 `main_sessions` 为 `{type: "group" | "private", number: "数字号码"}` 列表。每项动态声明为 `qq@sakulin2025.group_号码` 或 `qq@sakulin2025.private_号码`；配置变化只增删相应对话源，不重载插件。`owner_id` 只用于身份识别及兼容 `owner` 工具目标，主会话匹配不再以主人 QQ 为准。选中的会话不会再次经过外部回应唤醒。
 
 
 ### 主会话路由与安全点插入

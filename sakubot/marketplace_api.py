@@ -44,7 +44,7 @@ def register_marketplace_api(app, authorize, runtime):
             raise HTTPException(422, '请求格式无效')
         return await runtime.marketplace.install(
             data.get('source_id', ''),
-            data.get('plugin_id', ''),
+            data.get('package_id', ''),
             enable=data.get('enable', False),
             use_mirror=data.get('use_mirror', False),
         )

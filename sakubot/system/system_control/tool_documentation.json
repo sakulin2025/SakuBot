@@ -105,12 +105,12 @@
       "git_check": {
         "parameters": {
           "id": "必填，Git 插件 ID",
-          "mode": "目标来源 custom 普通源、official 官方源或 dev 开发源，检查当前来源时省略",
+          "mode": "目标来源 custom 普通源、official 绑定市场或旧官方源或 dev 开发源，检查当前来源时省略",
           "url": "新仓库地址，使用已保存来源时省略",
           "ref": "分支、标签或完整提交，留空解析默认分支",
           "subdir": "插件包相对目录，默认自动识别"
         },
-        "returns": "同步返回 source、target、commit、remote_commit、relation（ahead/same/behind/diverged/unrelated/unknown）、ahead/behind 数量、local_modified、sdk_changed、warnings、check_token。update_available 仅表示目标领先。",
+        "returns": "同步返回 source、target、commit、remote_commit、relation（ahead/same/behind/diverged/unrelated/unknown）、ahead/behind 数量、local_modified、sdk_changed、warnings、check_token。市场版本与修订见 marketplace.version 和 marketplace.revision，remote_commit 为安装包 SHA-256。update_available 仅表示目标领先。",
         "example": {
           "action": "git_check",
           "id": "example_plugin"
@@ -133,7 +133,7 @@
       "git_switch": {
         "parameters": {
           "id": "必填，Git 插件 ID",
-          "mode": "目标来源 custom 普通源、official 官方源或 dev 开发源，检查当前来源时省略",
+          "mode": "目标来源 custom 普通源、official 绑定市场或旧官方源或 dev 开发源，检查当前来源时省略",
           "url": "新仓库地址，使用已保存来源时省略",
           "ref": "分支、标签或完整提交，留空解析默认分支",
           "subdir": "插件包相对目录，默认自动识别",
@@ -141,7 +141,7 @@
           "confirm": "有警告且用户明确确认本次覆盖时才传 true",
           "force": "仅明确允许中断任务时为 true"
         },
-        "returns": "按检查时的目标参数切换并更新，mode 必填。官方源仅传 mode，开发源可用已保存配置或新地址。返回 operation_id。",
+        "returns": "按检查时的目标参数切换并更新，mode 必填。切回市场仅传 mode=official，开发源可用已保存配置或新地址。返回 operation_id。",
         "example": {
           "action": "git_switch",
           "id": "example_plugin",
@@ -175,7 +175,7 @@
       },
       "git_unbind_marketplace": {
         "parameters": {
-          "id": "必填，已绑定插件市场的插件 ID",
+          "id": "仅限旧版 Git 市场绑定。ZIP 发行包请用 git_switch 切换开发源",
           "confirm": "必须为 true，须在用户明确确认解除市场检查绑定并改由仓库直接拉取更新的风险后提供"
         },
         "returns": "解除市场绑定并切换为直接检查仓库分支，返回 operation_id。",

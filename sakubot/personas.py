@@ -2,6 +2,7 @@ import base64
 import binascii
 import hashlib
 import re
+from .components import PLUGIN_ID
 import time
 import uuid
 
@@ -74,7 +75,7 @@ def managed_persona(prompt, visible_plugins=None, visible_mcp=None):
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100000:
         raise ValueError('自管理人格内容无效')
     if visible_plugins is not None and (not isinstance(visible_plugins, list) or not all(
-            isinstance(item, str) and re.fullmatch(r'[a-z][a-z0-9_]{0,40}', item) for item in visible_plugins)):
+            isinstance(item, str) and re.fullmatch(PLUGIN_ID, item) for item in visible_plugins)):
         raise ValueError('插件列表无效')
     if visible_mcp is not None and (not isinstance(visible_mcp, list) or not all(
             isinstance(item, str) and re.fullmatch(r'[A-Za-z0-9_:.-]{1,128}', item) for item in visible_mcp)):
@@ -132,7 +133,7 @@ class Personas:
         else:
             avatar = validate_avatar(avatar)
         if visible_plugins is not None and (not isinstance(visible_plugins, list) or not all(
-                isinstance(item, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,40}", item) for item in visible_plugins)):
+                isinstance(item, str) and re.fullmatch(PLUGIN_ID, item) for item in visible_plugins)):
             raise ValueError("插件列表无效")
         identifier = identifier or uuid.uuid4().hex[:12]
         now = time.time()

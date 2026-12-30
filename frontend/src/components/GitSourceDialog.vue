@@ -20,7 +20,7 @@ const labels: Record<GitMode, string> = {
 }
 const relations = {
   ahead: '目标领先',
-  same: '提交相同',
+  same: '版本相同',
   behind: '目标落后',
   diverged: '已分叉',
   unrelated: '无共同历史',
@@ -48,8 +48,11 @@ const canUpdate = computed(
 )
 let generation = 0
 
+function releaseLabel(item?: PluginSource['marketplace']) {
+  return (item?.version || '未知') + (item?.revision ? ' · r' + item.revision : '')
+}
+
 function edit() {
-  if (isMarketplace.value) return
   generation++
   checking.value = false
   const item = target.value?.url
@@ -133,7 +136,7 @@ async function submit(
         op.result?.dependencies_changed
           ? '已更新，依赖声明已变化，建议重启系统'
           : op.result?.commit
-            ? '已更新到 ' + op.result.commit.slice(0, 8)
+            ? '已更新到 ' + (source.value.active === 'marketplace' ? releaseLabel(source.value.marketplace) : op.result.commit.slice(0, 8))
             : 'Git 来源已保存',
       )
     }
@@ -163,7 +166,7 @@ onMounted(() => inspect())
 </script>
 
 <template>
-  <UiModal open :title="'Git 来源 · ' + name" @close="!updating && emit('close')">
+  <UiModal open :title="'插件来源 · ' + name" @close="!updating && emit('close')">
     <div class="git-details">
       <div class="git-detail-row">
         <span>当前来源</span>
@@ -173,42 +176,42 @@ onMounted(() => inspect())
         <span>市场源</span>
         <span>
           {{ source.marketplace.source_name }}
-          <code class="git-sub-code">({{ source.marketplace.source_id }})</code>
+          <code class="git-sub-code">({{ source.marketplace.package_id || source.marketplace.source_id }})</code>
         </span>
       </div>
-      <div class="git-detail-row">
-        <span>仓库</span>
-        <code>{{ source.url }}</code>
+      <div v-if="source.active === 'marketplace'" class="git-detail-row">
+        <span>当前版本</span>
+        <code>{{ releaseLabel(source.marketplace) }}</code>
       </div>
-      <div class="git-detail-row">
-        <span>{{ source.ref_kind === 'tag' ? '标签' : source.ref_kind === 'commit' ? '提交' : '分支' }}</span>
-        <code>{{ source.ref }}</code>
-      </div>
-      <div v-if="source.subdir" class="git-detail-row">
-        <span>子目录</span>
-        <code>{{ source.subdir }}</code>
-      </div>
-      <div class="git-detail-row">
-        <span>当前提交</span>
-        <code>{{ source.commit || '未知' }}</code>
-      </div>
+      <template v-else>
+        <div class="git-detail-row"><span>仓库</span><code>{{ source.url }}</code></div>
+        <div class="git-detail-row">
+          <span>{{ source.ref_kind === 'tag' ? '标签' : source.ref_kind === 'commit' ? '提交' : '分支' }}</span>
+          <code>{{ source.ref }}</code>
+        </div>
+        <div v-if="source.subdir" class="git-detail-row"><span>子目录</span><code>{{ source.subdir }}</code></div>
+        <div class="git-detail-row"><span>当前提交</span><code>{{ source.commit || '未知' }}</code></div>
+      </template>
       <div class="git-detail-row">
         <span>更新时间</span>
         {{ formatDate(source.updated_at) }}
       </div>
       <div class="git-detail-row">
         <span>页面</span>
-        {{ source.page?.mode === 'source' ? '源码构建' : source.page?.mode === 'prebuilt' ? '预构建' : '无' }}
+        <span v-if="source.active === 'marketplace' && source.marketplace?.web?.build === 'sdk'">
+          市场构建 · SDK {{ source.marketplace.web.sdk_version }}
+        </span>
+        <span v-else>{{ source.page?.mode === 'source' ? '本地构建' : source.page?.mode === 'prebuilt' ? '预构建' : '无' }}</span>
       </div>
       <template v-if="!editing">
         <template v-for="mode in ['official', 'dev'] as const" :key="mode">
-          <div v-if="mode !== source.active && source[mode]" class="git-detail-row">
+          <div v-if="mode !== source.active && source[mode]?.url" class="git-detail-row">
             <span>{{ labels[mode] }}</span>
             <code>{{ source[mode]?.url }} · {{ source[mode]?.ref }} {{ source[mode]?.subdir }}</code>
           </div>
         </template>
         <div class="git-check-head">
-          <template v-if="isMarketplace">
+          <template v-if="isMarketplace && !source.marketplace?.package_id">
             <SButton variant="danger" :disabled="busy" @click="openUnbind">解除市场绑定</SButton>
           </template>
           <template v-else>
@@ -216,7 +219,7 @@ onMounted(() => inspect())
               {{ !source.official ? '更换仓库或分支' : source.dev ? '编辑开发源' : '添加开发源' }}
             </SButton>
             <SButton v-if="source.active === 'dev'" :disabled="updating" @click="inspect({ mode: 'official' })">
-              切回官方源
+              {{ isMarketplace ? '切回市场版本' : '切回官方源' }}
             </SButton>
             <template v-else-if="source.dev">
               <SButton :disabled="updating" @click="inspect({ mode: 'dev' })">切至开发源</SButton>
@@ -252,13 +255,13 @@ onMounted(() => inspect())
           <span>检查来源</span>
           <span>插件市场 · {{ check.marketplace.source_name }}</span>
         </div>
-        <div v-if="target" class="git-detail-row">
+        <div v-if="target && !check.marketplace" class="git-detail-row">
           <span>{{ labels[check.target.mode] }}</span>
           <code>{{ check.target.url }} · {{ check.target.ref }} {{ check.target.subdir }}</code>
         </div>
         <div class="git-detail-row">
-          <span>目标提交</span>
-          <code>{{ check.remote_commit }}</code>
+          <span>{{ check.marketplace ? '目标版本' : '目标提交' }}</span>
+          <code>{{ check.marketplace ? releaseLabel(check.marketplace) : check.remote_commit }}</code>
         </div>
         <div v-if="check.ahead !== null" class="git-detail-row">
           <span>目标差异</span>
@@ -280,7 +283,7 @@ onMounted(() => inspect())
       <SButton v-if="editing || target" :disabled="busy" @click="inspect()">取消切换</SButton>
       <template v-if="editing">
         <SButton
-          v-if="source.active === 'official'"
+          v-if="source.active === 'official' || source.active === 'marketplace'"
           :disabled="busy || !draft.url.trim()"
           @click="submit('set-dev', { ...draft })"
         >
@@ -328,7 +331,7 @@ onMounted(() => inspect())
     </template>
     <p v-else-if="prompt === 'remove'">{{ source.dev?.url }} · {{ source.dev?.ref }}</p>
     <template v-else-if="check">
-      <code>{{ check.commit.slice(0, 8) || '未知' }} → {{ check.remote_commit.slice(0, 8) }}</code>
+      <code>{{ source.active === 'marketplace' ? releaseLabel(source.marketplace) : check.commit.slice(0, 8) }} → {{ check.marketplace ? releaseLabel(check.marketplace) : check.remote_commit.slice(0, 8) }}</code>
       <p v-for="line in check.warnings" :key="line" role="alert">{{ line }}</p>
     </template>
     <template #footer>

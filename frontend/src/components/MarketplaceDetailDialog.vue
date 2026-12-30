@@ -22,14 +22,14 @@ const useMirror = ref(false)
 
 watch(
   () => props.plugin,
-  (item) => {
+  () => {
     enableAfter.value = false
-    useMirror.value = Boolean(item?.mirror_repo)
+    useMirror.value = false
   },
 )
 
 function pageModeLabel(mode: MarketplacePlugin['page_mode']) {
-  return mode === 'source' ? '源码构建' : mode === 'prebuilt' ? '预构建' : '无'
+  return mode === 'sdk' ? '市场构建' : mode === 'prebuilt' ? '作者预构建' : '无'
 }
 
 function submitInstall() {
@@ -53,13 +53,12 @@ function submitInstall() {
         <span class="plugin-icon"><UiIcon :name="plugin.icon || 'plugins'" :size="24" /></span>
         <div class="mkt-detail-title">
           <div class="mkt-detail-badges">
-            <UiBadge v-if="plugin.verified" status="done" label="官方认证" :dot="false" />
-            <UiBadge v-if="plugin.installed_marketplace_bound" status="neutral" label="市场托管" :dot="false" />
+            <UiBadge v-if="plugin.conflict" status="warning" label="该 ID 已由其他来源安装" />
             <UiBadge v-if="plugin.update_available" status="warning" label="可更新" />
             <UiBadge v-else-if="plugin.installed" status="enabled" label="已安装" />
             <UiBadge v-if="!plugin.compatible" status="error" label="版本不兼容" />
           </div>
-          <span class="mono mkt-detail-id">{{ plugin.id }}</span>
+          <span class="mono mkt-detail-id">{{ plugin.package_id }}</span>
         </div>
       </div>
 
@@ -73,8 +72,8 @@ function submitInstall() {
         <div v-if="plugin.version || plugin.installed_version" class="mkt-detail-row">
           <span>版本</span>
           <span class="mono">
-            {{ plugin.version || '—' }}
-            <template v-if="plugin.installed_version">（已装 {{ plugin.installed_version }}）</template>
+            {{ plugin.version }} · r{{ plugin.revision }}
+            <template v-if="plugin.installed_version">（已装 {{ plugin.installed_version }}{{ plugin.installed_revision ? ' · r' + plugin.installed_revision : '' }}）</template>
           </span>
         </div>
         <div v-if="plugin.requires_sakubot" class="mkt-detail-row">
@@ -102,25 +101,17 @@ function submitInstall() {
           <span>市场源</span>
           <span>{{ plugin.source_name }}</span>
         </div>
-        <div v-if="plugin.installed_marketplace_bound" class="mkt-detail-row">
-          <span>更新绑定</span>
-          <span>{{ plugin.installed_marketplace_source_name || plugin.installed_marketplace_source_id }}</span>
+        <div class="mkt-detail-row">
+          <span>SHA-256</span>
+          <code class="mono mkt-code">{{ plugin.artifact.sha256 }}</code>
         </div>
         <div class="mkt-detail-row">
-          <span>仓库</span>
-          <code class="mono mkt-code">{{ plugin.repo }}</code>
-        </div>
-        <div v-if="plugin.subdir" class="mkt-detail-row">
-          <span>子目录</span>
-          <code class="mono">{{ plugin.subdir }}</code>
-        </div>
-        <div class="mkt-detail-row">
-          <span>页面</span>
+          <span>页面构建</span>
           <span>{{ pageModeLabel(plugin.page_mode) }}</span>
         </div>
-        <div v-if="plugin.commit || plugin.latest_commit" class="mkt-detail-row">
-          <span>注册提交</span>
-          <code class="mono">{{ (plugin.commit || plugin.latest_commit).slice(0, 12) }}</code>
+        <div v-if="plugin.web.build === 'sdk'" class="mkt-detail-row">
+          <span>构建 SDK</span>
+          <span class="mono">{{ plugin.web.sdk_version }} · {{ plugin.web.sdk_commit?.slice(0, 8) }}</span>
         </div>
         <div v-if="plugin.updated_at" class="mkt-detail-row">
           <span>更新时间</span>
@@ -140,14 +131,14 @@ function submitInstall() {
         </div>
       </div>
 
-      <div v-if="!plugin.installed" class="mkt-install-options">
+      <div v-if="!plugin.installed && !plugin.conflict" class="mkt-install-options">
         <label class="check-label">
           <SCheckbox v-model="enableAfter" :disabled="installing || !plugin.compatible" />
           安装后启用
         </label>
         <label v-if="plugin.mirror_repo" class="check-label">
           <SCheckbox v-model="useMirror" :disabled="installing || !plugin.compatible" />
-          使用 Git 镜像
+          使用下载镜像
         </label>
         <p v-if="!plugin.compatible" class="mkt-error" role="alert">{{ plugin.compatibility_reason }}</p>
         <p v-else class="mkt-warning">第三方插件将在 SakuBot 进程中执行代码。</p>
@@ -169,7 +160,7 @@ function submitInstall() {
     <template #footer>
       <SButton :disabled="installing" @click="emit('close')">关闭</SButton>
       <SButton
-        v-if="plugin && !plugin.installed"
+        v-if="plugin && !plugin.installed && !plugin.conflict"
         variant="primary"
         icon="download"
         :loading="installing"
@@ -179,10 +170,10 @@ function submitInstall() {
         安装
       </SButton>
       <SButton
-        v-else-if="plugin?.installed && plugin.installed_has_git"
+        v-else-if="plugin?.installed"
         variant="primary"
         icon="gitUpdate"
-        @click="emit('openGit', plugin.id)"
+        @click="emit('openGit', plugin.package_id)"
       >
         检查更新
       </SButton>

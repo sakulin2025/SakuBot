@@ -1,67 +1,56 @@
-# SakuBot 插件市场（GitHub PR 驱动）
+# SakuBot 插件市场
 
-SakuBot 插件市场采用**精确 Commit 索引 + GitHub PR 审核**架构：插件源码继续独立维护在各自的公开 HTTPS Git 仓库中，市场注册表仓库仅记录每个插件经过审核的仓库地址与精确 `commit` 编号（`plugins/<id>.json`），由 GitHub Actions 自动从对应 `commit` 拉取图标、名称、描述、依赖等全部元信息并聚合发布静态索引（`index.json`）。安装与更新复用框架既有的安全 Git 插件流水线，并对市场安装的插件实施市场源绑定与审核提交检查。
+市场仓库维护可审核的源码快照，默认仓库为 `sakulin2025/sakubot-marketplace`。初始化使用 [市场模板](../marketplace-template/README.md)，上架见[提交指南](../marketplace-template/CONTRIBUTING.md)。
 
-## 整体流程
+## 身份与来源
 
-1. 开发者将插件发布到公开 HTTPS Git 仓库，满足 SakuBot Git 插件包结构（`plugin.json`、`__init__.py`、可选 `requirements.txt` 与 `web/`），并在 `plugin.json`（及可选 `README.md`/`LICENSE`）中维护名称、图标、描述等元信息。
-2. 开发者在 SakuBot 控制台「插件与工具 → 插件市场 → 提交插件」填写插件 ID、仓库地址与完整 `commit` 编号（多插件仓库可附 `subdir`），或手动向市场仓库（默认 `sakulin2025/sakubot-marketplace`）提交 PR 新增或更新 `plugins/<id>.json`。
-3. 市场仓库的 `validate-pr.yml` 自动执行：
-   - 元数据 Schema、ID 规范、保留名冲突与仓库去重检查（强制要求完整 40/64 位 `commit`，禁止 `ref` 分支/标签，禁止手填由市场自动获取的元信息字段）；
-   - 精确检出指定 `commit`，按与 SakuBot `plugin_git` 一致的规则校验 `plugin.json`、`__init__.py`（AST 含 `Extension`）、Python/JSON 语法、符号链接、体积/文件数、`requirements.txt` 与 `web/` 目录。
-4. PR 审核合并至 `main` 后，`build-index.yml` 自动检出该精确 `commit` 并提取 `name`、`icon`、`summary`、`author`、`category`、`tags`、`license`、`homepage`、`version`、`requires_sakubot`、`page_mode`、`dependencies`、`updated_at` 与 GitHub Stars，生成确定性的 `index.json`。后续发布新版本只需提交 PR 更新 `commit` 编号。
-5. 从市场安装的插件自动标记为**市场插件**并记录绑定的市场源，且固定拉取市场注册的精确 `commit`：
-   - 检查更新时默认向**绑定的市场源**获取最新审核的 `commit` 编号，再去对应 Git 仓库校验并拉取该精确 `commit`（而非直接拉取仓库分支的未审核最新提交）；
-   - 在插件的「Git 来源」弹窗中可执行**解除市场绑定**（含风险提示与二次确认）；解除后自动解析仓库默认分支，后续检查更新将直接从 Git 仓库拉取。
+市场条目由 `source_id + package_id` 标识。清单中的 `name` 和索引的 `id` 是短 ID，`package_id` 和安装后的运行时 ID 是 `短ID@小写发布者`。例如 `weather@alice` 和 `weather@bob` 可同时安装，分别使用单层程序目录、数据目录和独立配置。不同市场的相同完整 ID 不能重复安装。作者显示名没有授权含义。
 
-## 独立市场仓库模板
+迁移依据已记录的市场身份或明确的 GitHub 仓库所有者。启动时迁移目录、启用列表、持久状态、人格授权、脚本和事件绑定，并保留原外部回调入口。冲突时拒绝覆盖。独立本地插件和无法确认所有者的来源沿用短 ID。切换开发源不改变已安装身份。
 
-本仓库的 [`marketplace-template/`](../marketplace-template) 目录包含可直接初始化独立 GitHub 市场仓库的全套文件：
+市场只展示安装、更新、兼容及完整 ID 冲突状态。启停、配置与故障状态在插件管理页查看。市场源本身是信任边界，添加第三方市场前应确认维护者和发布流程。插件代码与 SakuBot 运行在同一个进程中。
 
-- `registry.json`：市场源名称、仓库 `owner/repo`、分支与主页；
-- `verified.json`：维护者管控的官方认证插件 ID 列表（配合 `.github/CODEOWNERS` 保护，外部 PR 无法在 `plugins/<id>.json` 内伪造 `verified`）；
-- `plugins/*.json`：一插件一文件，仅声明 `repo`、`commit`（及可选 `subdir`）；
-- `scripts/validate_submission.py`：PR 自动校验与元信息自动提取脚本；
-- `scripts/build_index.py`：索引聚合脚本（支持 `--offline` 与 `--check`）；
-- `.github/workflows/validate-pr.yml` 与 `build-index.yml`：PR 校验与索引发布工作流。
+## 发布与分发
 
-## 索引协议（`schema_version: 1`）
+PR 只提交 `plugins/<publisher>/<id>/` 下的源码。校验工作流使用基准分支脚本核对提交者、变更范围、版本、清单、入口、语法、依赖和页面。合并后，发布工作流从本地源码提取元信息，按源码指纹复用未变条目。先发布带版本号的独立 ZIP，再更新 main 的 `index.json`。已存在的同版本同修订 ZIP 必须逐字节相同。手动运行同一工作流可重建所有包。开发者原仓库可选，安装和检查更新均不依赖该仓库。
 
-### 单插件提交文件 `plugins/<id>.json`
+索引使用 `schema_version: 2`，包含 `registry` 和 `plugins`。每条记录至少包含 `id`、`publisher`、`package_id`、`version`、`revision`、`web.build`、`artifact.url`（HTTPS）和 `artifact.sha256`。展示名来自 label，兼容范围来自 requires.sakubot。索引不再携带认证标签、Stars 或 Git 引用。旧版索引缓存与 v2 分开保存。
 
-```json
-{
-  "repo": "https://github.com/sakulin2025/sbp-minecraft_status.git",
-  "commit": "aa0b0f9ce9d1661479ae2a52705ab4587fbae782"
-}
+## 页面与构建修订
+
+标准 sdk 页面由市场使用锁定的框架 SDK 编译，prebuilt 页面直接使用作者提交的 web/dist，none 不携带页面。允许在 web/public 或预构建 dist 内携带已声明用途和来源的 WASM。详见[市场构建指南](../marketplace-template/README.md)。PR 试编译和正式编译都使用断网容器，发布权限只授予单独的发布任务。
+
+客户端按插件版本、构建修订号依次比较。作者更新版本后从 r1 开始。仅 SDK 变化时，同版本可以发布 r2 等修订。市场发行包中的 sakubot-release.json 必须匹配索引的 package_id、version、revision 和 web 信息。相同版本与修订的摘要变化会被拒绝。旧版无修订记录按 r0 比较，保留本地程序直至管理员更新。市场包只接受 web/dist 页面，不在本机编译。Git 开发源继续使用本机 SDK。
+
+## 安装和更新
+
+控制台接口均使用管理员 Bearer 令牌。
+
+| 接口 | 行为 |
+|---|---|
+| GET /api/plugin-marketplace | 聚合市场索引和本地安装信息 |
+| POST /api/plugin-marketplace/refresh | 强制刷新，可指定 source_id |
+| PUT /api/plugin-marketplace/settings | 保存多源、索引镜像、安装包镜像和可选 GitHub Token |
+| POST /api/plugin-marketplace/install | 提交 source_id、package_id、可选 enable 和 use_mirror，返回操作 ID |
+| POST /api/plugins/{id}/git-check | 刷新绑定源，比较版本、检查本地更改并返回 check_token |
+| POST /api/plugins/{id}/git-update | 复核版本与摘要，下载、校验并事务性替换插件 |
+
+常规索引缓存 15 分钟，失败退避 2 分钟，支持 ETag 和 SQLite 缓存。过期缓存可浏览，安装和更新要求有效索引。GitHub Token 仅用于 GitHub API 和 Raw 索引，不发往安装包、第三方镜像。安装包镜像沿用设置键 `git_mirror`，只重写 GitHub 下载地址，仍验证原始摘要。
+
+发布镜像包含八个市场插件和离线依赖。首次离线导入后默认禁用，后续随绑定市场更新。旧预装插件在启动时迁移来源，不替换程序，不恢复被主动删除的插件。旧第三方 Git 绑定无法确定发布者时保留原记录，不自动选择同名包。
+
+市场版本可添加独立 Git 开发源，切换时沿用检查令牌和风险确认。用 `mode=official` 切回绑定市场。只有旧版 Git 市场绑定可解除到远程分支，ZIP 发行包没有隐含的 Git 分支。
+
+## 镜像构建
+
+```sh
+docker build --target development -t sakubot:local .
+docker build --target release -t sakubot:release .
+docker build --target release --build-context market-dist=../sakubot-marketplace/dist -t sakubot:release .
 ```
 
-多插件仓库可额外提供 `"subdir": "path/to/plugin"`。不允许填写 `ref`、名称、图标、描述等字段，所有展示元信息均由市场从对应 `commit` 与仓库自动获取。
+开发目标不拉取市场，不生成预装插件页面和离线依赖。发布目标读取固定提交的市场索引，下载八个已编译的发行包，校验摘要和发行信息后直接解包，另行准备 Python 离线依赖。指定 market-dist 上下文时只读取本地索引和 ZIP，不回退远程仓库。GitHub Actions 固定两个架构共用的 MARKET_REF。正式发布前先将独立市场仓库迁至 v2 并完成市场发布。
 
-### 聚合索引 `index.json`
+本机开发可将市场的 dist 目录只读挂载至 `/opt/sakubot-marketplace`。挂载只覆盖默认仓库 main 分支的默认索引，其他来源按配置访问。重新构建本地市场后刷新即可。移除挂载恢复远程索引。
 
-顶层字段包含 `schema_version`（固定 `1`）、`registry`、`generated_at` 与 `plugins` 数组。每个插件条目包含 `id`、`repo`、`commit`（同时保留 `latest_commit` 兼容字段）、`subdir`、`verified` 以及自动提取的 `name`、`summary`、`icon`、`author`、`homepage`、`category`、`tags`、`license`、`version`、`requires_sakubot`、`page_mode`、`dependencies`、`updated_at` 与 `stars`。
-
-## 控制台 API
-
-所有接口均要求管理员令牌（`Authorization: Bearer <admin_token>`）：
-
-| 方法与路径 | 说明 |
-| --- | --- |
-| `GET /api/plugin-marketplace?refresh=false` | 获取聚合后的市场快照、源状态、脱敏网络配置与本地对账后的插件列表 |
-| `POST /api/plugin-marketplace/refresh` | 强制刷新全部或指定 `source_id` 的市场源索引 |
-| `PUT /api/plugin-marketplace/settings` | 更新多市场源列表、`raw_mirror`、`git_mirror` 与可选 `github_token`（留空保持原值，`clear_github_token=true` 清除） |
-| `POST /api/plugin-marketplace/install` | 校验兼容性与精确 `commit` 后委派至 `Control.submit('plugin.git_install', ...)` 排队安装，并记录市场源绑定 |
-| `POST /api/plugins/{id}/git-check` | 检查更新；市场绑定插件先向绑定市场源获取最新 `commit`，再去对应仓库校验该 `commit` |
-| `POST /api/plugins/{id}/git-update` | 排队拉取更新；市场绑定插件只拉取市场指定的精确 `commit` |
-| `POST /api/plugins/{id}/git-unbind-marketplace` | 解除市场绑定（需 `{"confirm": true}`），解除后转为直接从 Git 仓库检查并拉取更新 |
-
-## 多源、缓存与安全策略
-
-- **默认源覆写**：可通过环境变量 `SAKUBOT_MARKETPLACE_REPO=owner/repo` 覆写默认官方源仓库，或在控制台「市场源」弹窗中直接修改/追加多个 GitHub 或自定义 URL 市场源。
-- **缓存与降级**：正常响应内存缓存 15 分钟，失败退避 2 分钟，并使用 `ETag`（`If-None-Match`）节省配额；同时将上次成功解析结果持久化在 SQLite KV（`marketplace:cache`），当远端暂不可达时降级展示缓存并提示源异常。对市场绑定插件执行 `git-check` 时会强制校验市场最新状态（携带 `ETag`），若市场源不可达或已下架则拒绝静默回退到未审核仓库分支。
-- **镜像与 Token 隔离**：
-  - `raw_mirror` 支持前缀形式（如 `https://gh-proxy.com/`）或占位符模板（`{url}` / `{owner}` / `{repo}` / `{branch}` / `{path}`）；
-  - `git_mirror` 仅针对 `https://github.com/...` 插件仓库生效，并在详情安装弹窗中由管理员显式勾选（市场绑定记录是否使用镜像，后续更新沿用该策略）；
-  - `github_token` 仅存储于 SQLite KV，不暴露给公开接口，且仅在请求主机为 `raw.githubusercontent.com` 或 `api.github.com` 时附带，跨主机重定向会自动剥离，绝不发往第三方镜像站。
-- **仓库地址限制**：外部市场索引条目强制仅接受 `https://` 仓库地址（拒绝 `file://`、`ssh://` 与内嵌凭据）。
+本地构建 release 时，可额外传入 `--build-context wheel-cache=/path/to/wheels`，指向可信的目标架构 wheel 文件目录。解析器先按插件依赖和 `extensions/requirements.lock` 离线解析，缺少匹配的包时再联网获取。开发镜像跳过该步骤。

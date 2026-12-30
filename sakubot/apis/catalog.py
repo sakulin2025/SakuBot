@@ -179,7 +179,7 @@ class Catalog:
                 raise ValueError('旧幂等兼容处理须为函数')
             if row['mode'] == 'handler' and not callable(row['_handler']):
                 raise ValueError('handler 模式须提供处理函数')
-            if not isinstance(row['source'], str) or len(row['source']) > 512 or not re.fullmatch(r'[a-z][a-z0-9_]*\.[A-Za-z0-9_.:-]+', row['source']):
+            if not isinstance(row['source'], str) or len(row['source']) > 512 or not re.fullmatch(r'[a-z][a-z0-9_@-]*\.[A-Za-z0-9_@.:-]+', row['source']):
                 raise ValueError('事件来源无效')
             if not row['source'].startswith(owner + '.'):
                 raise ValueError('事件来源须属于声明插件')

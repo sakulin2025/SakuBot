@@ -16,10 +16,17 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.read.outputs.version }}
+      market_ref: ${{ steps.market.outputs.ref }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Pin the same marketplace snapshot for both architectures
+        id: market
+        run: |
+          ref=$(git ls-remote --exit-code https://github.com/sakulin2025/sakubot-marketplace.git refs/heads/main | cut -f1)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Validate synchronized version
         id: read
         shell: bash
@@ -89,6 +96,8 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: release
+          build-args: MARKET_REF=${{ needs.version.outputs.market_ref }}
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}

@@ -1,51 +1,58 @@
-# 插件上架与更新指南（PR 规范）
+# 提交插件
 
-## 提交流程
+新增或更新时，只修改 `plugins/<小写 GitHub 登录名>/<插件短 ID>/`。同一次插件 PR 不要改工作流、脚本、注册表或索引。下架可删除自己的整个插件目录。
 
-1. 将插件发布到公开的 HTTPS Git 仓库，确保满足 SakuBot Git 插件包结构（`plugin.json`、`__init__.py`、可选 `requirements.txt` 与 `web/`）。
-2. 在插件包内维护完整元信息：市场会自动从指定 `commit` 读取 `plugin.json`（`label`、`icon`、`summary`/`description`、`version`、`requires.sakubot`、`category`、`tags`、`author`、`homepage`、`license`）以及 `__init__.py`、`README.md`、`LICENSE` 与仓库信息，**无需且禁止在市场提交文件中手填元信息**。
-3. Fork 本仓库，在 `plugins/` 目录下新增或更新 `<id>.json`（文件名必须与插件包内 `plugin.json` 的 `name` 一致），只需提供仓库地址与精确的 `commit` 编号（多插件仓库可附 `subdir`）。
-4. 提交 Pull Request。GitHub Actions 会自动拉取该精确 `commit` 并执行与 SakuBot 安装器一致的校验（Schema、语法、符号链接、依赖、`requires.sakubot` 等）。
-5. 维护者审核并合入后，`build-index.yml` 会自动拉取对应 `commit` 的元信息并生成最新的 `index.json`。之后更新插件只需提交 PR 更新 `commit` 编号。
-
-> 请勿手动修改 `index.json` 或 `verified.json`。
-
-## `plugins/<id>.json` 字段说明
+`plugin.json` 的 `name` 与目录短 ID 一致。完整安装 ID 由市场生成，例如 `plugins/alice/weather/` 对应 `weather@alice`。插件代码通过 `self.id` 取得运行时身份。使用 `label` 作为展示名，`version` 使用递增的三段版本号。发布者由目录与 PR 身份确定，`author` 只用于展示。
 
 ```json
 {
-  "repo": "https://github.com/github-username/sbp-my_plugin.git",
-  "commit": "0123456789abcdef0123456789abcdef01234567"
+  "name": "weather",
+  "label": "天气查询",
+  "version": "1.0.0",
+  "summary": "查询天气与预报",
+  "category": "utility",
+  "tags": ["天气"],
+  "requires": {"sakubot": ">=1.2.0"}
 }
 ```
 
-多插件仓库可附加可选的 `subdir` 字段：
+提供导出 Extension 的 `__init__.py`，按需提供 `requirements.txt`、`web/`、说明和许可证。只放发布所需文件。不要包含访问令牌、运行数据、虚拟环境、符号链接或 node_modules。插件不得人为限制文件大小。
+
+## 页面发布方式
+
+在 plugin.json 的 web.build 指定模式。省略时根据入口推断，两个入口同时存在时优先 sdk。只提交可读的 Python 后端，暂不接受原生动态库和 Python 字节码。
+
+| 模式 | 提交内容 | 市场处理 |
+|---|---|---|
+| none | 无 web 目录 | 直接打包 |
+| sdk | web/index.html、Vue 或 TypeScript 源码、可选 web/public | 使用固定的 SakuBot SDK 编译，忽略已有 dist |
+| prebuilt | web/dist/index.html 和运行资源，可另附页面源码供审核 | 只分发 web/dist，不重复编译 |
+
+使用 React、自定义依赖或特殊工具链时，请在本地编译并把完整 dist 纳入 Git。页面资源请使用相对路径。预构建插件鼓励附可读源码或主页链接。允许常规压缩，请勿故意混淆业务逻辑。审核用源码应放在 web 下的 dist 目录之外。
+
+WASM 文件必须在 web.assets 中逐个声明路径、来源和用途。sdk 使用 web/public，prebuilt 使用 web/dist。以下是 plugin.json 中的一个字段示例。
 
 ```json
 {
-  "repo": "https://github.com/github-username/my-plugins.git",
-  "commit": "0123456789abcdef0123456789abcdef01234567",
-  "subdir": "plugins/my_plugin"
+  "web": {
+    "build": "sdk",
+    "assets": [
+      {"path": "web/public/decoder.wasm", "origin": "作者自研", "purpose": "解码图片"}
+    ]
+  }
 }
 ```
 
-| 字段 | 必填 | 说明 |
-| --- | --- | --- |
-| `repo` | 是 | 公开 `https://` Git 仓库地址，禁止内嵌凭据、查询参数或片段 |
-| `commit` | 是 | 完整的 40 位（或 64 位）十六进制 Git 提交编号，不允许使用分支名或标签 |
-| `subdir` | 否 | 多插件仓库中的相对子目录，单插件根目录包可省略或留空 |
+市场生成 sakubot-release.json 和构建修订号，请勿手填。标准页面仅支持框架 SDK 自带依赖，禁止提交额外的 Vite 或 PostCSS 配置。
 
-## 市场自动获取的元信息来源
+## 命令行
 
-| 字段 | 自动获取优先级 |
-| --- | --- |
-| `id` | 文件名 `<id>.json`，并强制与 `plugin.json` 的 `name` 一致 |
-| `name` | `plugin.json` 的 `label`（或 `title`） → 回退为 `id` |
-| `icon` | `plugin.json` 的 `icon` → `__init__.py` 中 `page`/`management` 的 `icon` → `plugins` |
-| `summary` | `plugin.json` 的 `summary`/`description` → `__init__.py` 文档字符串 → `README.md` 首段 → GitHub 仓库简介 |
-| `author` | `plugin.json` 的 `author` → GitHub 仓库所有者 → Git 提交作者 |
-| `category` | `plugin.json` 的 `category` → `__init__.py` 的 `group_id` 映射 → GitHub Topics → `other` |
-| `tags` | `plugin.json` 的 `tags` → GitHub Topics |
-| `license` | `plugin.json` 的 `license` → `LICENSE` 文件识别 → GitHub 协议信息 |
-| `homepage` | `plugin.json` 的 `homepage` → 仓库主页地址 |
-| `version` / `requires_sakubot` / `page_mode` / `dependencies` | 由指定 `commit` 的 `plugin.json`、`requirements.txt` 与 `web/` 自动解析 |
+安装 Python 3.13、packaging、Git 和 GitHub CLI。首次发布前用 `gh auth login` 登录。也可直接 Fork 市场仓库，复制插件目录并发起 PR。
+
+```sh
+scripts/sakubot-plugin init /path/to/weather
+scripts/sakubot-plugin validate /path/to/weather
+scripts/sakubot-plugin publish /path/to/weather
+```
+
+发布命令要求插件目录为干净的独立 Git 仓库根目录，使用 HEAD 源码快照。它会创建分支、按需 Fork 并发起 PR。自建市场请附加 `--market owner/repo`。更新已有插件时必须提高版本。
