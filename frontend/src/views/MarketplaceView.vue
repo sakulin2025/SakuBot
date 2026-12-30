@@ -484,7 +484,7 @@ watch(
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 12px;
+  margin: 12px 0 16px;
 }
 .mkt-tag {
   padding: 2px 8px;
