@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 CONDITIONS = {'state_conditions': [], 'condition_mode': 'all'}
 CONFIG = {'enabled': True, 'start_time': '09:00', 'end_time': '23:00',
           'timezone': 'Asia/Shanghai', 'interval_minutes': 60, 'jitter_minutes': 15, **CONDITIONS}
-ITEM = {'name': '', 'enabled': True, 'priority': 1, 'daily_max': 1,
+ITEM = {'name': '', 'enabled': True, 'priority': 3, 'daily_max': 1,
         'start_time': None, 'end_time': None, **CONDITIONS}
 
 
@@ -47,8 +47,10 @@ def validate(patch, previous=None, *, config=False):
         if not isinstance(data['name'], str) or not data['name'].strip():
             raise ValueError('请填写安排名称')
         data['name'] = data['name'].strip()
-        number(data['priority'], '优先级权重', positive=True)
-        if type(data['daily_max']) is not int or data['daily_max'] < 1:
+        if type(data['priority']) is not int or not 1 <= data['priority'] <= 5:
+            raise ValueError('抽中概率须为 1 至 5 的整数')
+        limit = data['daily_max']
+        if limit is not None and (type(limit) is not int or limit < 1):
             raise ValueError('每日最多次数须为正整数')
     if data['condition_mode'] not in ('all', 'any') or not isinstance(data['state_conditions'], list):
         raise ValueError('状态条件组合无效')

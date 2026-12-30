@@ -102,3 +102,32 @@ class PlanningOverviewTests(unittest.TestCase):
             self.arrangements.tick()
         self.assertEqual(self.arrangements.history()['items'][0]['data']['reason'], 'triggered')
         self.assertGreater(self.arrangements.config()['next_at'], resume)
+
+    def test_priority_levels_migrate_once(self):
+        store = self.runtime.store
+        store.execute("DELETE FROM kv WHERE key='arrangements.priority_levels_v1'")
+        for value in (1, 5, 12.5):
+            data = arrangement_definition({'name': str(value)})
+            store.execute('INSERT INTO arrangements VALUES (?,?,1)', (str(value), encode({**data, 'priority': value})))
+        migrated = Arrangements(self.arrangements.plugin)
+        self.assertEqual([(r['data']['priority'], r['version']) for r in migrated.items()], [(3, 2)] * 3)
+        store.execute("UPDATE arrangements SET data=json_set(data,'$.priority',5)")
+        restarted = Arrangements(self.arrangements.plugin)
+        self.assertEqual([r['data']['priority'] for r in restarted.items()], [5] * 3)
+        for invalid in (0, 6, 2.5, True):
+            with self.assertRaises(ValueError):
+                arrangement_definition({'name': '阅读', 'priority': invalid})
+
+    def test_unlimited_still_counts_rounds(self):
+        self.arrangement('阅读')
+        store = self.runtime.store
+        store.execute("UPDATE arrangements SET data=json_set(data,'$.daily_max',null)")
+        for now in (self.now, self.now + 60):
+            store.execute('UPDATE arrangement_settings SET next_at=?', (now,))
+            with patch('sakubot.system.arrangements.service.time.time', return_value=now):
+                self.arrangements.tick()
+        item = self.arrangements.evaluate(now)['items'][0]
+        self.assertTrue(item['eligible'])
+        self.assertEqual(item['today_count'], 2)
+        store.execute("UPDATE arrangements SET data=json_set(data,'$.daily_max',1)")
+        self.assertEqual(self.arrangements.evaluate(now)['items'][0]['reason'], 'daily_limit')

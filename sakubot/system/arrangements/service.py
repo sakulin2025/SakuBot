@@ -35,6 +35,7 @@ class Arrangements:
         CREATE INDEX IF NOT EXISTS arrangement_daily ON arrangement_rounds(arrangement_id,at);
         CREATE INDEX IF NOT EXISTS arrangement_outbox ON arrangement_rounds(delivery_status,retry_at);
         ''')
+        self._migrate_priority()
         saved = self.runtime.config.settings.arrangement_schedule
         legacy = self.store.one('SELECT data,version FROM arrangement_settings WHERE id=1')
         if saved is None:
@@ -47,6 +48,16 @@ class Arrangements:
             self.store.execute('INSERT INTO arrangement_settings(id,data,version,next_at) VALUES(1,?,?,?)',
                                (encode(saved.data), saved.clock_version, next_at))
         self.config()
+
+    def _migrate_priority(self):
+        # Legacy weights overlap the new levels, so mark the conversion atomically.
+        with self.db:
+            marker = self.db.execute("INSERT OR IGNORE INTO kv(key,value) VALUES('arrangements.priority_levels_v1','true')")
+            if marker.rowcount:
+                self.db.execute("""
+                    UPDATE arrangements SET data=json_set(data,'$.priority',3), version=version+1
+                    WHERE json_type(data,'$.priority') IN ('integer','real')
+                """)
 
     @staticmethod
     def next_time(config, now):
@@ -155,7 +166,8 @@ class Arrangements:
         for item in items:
             own = item['data']
             count = counts.get(item['id'], 0)
-            blocked = 'disabled' if not own['enabled'] else 'daily_limit' if count >= own['daily_max'] else reason
+            exhausted = own['daily_max'] is not None and count >= own['daily_max']
+            blocked = 'disabled' if not own['enabled'] else 'daily_limit' if exhausted else reason
             match = {'matched': False, 'items': []}
             if not blocked:
                 blocked = '' if in_window(own, local) else 'outside_item_window'

@@ -9,13 +9,12 @@ import uuid
 from .operations import Operations
 from .configuration import Configuration
 from .plugins import Plugins
-from .projects import Projects
 from .restart import Restart
 from .startup_wake import StartupWake
 
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
            'plugin.git_install','plugin.git_update','plugin.reinstall',
-           'project.build','project.publish','project.rollback','config.patch','system.restart'}
+           'plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev','config.patch','system.restart'}
 
 
 class Control:
@@ -26,7 +25,6 @@ class Control:
         self.lock = asyncio.Lock()
         self.operations = Operations(runtime.store, self.boot_id)
         self.plugins = Plugins(self)
-        self.projects = Projects(self)
         self.configuration = Configuration(self)
         self.restart = Restart(self)
         self.startup_wake = StartupWake(self)
@@ -50,8 +48,7 @@ class Control:
             'restart_supported':self.restart.supported(), 'startup_wake':self.startup_wake.status(),
             'running':self.runtime.current_run, 'error':self.runtime.error,
             'plugins':self.runtime.registry.installed_catalog(), 'config':self.runtime.config.public(),
-            'paths':{'plugins':str(self.runtime.config.root/'plugins'), 'projects':str(self.projects.root),
-                     'revisions':str(self.projects.revisions), 'sdk':'/app/plugin-sdk'},
+            'paths':{'plugins':str(self.runtime.config.root/'plugins'), 'sdk':'/app/plugin-sdk'},
             'operations':self.operations.list(30)}
 
     def submit(self, action, payload, *, invocation=None, requester='console'):
@@ -93,6 +90,9 @@ class Control:
         from ..plugin import object_schema
         boolean={'type':'boolean'}
         base={'id':{'type':'string','pattern':'^[a-z][a-z0-9_]{0,40}$'}, 'force':boolean}
+        target={'mode':{'enum':['custom','official','dev']}, 'url':{'type':'string','minLength':1,'maxLength':2000},
+                'ref':{'type':'string','maxLength':200},'subdir':{'type':'string','maxLength':300}}
+        update={**base,'confirm':boolean,'check_token':{'type':'string','pattern':'^[0-9a-f]{64}$'}}
         fields={
             'plugin.toggle':({**base,'enabled':boolean},('id','enabled')),
             'plugin.reload':(base,('id',)),
@@ -104,10 +104,10 @@ class Control:
                                    'subdir':{'type':'string','maxLength':300},
                                    'enable':boolean},('url',)),
             'plugin.reinstall':({'id':base['id']},('id',)),
-            'plugin.git_update':(base,('id',)),
-            'project.build':({'id':base['id']},('id',)),
-            'project.publish':({**base,'version':{'type':'string','minLength':64,'maxLength':64},'enable':boolean},('id','version')),
-            'project.rollback':({**base,'revision':{'type':'string','pattern':'^[0-9a-f-]+$'},'enable':boolean},('id','revision')),
+            'plugin.git_update':(update,('id','check_token')),
+            'plugin.git_switch':({**update,**target},('id','mode','check_token')),
+            'plugin.git_set_dev':({'id':base['id'],**{k:v for k,v in target.items() if k!='mode'}},('id','url')),
+            'plugin.git_remove_dev':({'id':base['id']},('id',)),
             'system.restart':({'reason':{'type':'string','minLength':1,'maxLength':2000}, 'progress':{'type':'string','maxLength':20000},
                                'resume':{'type':'string','maxLength':20000},'send_result_to_source':boolean},('reason',)),
         }
@@ -120,7 +120,7 @@ class Control:
             jsonschema.validate(payload, object_schema(properties,required))
         except jsonschema.ValidationError as exc:
             raise ValueError('管理操作参数无效：'+'.'.join(str(item) for item in exc.absolute_path)) from None
-        if action == 'plugin.git_install':
+        if action in ('plugin.git_install','plugin.git_set_dev','plugin.git_switch') and 'url' in payload:
             from ..plugin_git import validate_ref, validate_subdir, validate_url
             validate_url(payload['url'])
             validate_ref(payload.get('ref', ''))
@@ -153,8 +153,12 @@ class Control:
                                                   enable=p.get('enable',False), operation_id=op['id'])
         if action == 'plugin.reinstall':
             return await self.plugins.install_git('', operation_id=op['id'], reinstall_id=p['id'])
-        if action == 'plugin.git_update':
-            return await self.plugins.update_git(p['id'], force=p.get('force',False), operation_id=op['id'])
+        if action in ('plugin.git_update','plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev'):
+            target = {k:p[k] for k in ('mode','url','ref','subdir') if k in p}
+            if action in ('plugin.git_set_dev','plugin.git_remove_dev'):
+                return await self.plugins.set_dev(p['id'], target or None)
+            return await self.plugins.update_git(p['id'], force=p.get('force',False), operation_id=op['id'],
+                target=target, check_token=p['check_token'], confirm=p.get('confirm',False))
         if action == 'plugin.export':
             path = await self.plugins.export_archive(p['id'],p.get('include_data',False))
             target = self.runtime.config.root/'workspace'/'artifacts'/('plugin-'+p['id']+'-'+op['id'][:8]+'.zip')
@@ -162,9 +166,6 @@ class Control:
             import shutil
             shutil.move(str(path),target)
             return {'path':str(target)}
-        if action == 'project.build': return await self.projects.build(p['id'],op['id'])
-        if action in ('project.publish','project.rollback'):
-            return await self.projects.publish(p['id'],p.get('version',''), enable=p.get('enable',True),force=p.get('force',False),rollback=p.get('revision','') if action.endswith('rollback') else '')
         if action == 'config.patch': return await self.configuration.patch(p)
         if action == 'system.restart':
             await self.restart.execute(op)

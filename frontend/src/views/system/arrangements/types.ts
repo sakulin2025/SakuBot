@@ -3,7 +3,7 @@ import type { ArrangementFrequency } from '../../../types'
 export interface StateRule { state_id: string; operator: 'eq' | 'ne'; value: unknown }
 export interface Conditions { state_conditions: StateRule[]; condition_mode: 'all' | 'any' }
 export interface Definition extends Conditions {
-  name: string; enabled: boolean; priority: number; daily_max: number
+  name: string; enabled: boolean; priority: number; daily_max: number | null
   start_time: string | null; end_time: string | null
 }
 export interface Configuration extends Conditions, ArrangementFrequency {
@@ -27,6 +27,6 @@ export interface Catalog {
   reason: string; local_date: string; items: Arrangement[]; states: StateOption[]; pending_deliveries: number
 }
 export const emptyConditions = (): Conditions => ({ state_conditions: [], condition_mode: 'all' })
-export const newDefinition = (): Definition => ({ name: '', enabled: true, priority: 1, daily_max: 1, start_time: null, end_time: null, ...emptyConditions() })
+export const newDefinition = (): Definition => ({ name: '', enabled: true, priority: 3, daily_max: 1, start_time: null, end_time: null, ...emptyConditions() })
 export const newConfiguration = (): Configuration => ({ enabled: true, start_time: '09:00', end_time: '23:00', timezone: 'Asia/Shanghai', interval_minutes: 60, jitter_minutes: 15, ...emptyConditions() })
 import type { Binding } from '../../../components/events/types'

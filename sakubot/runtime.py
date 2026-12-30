@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import copy
 import inspect
+from itertools import count
 import json
 import time
 import uuid
@@ -33,6 +34,7 @@ from .failed_requests import FailedRequests
 from .status_metrics import StatusMetrics
 from .main_activity import MainActivity
 from .idle_compression import IdleCompression
+from .update_check import UpdateChecker
 
 
 class Runtime:
@@ -82,6 +84,7 @@ class Runtime:
         self.request_prefix = RequestPrefixDiagnostics()
         self.main_activity = MainActivity(self)
         self.idle_compression = IdleCompression(self)
+        self.update_check = UpdateChecker(store)
 
     async def start(self, strict=False):
         self.states.pause_events()
@@ -464,6 +467,9 @@ class Runtime:
             *summary, *candidates, *pending, *active]
 
     def absorb_wakes(self, messages, inv):
+        # Leave fresh work queued while the current run can only produce a final answer.
+        if inv.metadata.get('_remaining_tool_rounds') == 0:
+            return 0
         if inv.agent_id == 'main':
             from .wake_routing import absorbable_wakes, activate
             rows = absorbable_wakes(self, inv)
@@ -534,7 +540,11 @@ class Runtime:
         from .progress_policy import ProgressPolicy
         progress = ProgressPolicy(inv, self.config.settings.progress_reminder)
         usage = inv.metadata.pop('_resume_usage',[])
-        for step in range(max_steps or self.config.settings.max_steps):
+        settings = self.config.settings
+        limit = max_steps or (None if settings.unlimited_steps else settings.max_steps)
+        remaining = inv.metadata.setdefault('_remaining_tool_rounds', limit)
+        for step in count():
+            finalizing = remaining == 0
             if inv.instance:
                 inv.instance.ensure_active()
             await self.prepare_wake_batch(messages, inv)
@@ -542,10 +552,11 @@ class Runtime:
             if inv.instance:
                 await inv.instance.dispatch("model_request", {"run_id": inv.run_id, "step": step+1, "invocation": inv})
             await self.prepare_wake_batch(messages, inv)
-            if selected and selected.capabilities.tools:
+            offer_tools = not finalizing and selected and selected.capabilities.tools
+            if offer_tools:
                 from .tool_groups import prepare as prepare_tools
                 await prepare_tools(self, inv)
-            available = self.registry.model_tools(inv) if selected and selected.capabilities.tools else []
+            available = self.registry.model_tools(inv) if offer_tools else []
             tools = [tool.schema() for tool in available]
             wake_context(messages, inv, self.prompt_environment(inv))
             from . import message_tail as tails
@@ -554,7 +565,7 @@ class Runtime:
             await self.prepare_wake_batch(messages, inv)
             wake_context(messages, inv, self.prompt_environment(inv))
             tails.prepare(messages, workspace=self.workspaces.message_info(inv))
-            available = self.registry.model_tools(inv) if selected and selected.capabilities.tools else []
+            available = self.registry.model_tools(inv) if offer_tools else []
             tools = [tool.schema() for tool in available]
             one_shot = [transient_row(row, scope='request') for row in ordered(inv.temporary_next)]
             inv.temporary_next.clear()
@@ -606,26 +617,26 @@ class Runtime:
                 'one_shot':copy.deepcopy(one_shot),'send_result_to_source':inv.send_result_to_source,
                 'routing':self.failed_requests.routing_checkpoint(inv),
                 'metadata':{key:copy.deepcopy(inv.metadata[key]) for key in
-                    ('_prompt_state','_wake_started_at','wake_events','absorbed_events','progress_reporting',
+                    ('_remaining_tool_rounds','_prompt_state','_wake_started_at','wake_events','absorbed_events','progress_reporting',
                      '_trust_origin','_trust_tainted','sent_source_texts','_tool_context') if key in inv.metadata}}
             async def notice(kind):
                 if inv.agent_id!='main':return
                 key='_model_notice_'+kind
                 if inv.metadata.get(key):return
                 inv.metadata[key]=True
-                policy=self.config.settings.request_retry
-                text=getattr(policy,kind+'_notice').strip()
-                if text:
-                    try:
+                try:
+                    field = 'retry_notice' if kind == 'retry' else 'failure_notice'
+                    text = self.personas.get(inv.persona_id)[field].strip()
+                    if text:
                         response_id='model-notice:'+inv.run_id+':'+kind
                         await self.conversation.notify(text, source='model', response_id=response_id,
                                                        invocation=inv, meta={'model_notice': kind})
-                    except Exception as problem:
-                        self.store.log('warning','model','retry.notice.failed',run_id=inv.run_id,data={'error':type(problem).__name__})
+                except Exception as problem:
+                    self.store.log('warning','model','retry.notice.failed',run_id=inv.run_id,data={'error':type(problem).__name__})
             async def retry_attempt(attempt):
                 inv.metadata['_request_attempt'] = attempt
                 if attempt:
-                    current = self.registry.model_tools(inv) if selected and selected.capabilities.tools else []
+                    current = self.registry.model_tools(inv) if offer_tools else []
                     tools[:] = [tool.schema() for tool in current]
                     if inv.agent_id == 'main':
                         self.conversation.process('model.started', request_id=request_id, run_id=inv.run_id,
@@ -659,15 +670,24 @@ class Runtime:
             self.compression.calibrate(inv.model_id, request_messages, tools, used)
             self.metrics.completed(inv,used)
             usage.append(used)
+            if finalizing:
+                # Ignore unsolicited tool calls even if a provider returns them without declarations.
+                message.pop('tool_calls', None)
+                message.pop('function_call', None)
+                if not (message.get('content') or '').strip():
+                    message['content'] = '已达到本轮工具调用上限，模型未返回文字回复。'
             messages.append(context_row(message, 'assistant'))
             calls = message.get("tool_calls") or []
             if not calls:
                 inv.metadata['result'] = message.get('content') or ''
             self.save_trace(inv, messages, usage)
             if not calls:
-                if step + 1 < (max_steps or self.config.settings.max_steps) and self.absorb_wakes(messages, inv):
+                if not finalizing and self.absorb_wakes(messages, inv):
                     continue
                 return message.get("content") or "", usage
+            if remaining is not None:
+                remaining -= 1
+                inv.metadata['_remaining_tool_rounds'] = remaining
             rejection = progress.rejection(calls)
             require_first_send = bool(progress.enabled and progress.settings.mode == "require" and progress.due())
             for call_index, call in enumerate(calls):
@@ -690,7 +710,7 @@ class Runtime:
                 if require_first_send and call_index == 0 and not (isinstance(result, dict) and result.get('submitted') is True):
                     rejection = '本工具未执行：本批首项未成功提交进展消息，请先修正 message_send 或 workspace_shell_wait 的参数并重试。'
                 content = content[:20000]
-                if call_index == len(calls) - 1:
+                if remaining != 0 and call_index == len(calls) - 1:
                     reminder = progress.reminder()
                     if reminder:
                         # Ephemeral suffix: preserve raw tool results and stable history.
@@ -707,7 +727,11 @@ class Runtime:
             if inv.instance:
                 await inv.instance.dispatch('tool_round', {'run_id': inv.run_id, 'step': step + 1,
                     'calls': calls, 'invocation': inv})
-        raise RuntimeError("本轮已达到工具调用轮数上限；任务未自动重放")
+            if remaining == 0:
+                inv.inject_temporary(
+                    '本轮已达到工具调用轮数上限，无法继续调用工具。请根据已有结果直接用文字回复用户，'
+                    '说明已完成的工作和结果。如有未完成的事项，请如实说明。不要发起或模拟工具调用。',
+                    source='framework.tool_round_limit', priority=100)
 
     def first_request_summary(self, inv):
         """Lightweight card summary for the first model request of this run."""

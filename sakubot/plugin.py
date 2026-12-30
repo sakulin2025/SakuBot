@@ -18,7 +18,7 @@ from .tool_display import ToolDisplay
 from .store import encode
 from .components import BUILTIN_ROOT, RETIRED, required, builtin, canonical, system_ids
 from .injections import injection
-from .plugin_git import load_sources, public_source
+from .plugin_git import load_sources
 
 _ACTIVE_TOOL_CALL = ContextVar('active_tool_call', default=None)
 
@@ -858,7 +858,8 @@ class Registry:
                     **self.availability(name), "icon": str(metadata.get("icon") or "plugins"),
                     "selected": name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
                 if root != BUILTIN_ROOT and name in git_sources:
-                    source = public_source(git_sources[name])
+                    from .control.git_sources import describe
+                    source = describe(name, git_sources[name])
                     if source:
                         entry['source'] = source
                 definitions[name] = entry

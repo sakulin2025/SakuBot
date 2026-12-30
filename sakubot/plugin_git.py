@@ -162,7 +162,7 @@ def sdk_version():
     return (version + '+' if version else '') + digest.hexdigest()[:12]
 
 
-async def run_git(args, *, timeout=GIT_TIMEOUT):
+async def run_git(args, *, timeout=GIT_TIMEOUT, allowed_codes=()):
     env = os.environ.copy()
     env['GIT_TERMINAL_PROMPT'] = '0'
     env.setdefault('LC_ALL', 'C')
@@ -190,7 +190,7 @@ async def run_git(args, *, timeout=GIT_TIMEOUT):
             await process.wait()
     output = sanitize_output(stdout.decode('utf-8', 'replace'))
     error = sanitize_output(stderr.decode('utf-8', 'replace'))
-    if process.returncode:
+    if process.returncode and process.returncode not in allowed_codes:
         detail = error.strip().splitlines()[-1] if error.strip() else f'退出码 {process.returncode}'
         raise RuntimeError('Git 操作失败：' + detail[:500])
     return output

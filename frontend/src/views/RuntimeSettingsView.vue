@@ -24,7 +24,6 @@ const groups = [
   { value: 'execution', label: '智能体执行' },
   { value: 'conversation', label: '唤醒与主对话' },
   { value: 'compression', label: '上下文' },
-  { value: 'model-requests', label: '模型请求' },
   { value: 'memory', label: '长期记忆' },
   { value: 'theme', label: '主题' },
   { value: 'security', label: '系统维护' },
@@ -37,12 +36,12 @@ watch(() => route.query.tab, (tab) => {
 const values = reactive({
   wake_prompt_template: '',
   max_steps: 16,
+  unlimited_steps: false,
   context_chars: 48000,
   agent_concurrency: 3,
   main_fork_tools_enabled: true,
-  progress_reminder: { enabled: false, tool_threshold: 5, seconds_threshold: 30, mode: 'remind', prompt: '请使用 message_send 向当前主会话源简短说明刚刚完成了什么，以及接下来准备做什么。无需罗列工具，不要泄露当前会话源不应获知的信息。' },
-  request_retry: { max_retries: 3, retry_notice: '刚刚开小差了，让我尝试重新集中注意力', exhausted_notice: '（睡着了）', fatal_notice: '没精力理你了…' },
-  compression_notice: '稍等，脑子太乱了，给我点时间让我整理一下思绪',
+  progress_reminder: { enabled: true, tool_threshold: 10, seconds_threshold: 60, mode: 'remind', prompt: '请使用 message_send 向当前主会话源简短说明刚刚完成了什么，以及接下来准备做什么。无需罗列工具，不要泄露当前会话源不应获知的信息。' },
+  request_retry: { max_retries: 3 },
   compression_enabled: true,
   compression_mode: 'llm_summary' as Configuration['compression_mode'],
   threshold: 80,
@@ -191,16 +190,22 @@ async function clearContext() {
     clearBusy.value = false
   }
 }
+function toggleUnlimited(enabled: boolean) {
+  if (enabled && (!Number.isInteger(values.max_steps) || values.max_steps < 1 || values.max_steps > 64)) {
+    values.max_steps = store.config?.max_steps ?? 16
+  }
+  values.unlimited_steps = enabled
+}
 function settingsDraft() {
   return {
     wake_prompt_template: values.wake_prompt_template,
     max_steps: values.max_steps,
+    unlimited_steps: values.unlimited_steps,
     context_chars: values.context_chars,
     agent_concurrency: values.agent_concurrency,
     main_fork_tools_enabled: values.main_fork_tools_enabled,
     progress_reminder: { ...values.progress_reminder },
     request_retry: { ...values.request_retry },
-    compression_notice: values.compression_notice,
     compression_enabled: values.compression_enabled,
     compression_mode: values.compression_mode,
     compression_threshold: values.threshold / 100,
@@ -221,12 +226,12 @@ watch(() => store.config, (config) => {
   Object.assign(values, {
     wake_prompt_template: config.wake_prompt_template,
     max_steps: config.max_steps,
+    unlimited_steps: config.unlimited_steps,
     context_chars: config.context_chars,
     agent_concurrency: config.agent_concurrency,
     main_fork_tools_enabled: config.main_fork_tools_enabled ?? true,
     progress_reminder: { ...values.progress_reminder, ...config.progress_reminder },
     request_retry: { ...values.request_retry, ...config.request_retry },
-    compression_notice: config.compression_notice,
     compression_enabled: config.compression_enabled,
     compression_mode: config.compression_mode ?? 'llm_summary',
     threshold: config.compression_threshold * 100,
@@ -292,14 +297,19 @@ function changeGroup(group: string) {
             <div class="form-body">
               <div class="form-row">
                 <SFormItem label="每轮最大工具调用轮数" for="max-steps">
-                  <SInput
-                    id="max-steps"
-                    v-model.number="values.max_steps"
-                    type="number"
-                    min="1"
-                    max="64"
-                    required
-                  />
+                  <div class="step-limit">
+                    <SInput
+                      id="max-steps"
+                      v-model.number="values.max_steps"
+                      type="number"
+                      min="1"
+                      max="64"
+                      :disabled="values.unlimited_steps"
+                      required
+                    />
+                    <SSwitch :model-value="values.unlimited_steps" label="无上限" @update:model-value="toggleUnlimited" />
+                    <span>无上限</span>
+                  </div>
                 </SFormItem>
                 <SFormItem label="Agent 最大并发数" for="concurrency">
                   <SInput
@@ -310,6 +320,9 @@ function changeGroup(group: string) {
                     max="8"
                     required
                   />
+                </SFormItem>
+                <SFormItem class="retry-count" label="模型最大重试次数" for="request-retries">
+                  <SInput id="request-retries" v-model.number="values.request_retry.max_retries" type="number" min="0" max="10" required />
                 </SFormItem>
               </div>
               <div class="settings-row">
@@ -459,9 +472,6 @@ function changeGroup(group: string) {
                   <option value="truncate">直接截断</option>
                 </SSelect>
               </SFormItem>
-              <SFormItem label="常规阈值压缩提示消息" for="compression-notice">
-                <STextarea id="compression-notice" v-model="values.compression_notice" rows="3" maxlength="2000" />
-              </SFormItem>
               <SFormItem label="常规压缩触发比例 (%)" for="compression-threshold">
                 <SInput
                   id="compression-threshold"
@@ -488,24 +498,6 @@ function changeGroup(group: string) {
                     type="number" min="1" max="1440" step="any" required :disabled="!values.compression_enabled" />
                 </SFormItem>
               </div>
-            </div>
-          </SCard>
-        </section>
-        <section v-show="activeGroup === 'model-requests'" class="settings-group" data-settings-group="model-requests">
-          <SCard title="模型请求重试">
-            <div class="form-body">
-              <SFormItem label="最大重试次数" for="request-retries">
-                <SInput id="request-retries" v-model.number="values.request_retry.max_retries" type="number" min="0" max="10" required />
-              </SFormItem>
-              <SFormItem label="可重试失败提示（仅首次）" for="retry-notice">
-                <STextarea id="retry-notice" v-model="values.request_retry.retry_notice" rows="2" maxlength="2000" />
-              </SFormItem>
-              <SFormItem label="重试次数耗尽提示" for="retry-exhausted">
-                <STextarea id="retry-exhausted" v-model="values.request_retry.exhausted_notice" rows="2" maxlength="2000" />
-              </SFormItem>
-              <SFormItem label="不可重试失败提示" for="retry-fatal">
-                <STextarea id="retry-fatal" v-model="values.request_retry.fatal_notice" rows="2" maxlength="2000" />
-              </SFormItem>
             </div>
           </SCard>
         </section>
@@ -615,6 +607,8 @@ function changeGroup(group: string) {
 }
 .settings-group :deep(.form-body > .s-button) { justify-self: start; }
 .settings-group :deep(.form-row) { margin: 0; }
+.step-limit { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; }
+.retry-count { grid-column: -2 / -1; }
 .settings-table {
   min-width: 0;
   overflow-x: auto;

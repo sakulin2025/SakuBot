@@ -24,7 +24,7 @@ class ContextCompressionTests(unittest.IsolatedAsyncioTestCase):
         store = Store(Path(folder.name))
         self.addCleanup(store.db.close)
         self.settings = Settings(
-            enabled=True, compression_mode='truncate', compression_notice='', main_model_id='model',
+            enabled=True, compression_mode='truncate', main_model_id='model',
             providers=[{'id': 'provider', 'name': 'Test', 'api_base': 'https://example.test'}],
             models=[{'id': 'model', 'provider_id': 'provider', 'model_id': 'test',
                      'context_window': 4000, 'extra_body': {'max_tokens': 256}}],
@@ -33,7 +33,9 @@ class ContextCompressionTests(unittest.IsolatedAsyncioTestCase):
                           conversation=NS(process=Mock(), notify=AsyncMock()), live=NS(publish=Mock()),
                           metrics=NS(compacted=Mock()), model=NS(complete_task=AsyncMock()))
         self.compression = self.runtime.compression = Compression(self.runtime)
-        self.inv = NS(agent_id='main', model_id='model', run_id='run', metadata={}, instance=None)
+        self.runtime.personas = Mock()
+        self.runtime.personas.get.return_value = {'compression_notice': '整理中'}
+        self.inv = NS(agent_id='main', persona_id='custom', model_id='model', run_id='run', metadata={}, instance=None)
         self.header = {'role': 'system', 'content': 'Fixed instructions'}
 
     def save_turn(self, rows, position):
@@ -63,6 +65,8 @@ class ContextCompressionTests(unittest.IsolatedAsyncioTestCase):
 
         result = await self.compression.compact(messages, self.inv, [])
 
+        self.runtime.personas.get.assert_called_once_with('custom')
+        self.assertEqual(self.runtime.conversation.notify.await_args.args, ('整理中',))
         self.assertEqual(result['status'], 'done')
         self.assertEqual(messages, [self.header, *history[3:], temporary, active])
         memo, reloaded = load(self.runtime)

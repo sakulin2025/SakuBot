@@ -3,6 +3,7 @@ from pathlib import Path
 
 from starlette.background import BackgroundTask
 from .components import canonical, required
+from .personas import NOTICE_DEFAULTS
 from .plugin import Invocation
 from .plugin_packages import MAX_ARCHIVE, export_package, install_archive, program_path
 from .planning_overview import overview
@@ -81,6 +82,19 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
         from .preinstalled import missing
         return missing(config)
 
+    @app.get('/api/update-check', dependencies=auth)
+    async def update_check():
+        return await runtime.update_check.snapshot()
+
+    @app.post('/api/update-check/ignore', dependencies=auth)
+    async def ignore_update(request: Request):
+        try:
+            data = await request.json()
+        except Exception:
+            data = None
+        version = data.get('version') if isinstance(data, dict) else None
+        return await runtime.update_check.ignore(version)
+
     @app.post('/api/plugin-git/install', dependencies=auth)
     async def install_git_plugin(request: Request):
         try:
@@ -96,18 +110,15 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
     async def check_git_plugin(identifier: str):
         return await runtime.control.plugins.check_git(identifier)
 
-    @app.post('/api/plugins/{identifier}/git-update', dependencies=auth)
-    async def update_git_plugin(identifier: str, request: Request):
-        try:
-            data = await request.json()
-        except Exception:
-            data = {}
-        if not isinstance(data, dict):
-            data = {}
-        payload = {'id': identifier}
-        if 'force' in data:
-            payload['force'] = data['force']
-        return runtime.control.submit('plugin.git_update', payload)
+    @app.post('/api/plugins/{identifier}/git-check', dependencies=auth)
+    async def preview_git_plugin(identifier: str, target: dict):
+        return await runtime.control.plugins.check_git(identifier, target)
+
+    @app.post('/api/plugins/{identifier}/git-{action}', dependencies=auth)
+    async def change_git_plugin(identifier: str, action: str, payload: dict):
+        if action not in ('update', 'switch', 'set-dev', 'remove-dev'):
+            raise HTTPException(404, '未知 Git 操作')
+        return runtime.control.submit('plugin.git_' + action.replace('-', '_'), {**payload, 'id': identifier})
 
     @app.delete("/api/plugins/{identifier}", dependencies=auth)
     async def delete_plugin(identifier: str, purge: bool = Query(False), confirm: bool = Query(False)):
@@ -186,7 +197,7 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
     async def save_persona(request: Request):
         data = await request.json()
         return runtime.personas.save(data.get("name"), data.get("prompt"), data.get("id", ""),
-            **{key: data[key] for key in ("visible_plugins", "avatar") if key in data})
+            **{key: data[key] for key in ("visible_plugins", "avatar", *NOTICE_DEFAULTS) if key in data})
 
     @app.delete("/api/personas/{identifier}", dependencies=auth)
     async def delete_persona(identifier: str):

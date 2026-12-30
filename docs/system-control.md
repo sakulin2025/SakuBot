@@ -12,7 +12,6 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | `control/plugins.py` | 发现、启停、重载、删除、导入导出、Git 安装/检查/更新 |
 | `plugin_git.py` | Git 地址与引用校验、浅克隆、包校验、页面构建、来源记录脱敏 |
 | `control/configuration.py` | 配置验证、增量应用，不再全量停止 Runtime |
-| `control/projects.py` | 开发项目、版本检查、静态检查、Vue 构建、发布和代码回滚 |
 | `control/restart.py` | 重启意图、监督进程通信、恢复唤醒 |
 | `control/startup_wake.py` | 独立预约和投递一次下次启动唤醒 |
 | `control/service.py` | 框架拥有的执行队列和共享管理入口 |
@@ -31,7 +30,6 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | `system_status` | 版本、平台、运行状态、重启支持、插件和脱敏配置 |
 | `system_plugins` | 列表、增量扫描、启用、停用、重载、删除、ZIP 导入导出、Git 安装与手动检查/更新 |
 | `system_config` | 读取或更新框架 Settings |
-| `plugin_project` | 创建、签出、编辑、检查、构建页面、发布、历史版本和回滚 |
 | `system_operations` | 查询结果、构建日志，取消尚未执行的操作 |
 | `system_restart` | 本轮结束后重启，可在新进程中继续目标 |
 | `system_startup_wake` | 独立预约、查看或取消下一次启动唤醒 |
@@ -50,39 +48,16 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 
 `system_plugins` 的插件包动作也复用操作队列：`import` 传 `path`（容器内 ZIP 路径）和可选 `include_data`，排队暂存校验后发布，默认不启用、不恢复数据；`export` 传 `id` 和可选 `include_data`，结果写入 `/data/workspace/artifacts/plugin-<id>-<operation>.zip`，含数据时可能包含密钥。`list` 对 Git 安装插件返回脱敏 `source`。
 
-Git 安装与更新复用同一操作队列：`git_install`（参数 `url`、`ref`、`subdir`、`enable`）与 `git_update`（`id`，可选 `force`）返回 `operation_id`，日志和结果脱敏；`git_check` 为只读同步检查，返回远程提交与 SDK 页面重建需求，不排队也不自动触发更新。安装默认不启用，`ref` 留空时固定安装时解析的默认分支；更新只能使用原来源，不能原地改仓库或分支。更新在暂存目录完成拉取、校验与页面构建后才停启替换，失败恢复旧程序与来源记录，保留 `plugin_data`/KV 数据和原启用状态，依赖声明变化时标记建议重启。源码页面构建依赖运行镜像内置 `/app/plugin-sdk`，不运行 `npm install` 或插件安装脚本；容器未内置 SDK 时构建失败并保持旧版。删除插件或开发项目发布后清除 Git 来源绑定。
+Git 安装使用 `git_install`，传 `url` 和可选的 `ref`、`subdir`、`enable`。默认不启用，留空引用时固定默认分支。
 
-## 开发目录与流程
+## 使用 Git 开发插件
 
-```text
-/data/plugins/              已安装运行程序
-/data/plugin_projects/      开发项目，不自动执行
-/data/plugin_revisions/     发布前保存的旧版程序
-/data/plugin_data/          原有配置与业务文件
-/data/workspace/artifacts/  导出的 ZIP
-/app/plugin-sdk/src/        公共 Vue 组件、主题和插件 SDK
-/app/plugin-sdk/docs/       开发文档
-/app/plugin-sdk/build-page.mjs
-```
-
-通过 `plugin_project`：
-
-```json
-{"action":"create","id":"example_plugin","label":"示例","with_page":true}
-```
-
-`create` 生成使用公共 Plugin API 和 `@sakubot/ui` 的脚手架。修改既有第三方插件使用 `checkout`，不会覆盖已有开发目录。
-
-1. `read` 取得文件内容与 `file_version`。
-2. `write` 提供 `path/content/file_version`，并发变更时拒绝覆盖。
-3. `check` 检查 Python 语法、JSON 清单和 requirements 依赖。
-4. 有页面时提交 `build`；在收到完成唤醒后，再次 `check`。
-5. `publish` 传最新 `check` 返回的项目 `version`。旧版保存在 revisions。
-6. `versions` 列出版本，`rollback` 传 `revision` 恢复。
-
-页面源码变化后须重新构建。构建是生产打包，不运行测试。依赖检查支持版本与平台条件；check 只读，发布和回滚自动安装声明的 Python wheel，拒绝外部 URL 和版本冲突。SDK 自带公共 Vue/Vite 依赖，不自动安装插件自定义 npm 依赖。
-
-替换已有插件失败时尝试恢复旧程序并重新加载，首次发布失败时移除失败程序。回滚失败会记录错误，不假报成功。
+1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装插件的 `source.official` 只读，`source.dev` 是可选开发源。
+2. 使用 `workspace_shell` 在容器的 `/data/workspace/projects/<id>` 克隆或初始化独立仓库。通过文件工具或 Shell 编辑、检查、测试，核对 `git status` 和 `git diff`，按用户授权提交和推送。不要直接修改 `/data/plugins`。部署读取 Git 提交，未提交文件不会随更新生效。
+3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回官方最新版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
+4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。同一提交且本地干净时无需更新，仍可换源或重建页面。
+5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。
+6. 变更排队，在本轮结束后执行。用 `system_operations` 查看结果。框架在暂存目录校验同名包、解析依赖并构建页面，失败时恢复原程序和来源。成功后保留启用状态、配置和业务数据，依赖变化时按提示重启。历史版本由 Git 管理，回退可切至明确的提交，无法撤销业务数据迁移或外部操作。
 
 ## 重启与恢复
 

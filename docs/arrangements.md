@@ -14,7 +14,7 @@
 
 轮询等待从 `[interval_minutes-jitter_minutes, interval_minutes+jitter_minutes]` 均匀随机取值，分钟转换为秒。波动可为零，须小于正的间隔。每轮按当前时间检查主区间和全局条件，再筛选单项时间、状态、每日额度，从候选按正数 priority 权重抽选一个。概率为自身权重除以候选权重总和。无命中也重新随机等待；时间区间开放或状态改变不额外产生轮次。
 
-每项 data 含 name、enabled（默认true）、priority（默认1）、daily_max（默认1）、start_time/end_time（默认null）、state_conditions（默认[]）、condition_mode（默认all）。时间起含止不含，支持跨午夜，起止相同表示全天；单项不限时间时两端均为null，否则同时填写HH:MM。单项和主区间同时生效。
+每项 data 含 name、enabled（默认true）、priority（整数1～5对应极低、低、均等、较高、最高，默认3，旧数字权重一次性迁移为3）、daily_max（默认1，null表示不限次数）、start_time/end_time（默认null）、state_conditions（默认[]）、condition_mode（默认all）。时间起含止不含，支持跨午夜，起止相同表示全天；单项不限时间时两端均为null，否则同时填写HH:MM。单项和主区间同时生效。
 
 状态规则为 `{state_id,operator:"eq"|"ne",value}`，值保留JSON实际类型；all表示全部满足，any表示任一满足，空条件不限。复用 `runtime.states.conditions(...,unknown="block")`。未知、过期、缺失或提供者卸载均不匹配，“非”不能将其解释为事实。可选示例：`deepseek_balance.pricing_period == "off_peak"`；不会自动安装该条件或切换模型。
 

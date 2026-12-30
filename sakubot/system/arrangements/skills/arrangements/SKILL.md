@@ -10,7 +10,7 @@ functions:
 通过 `skill_tool(skill="arrangements.arrangements",func="arrangement_manage"或"arrangement_config",args={...})` 调用。完整参数见当前 functions，返回说明见 `references/operations.json`。
 
 1. `arrangement_config(action="get")` 查询统一配置及 version；`arrangement_manage(action="list")` 查询安排的真实 ID、version、事件 ID、今日次数及当前是否符合条件。按需 `system_state(action="list")` 查询状态 ID、枚举和实际类型。
-2. 新建使用 `arrangement_manage(action="save",definition={name:...,priority:1,daily_max:1})`，ID 由框架生成。编辑只传变化字段；编辑、启停、删除都必须传 id 与查询所得 expected_version。全局设置使用 `arrangement_config(action="save",definition={...},expected_version=...)`。
+2. 新建使用 `arrangement_manage(action="save",definition={name:...,priority:3,daily_max:1})`。priority 取整数 1～5，依次为极低、低、均等（默认）、较高、最高。daily_max 为 null 时不限次数，ID 由框架生成。编辑只传变化字段；编辑、启停、删除都必须传 id 与查询所得 expected_version。全局设置使用 `arrangement_config(action="save",definition={...},expected_version=...)`。
 3. 状态条件写为 `{state_id:真实ID,operator:"eq"或"ne",value:真实类型的值}`，state_conditions 为数组，condition_mode 为 all/any。空数组不限。未知、过期、提供者不可用均不匹配，“非”也不会绕过有效性检查。
 4. save可同时提交bindings变更数组，和definition同事务保存，不立即执行。每项action为save/delete（默认save）；新增省略绑定id，编辑或解绑携带真实绑定id与字符串expected_version。唤醒只填target_kind="wake"、prompt；脚本填target_kind="script"、script_id、params。未提及的绑定保留。查询同时返回直接绑定bindings及只读覆盖范围wildcard_bindings，不需自行拼事件ID。也可用script_binding管理泛事件arrangements.triggered.*。每次编写或修改脚本前重新查阅script-automation技能及script_development。
 5. `arrangement_manage(action="status")` 查看全局和单项条件结果；history 可选 id，仅该安排的触发记录；省略 id 查询所有轮询，包括未命中。使用 next_before 翻页。写入结果未知时先查询，不自动重放新建。

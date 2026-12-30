@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from sakubot.config import Config
 from sakubot.plugin import Invocation
@@ -21,6 +21,49 @@ class PersonaChatTests(unittest.IsolatedAsyncioTestCase):
         self.store = Store(root)
         self.addCleanup(self.store.db.close)
         self.runtime = Runtime(Config(), self.store)
+
+    async def test_legacy_notices_and_persona_defaults(self):
+        path = self.runtime.config.path
+        path.write_text(json.dumps({'request_retry': {'max_retries': 4, 'retry_notice': '',
+            'exhausted_notice': '（睡着了）', 'fatal_notice': '没精力理你了…'}, 'compression_notice': '整理'}))
+        runtime = Runtime(Config(), self.store)
+        self.assertEqual(runtime.config.public()['request_retry'], {'max_retries': 4})
+        self.assertNotIn('compression_notice', json.loads(path.read_text()))
+        old = runtime.personas.get('default')
+        self.assertEqual((old['retry_notice'], old['failure_notice'], old['compression_notice']),
+                         ('', '没精力理你了…', '整理'))
+        new = runtime.personas.save('新', '提示')
+        self.assertEqual(new['retry_notice'], '刚刚开小差了，让我尝试重新集中注意力')
+        self.assertEqual(new['compression_notice'], '稍等，脑子太乱了，给我点时间让我整理一下思绪')
+        runtime.personas.save('新', '提示', new['id'], failure_notice='')
+        self.assertEqual(runtime.personas.save('改名', '提示', new['id'])['failure_notice'], '')
+        with self.assertRaises(ValueError):
+            runtime.personas.save('新', '提示', retry_notice='x' * 2001)
+
+    async def test_model_notices_follow_invocation_persona(self):
+        runtime = self.runtime
+        persona = runtime.personas.save('新', '提示', retry_notice='重试', failure_notice='失败')
+        runtime.conversation.notify = AsyncMock()
+        runtime.prepare_agent = lambda inv: None
+        runtime.prepare_wake_batch = AsyncMock()
+        runtime.save_trace = lambda *args: None
+        runtime.compression.compact = AsyncMock()
+        for retryable in (True, False):
+            async def complete(*args, **kwargs):
+                error = RuntimeError('mock failure')
+                if retryable:
+                    for attempt in (1, 2):
+                        await kwargs['on_retry'](error, attempt, 1, 'network')
+                await kwargs['on_failure'](error, retryable, 2, 'mock')
+                raise error
+            runtime.model = Mock(complete=complete)
+            inv = Invocation('notice', 'main', agent_id='main', persona_id=persona['id'],
+                             metadata={'_prompt_header': 'Test', '_model_settings': runtime.config.settings})
+            with self.assertRaisesRegex(RuntimeError, 'mock failure'):
+                await runtime.agent_loop([{'role': 'user', 'content': 'test'}], inv)
+            self.assertEqual([call.args[0] for call in runtime.conversation.notify.await_args_list],
+                             ['重试', '失败'] if retryable else ['失败'])
+            runtime.conversation.notify.reset_mock()
 
     async def test_persona_avatar_is_validated_saved_preserved_and_removed(self):
         personas = self.runtime.personas

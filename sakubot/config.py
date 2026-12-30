@@ -154,9 +154,9 @@ class AgentPreferences(BaseModel):
 
 class ProgressReminderSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    enabled: bool = False
-    tool_threshold: int = Field(5, ge=1, le=1000)
-    seconds_threshold: float = Field(30, ge=1, le=86400)
+    enabled: bool = True
+    tool_threshold: int = Field(10, ge=1, le=1000)
+    seconds_threshold: float = Field(60, ge=1, le=86400)
     mode: Literal['remind', 'require'] = 'remind'
     prompt: str = Field(
         '请使用 message_send 向当前主会话源简短说明刚刚完成了什么，以及接下来准备做什么。无需罗列工具，不要泄露当前会话源不应获知的信息。',
@@ -166,9 +166,6 @@ class ProgressReminderSettings(BaseModel):
 class RequestRetrySettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     max_retries: int = Field(3, ge=0, le=10)
-    retry_notice: str = Field("刚刚开小差了，让我尝试重新集中注意力", max_length=2000)
-    exhausted_notice: str = Field("（睡着了）", max_length=2000)
-    fatal_notice: str = Field("没精力理你了…", max_length=2000)
 
 
 class WebSearchSettings(BaseModel):
@@ -228,6 +225,7 @@ class Settings(BaseModel):
     tts_model_id: str = ""
     main_persona_id: str = "default"
     max_steps: int = Field(16, ge=1, le=64)
+    unlimited_steps: bool = False
     context_chars: int = Field(48000, ge=8000, le=200000)
     plugins: list[str] = Field(default_factory=list)
 
@@ -247,7 +245,6 @@ class Settings(BaseModel):
 
     progress_reminder: ProgressReminderSettings = Field(default_factory=ProgressReminderSettings)
     request_retry: RequestRetrySettings = Field(default_factory=RequestRetrySettings)
-    compression_notice: str = Field("稍等，脑子太乱了，给我点时间让我整理一下思绪", max_length=2000)
     compression_enabled: bool = True
     compression_mode: Literal["llm_summary", "truncate"] = "llm_summary"
     compression_threshold: float = Field(0.8, ge=0.1, le=0.95)
@@ -357,7 +354,10 @@ class Config:
                 self.atomic(legacy_path, json.dumps(legacy_processing, ensure_ascii=False, indent=2) + "\n")
             migrated = True
         self.legacy_persona = raw.get("persona", "")
-        self.settings = Settings.model_validate(raw)
+        from .personas import extract_legacy_notices
+        current = dict(raw)
+        self.legacy_notices = extract_legacy_notices(current)
+        self.settings = Settings.model_validate(current)
         if 'plugins' in raw and raw['plugins'] != self.settings.plugins:
             raw['plugins'] = self.settings.plugins
             migrated = True

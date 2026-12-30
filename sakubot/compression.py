@@ -291,11 +291,13 @@ class Compression:
         self.persist(inv);event('started')
         try:
             # Only foreground threshold compression interrupts the conversation with a notice.
-            if trigger == 'threshold' and inv.agent_id == 'main' and settings.compression_notice.strip():
+            if trigger == 'threshold' and inv.agent_id == 'main':
                 try:
-                    await self.runtime.conversation.notify(settings.compression_notice.strip(), source='agents',
-                        response_id='compression:'+record['id'], invocation=inv,
-                        meta={'compression_id': record['id'], 'compression_trigger': trigger})
+                    text = self.runtime.personas.get(inv.persona_id)['compression_notice'].strip()
+                    if text:
+                        await self.runtime.conversation.notify(text, source='agents',
+                            response_id='compression:'+record['id'], invocation=inv,
+                            meta={'compression_id': record['id'], 'compression_trigger': trigger})
                 except Exception as exc:
                     record['notice_error']=type(exc).__name__
             position = max((row.get('_history_position', 0) for row in selected), default=0)

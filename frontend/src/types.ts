@@ -7,10 +7,10 @@ export interface Configuration {
   tts_model_id: string
   main_persona_id: string
   max_steps: number
+  unlimited_steps: boolean
   wake_prompt_template: string
   progress_reminder: { enabled: boolean; tool_threshold: number; seconds_threshold: number; mode: 'remind' | 'require'; prompt: string }
-  request_retry: { max_retries: number; retry_notice: string; exhausted_notice: string; fatal_notice: string }
-  compression_notice: string
+  request_retry: { max_retries: number }
   compression_enabled: boolean
   compression_mode: 'llm_summary' | 'truncate'
   compression_threshold: number
@@ -254,7 +254,17 @@ export interface Delivery {
   at: number
 }
 
+export type GitMode = 'custom' | 'official' | 'dev'
+export interface GitLocation {
+  url: string
+  ref: string
+  ref_kind: string
+  subdir: string
+}
 export interface PluginSource {
+  active: GitMode
+  official?: GitLocation | null
+  dev?: GitLocation | null
   type: 'git'
   url: string
   ref: string
@@ -286,6 +296,12 @@ export interface PluginInfo {
   source?: PluginSource
 }
 export interface PluginGitCheck {
+  target: GitLocation & { mode: GitMode }
+  check_token: string
+  relation: 'ahead' | 'same' | 'behind' | 'diverged' | 'unrelated' | 'unknown'
+  ahead: number | null
+  behind: number | null
+  warnings: string[]
   name: string
   source: PluginSource
   url: string
@@ -340,6 +356,9 @@ export interface PluginRegistry {
   plugins: PluginInfo[]
 }
 export interface Persona {
+  retry_notice: string
+  failure_notice: string
+  compression_notice: string
   id: string
   name: string
   prompt: string

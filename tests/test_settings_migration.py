@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from sakubot.config import Config
+from sakubot.config import Config, Settings
 from sakubot.components import RETIRED, system_ids
 from sakubot.control.configuration import Configuration
 from sakubot.conversation import Conversation
@@ -20,6 +20,14 @@ from sakubot.wake_prompt import LEGACY_AFFECT_DEFAULT, render, validate_environm
 
 
 class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
+    def test_progress_reminder_defaults_and_explicit_overrides(self):
+        defaults = Settings().progress_reminder
+        self.assertTrue(defaults.enabled)
+        self.assertEqual((defaults.tool_threshold, defaults.seconds_threshold, defaults.mode), (10, 60, 'remind'))
+        saved = Settings(progress_reminder={'enabled': False, 'tool_threshold': 5, 'seconds_threshold': 30})
+        self.assertFalse(saved.progress_reminder.enabled)
+        self.assertEqual((saved.progress_reminder.tool_threshold, saved.progress_reminder.seconds_threshold), (5, 30))
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

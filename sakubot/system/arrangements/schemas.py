@@ -14,8 +14,8 @@ WINDOW = {'start_time': {'type': ['string', 'null'], 'description': '每日起�
           'end_time': {'type': ['string', 'null'], 'description': '每日终点 HH:MM，不包含；支持跨午夜，两端相同为全天'}}
 ITEM = object_schema({
     'name': text('安排名称，新建必填'), 'enabled': {'type': 'boolean', 'description': '启停，默认 true'},
-    'priority': {'type': 'number', 'exclusiveMinimum': 0, 'description': '抽选权重，默认 1；概率为自身权重／候选总权重'},
-    'daily_max': {'type': 'integer', 'minimum': 1, 'description': '每日事件生成上限，默认 1'},
+    'priority': {'type': 'integer', 'enum': [1, 2, 3, 4, 5], 'description': '抽中概率依次为极低、低、均等、较高、最高，默认 3，按相对权重抽选'},
+    'daily_max': {'type': ['integer', 'null'], 'minimum': 1, 'description': '每日事件生成上限，默认 1，null 不限次数'},
     **WINDOW, **CONDITIONS,
 })
 CONFIG = object_schema({

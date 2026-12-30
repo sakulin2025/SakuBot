@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowReactive } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useConsole } from '../stores/console'
+import SLevelSlider from '../components/ui/SLevelSlider.vue'
 import OverviewDisclosure from './OverviewDisclosure.vue'
 
 const presets = [
@@ -18,43 +19,12 @@ function duration(minutes: number) {
   return `${numberFormat.format(minutes)} 分钟`
 }
 
-const bubbleCounts = [0, 3, 6, 10, 15, 21, 28]
-let nextBubbleId = 0
-
-function randomBetween(min: number, max: number) {
-  return min + Math.random() * (max - min)
-}
-
-function createBubble(initial = false) {
-  const lifetime = randomBetween(0.94, 1.06)
-  return {
-    id: nextBubbleId++,
-    style: {
-      '--bubble-left': `${randomBetween(2, 98)}%`,
-      '--bubble-top': `${randomBetween(12, 72)}%`,
-      '--bubble-size': `${randomBetween(3, 8)}px`,
-      '--bubble-lifetime': lifetime,
-      '--bubble-delay': initial ? -Math.random() * lifetime : randomBetween(0.02, 0.28),
-      '--bubble-start-x': `${randomBetween(8, 25)}px`,
-      '--bubble-end-x': `${-randomBetween(26, 58)}px`,
-      '--bubble-end-y': `${randomBetween(-10, 3)}px`,
-      '--bubble-opacity': randomBetween(0.45, 0.85),
-    },
-  }
-}
-
-const bubblePool = shallowReactive(Array.from({ length: Math.max(...bubbleCounts) }, () => createBubble(true)))
-
-function replaceBubble(index: number, id: number) {
-  if (bubblePool[index].id === id) bubblePool[index] = createBubble()
-}
-
 const store = useConsole()
 const schedule = computed(() => store.status?.arrangement_schedule)
 const disabled = computed(() => !schedule.value || store.savingArrangementSchedule)
 const expanded = ref(false)
 const preview = ref<number | null>(null)
-const slider = ref<HTMLInputElement>()
+const slider = ref<InstanceType<typeof SLevelSlider>>()
 
 const exactPreset = computed(() => {
   const current = schedule.value
@@ -82,27 +52,6 @@ const nearestPreset = computed(() => {
 
 const position = computed(() => preview.value ?? nearestPreset.value)
 const highest = computed(() => position.value === presets.length)
-const bubbles = computed(() => expanded.value ? bubblePool.slice(0, bubbleCounts[position.value]) : [])
-const trackStyle = computed(() => {
-  const level = position.value
-  const progress = presets.length > 1 ? Math.max(0, level - 1) / (presets.length - 1) : 0
-  const startMix = Math.round(46 + progress * 34)
-  const baseMix = Math.round(68 + progress * 32)
-  const warmProgress = level > 3 ? (level - 3) / (presets.length - 3) : 0
-  const warmMix = Math.round(warmProgress * 56)
-  const start = `color-mix(in srgb, var(--accent) ${startMix}%, var(--surface))`
-  const base = `color-mix(in srgb, var(--accent) ${baseMix}%, var(--surface))`
-  return {
-    '--frequency-progress': `${(level / presets.length) * 100}%`,
-    '--bubble-duration': `${(5.6 - (level - 1) * 0.78) / 2}s`,
-    '--frequency-start': start,
-    '--frequency-base': base,
-    '--frequency-warm-stop': warmMix ? '55%' : '100%',
-    '--frequency-hot': warmMix
-      ? `color-mix(in srgb, #e85c38 ${warmMix}%, var(--accent))`
-      : base,
-  }
-})
 const valueText = computed(() => {
   const current = schedule.value
   if (!current) return '正在读取'
@@ -132,7 +81,7 @@ async function applyPreset(index: number) {
     return
   }
   const preset = presets[index - 1]
-  const restoreFocus = document.activeElement === slider.value
+  const restoreFocus = document.activeElement === slider.value?.slider
   preview.value = index
   try {
     await store.saveArrangementFrequency(preset ? { enabled: true, ...preset } : { enabled: false })
@@ -140,7 +89,7 @@ async function applyPreset(index: number) {
     preview.value = null
     if (restoreFocus) {
       await nextTick()
-      if (document.activeElement === document.body) slider.value?.focus({ preventScroll: true })
+      if (document.activeElement === document.body) slider.value?.slider?.focus({ preventScroll: true })
     }
   }
 }
@@ -156,40 +105,22 @@ async function applyPreset(index: number) {
     content-id="planning-frequency-content"
     :aria-busy="store.savingArrangementSchedule || undefined"
   >
-    <div class="frequency-range" :style="trackStyle">
-      <input
-        id="planning-frequency"
-        ref="slider"
-        type="range"
-        min="0"
-        :max="presets.length"
-        step="1"
-        :value="position"
-        aria-labelledby="planning-frequency-content-title"
-        :aria-valuetext="valueText"
-        :aria-describedby="highest ? 'planning-frequency-warning' : undefined"
-        :disabled="disabled"
-        @input="preview = sliderPosition($event)"
-        @change="applyPreset(sliderPosition($event))"
-        @click="applyPreset(sliderPosition($event))"
-        @pointercancel="clearPreview"
-        @blur="clearPreview"
-      />
-      <div class="frequency-track" aria-hidden="true">
-        <div class="frequency-travel">
-          <div class="frequency-fill" :class="{ empty: position === 0 }">
-            <span
-              v-for="(bubble, index) in bubbles"
-              :key="bubble.id"
-              class="frequency-bubble"
-              :style="bubble.style"
-              @animationend="replaceBubble(index, bubble.id)"
-            />
-          </div>
-          <span class="frequency-thumb" />
-        </div>
-      </div>
-    </div>
+    <SLevelSlider
+      id="planning-frequency"
+      ref="slider"
+      :model-value="position"
+      :active="expanded"
+      :max="presets.length"
+      aria-labelledby="planning-frequency-content-title"
+      :aria-valuetext="valueText"
+      :aria-describedby="highest ? 'planning-frequency-warning' : undefined"
+      :disabled="disabled"
+      @update:model-value="preview = $event"
+      @change="applyPreset(sliderPosition($event))"
+      @click="applyPreset(sliderPosition($event))"
+      @pointercancel="clearPreview"
+      @blur="clearPreview"
+    />
     <div class="frequency-details">
       <span class="frequency-value">{{ valueText }}</span>
       <span v-if="highest" id="planning-frequency-warning" class="frequency-warning">额度使用量较大</span>
@@ -201,73 +132,4 @@ async function applyPreset(index: number) {
 .frequency-details { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 12px; margin-top: 2px; }
 .frequency-value { color: var(--accent); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .frequency-warning { color: var(--warning); font-size: 12px; white-space: nowrap; }
-.frequency-range { --thumb-size: 30px; position: relative; height: 44px; margin-top: 2px; }
-.frequency-range input {
-  appearance: none;
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 1;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.frequency-range input::-webkit-slider-thumb { appearance: none; width: var(--thumb-size); height: var(--thumb-size); }
-.frequency-range input::-moz-range-thumb { width: var(--thumb-size); height: var(--thumb-size); border: 0; }
-.frequency-range input:disabled { cursor: default; }
-.frequency-track { position: absolute; inset-inline: 0; top: 50%; height: 28px; transform: translateY(-50%); border-radius: 99px; background: var(--control-track); pointer-events: none; }
-.frequency-travel { position: absolute; inset-block: 0; inset-inline: calc(var(--thumb-size) / 2); }
-.frequency-fill {
-  position: absolute;
-  inset-block: 0;
-  left: calc(var(--thumb-size) / -2);
-  width: calc(var(--frequency-progress) + var(--thumb-size) / 2);
-  overflow: hidden;
-  border-radius: 99px 0 0 99px;
-  background: linear-gradient(
-    105deg,
-    var(--frequency-start) 0%,
-    var(--frequency-base) var(--frequency-warm-stop),
-    var(--frequency-hot) 100%
-  );
-  transition: width var(--s-motion);
-}
-.frequency-fill.empty { width: 0; }
-.frequency-bubble {
-  position: absolute;
-  top: var(--bubble-top);
-  left: var(--bubble-left);
-  width: var(--bubble-size);
-  height: var(--bubble-size);
-  border: 1px solid color-mix(in srgb, var(--accent-contrast) 70%, transparent);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent-contrast) 20%, transparent);
-  animation: frequency-drift calc(var(--bubble-duration) * var(--bubble-lifetime)) linear both;
-  animation-delay: calc(var(--bubble-duration) * var(--bubble-delay));
-}
-@keyframes frequency-drift {
-  from { opacity: 0; transform: translate(var(--bubble-start-x), 3px) scale(.7); }
-  24%, 66% { opacity: var(--bubble-opacity); }
-  to { opacity: 0; transform: translate(var(--bubble-end-x), var(--bubble-end-y)) scale(1.12); }
-}
-.frequency-thumb {
-  position: absolute;
-  left: var(--frequency-progress);
-  top: 50%;
-  width: var(--thumb-size);
-  height: var(--thumb-size);
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: var(--slider-thumb);
-  box-shadow: 0 1px 4px var(--shadow-color);
-  transition: left var(--s-motion), box-shadow var(--s-motion);
-}
-.frequency-range input:focus-visible + .frequency-track .frequency-thumb { box-shadow: var(--s-ring); }
-@media (prefers-reduced-motion: reduce) {
-  .frequency-fill, .frequency-thumb { transition: none; }
-  .frequency-bubble { display: none; }
-}
 </style>

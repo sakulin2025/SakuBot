@@ -23,12 +23,42 @@ interface Overview {
   items: TimelineItem[]
   arrangements: Arrangement[]
 }
+interface UpdateStatus {
+  current: string
+  latest: { version: string; tag: string; url: string; published_at: string } | null
+  available: boolean
+  ignored_version: string
+}
 
 const store = useConsole()
 const snapshot = shallowRef<Overview>()
 const failed = ref(false)
+const update = ref<UpdateStatus | null>(null)
+const ignoringUpdate = ref(false)
 const now = ref(Date.now())
 let clock: ReturnType<typeof setInterval>
+let updateAbort: AbortController | undefined
+
+const latestUpdate = computed(() => {
+  const value = update.value
+  return value?.available && value.latest ? value.latest : null
+})
+
+async function ignoreUpdate() {
+  const latest = update.value?.latest
+  if (!latest || ignoringUpdate.value) return
+  ignoringUpdate.value = true
+  try {
+    update.value = await api<UpdateStatus>('update-check/ignore', {
+      method: 'POST',
+      body: { version: latest.version },
+    })
+  } catch (error) {
+    store.toast(error instanceof Error ? error.message : '忽略失败', true)
+  } finally {
+    ignoringUpdate.value = false
+  }
+}
 
 const dateFormat = computed(() => new Intl.DateTimeFormat('zh-CN', {
   timeZone: snapshot.value?.timezone, month: 'long', day: 'numeric', weekday: 'long',
@@ -102,8 +132,18 @@ watch(() => store.status?.arrangement_schedule?.version, (_, __, onCleanup) => {
   void poll()
 }, { immediate: true })
 
-onMounted(() => { clock = setInterval(() => { now.value = Date.now() }, 1000) })
-onUnmounted(() => clearInterval(clock))
+onMounted(() => {
+  clock = setInterval(() => { now.value = Date.now() }, 1000)
+  updateAbort = new AbortController()
+  const signal = updateAbort.signal
+  void api<UpdateStatus>('update-check', { signal })
+    .then((result) => { if (!signal.aborted) update.value = result })
+    .catch(() => {})
+})
+onUnmounted(() => {
+  clearInterval(clock)
+  updateAbort?.abort()
+})
 </script>
 
 <template>
@@ -134,6 +174,26 @@ onUnmounted(() => clearInterval(clock))
         </a>
       </div>
     </section>
+
+    <SCard v-if="latestUpdate" class="update-notice" aria-label="版本更新">
+      <div class="update-notice-row">
+        <div class="update-notice-copy">
+          <span class="update-notice-icon"><UiIcon name="gitUpdate" :size="19" /></span>
+          <strong>发现新版本 v{{ latestUpdate.version }}</strong>
+        </div>
+        <div class="update-notice-actions">
+          <SButton size="small" :loading="ignoringUpdate" @click="ignoreUpdate">忽略此版本</SButton>
+          <a
+            class="button primary compact"
+            :href="latestUpdate.url"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <UiIcon name="external" :size="14" />查看发行日志
+          </a>
+        </div>
+      </div>
+    </SCard>
 
     <PlanningFrequency />
 
@@ -203,6 +263,13 @@ onUnmounted(() => clearInterval(clock))
 @keyframes start-chat-bob { 0%, 100% { transform: translateY(0) rotate(0); } 45% { transform: translateY(-1.5px) rotate(-5deg); } 55% { transform: translateY(-1.5px) rotate(5deg); } }
 @keyframes start-chat-sheen { 0%, 55% { left: -45%; } 85%, 100% { left: 125%; } }
 @keyframes start-chat-glow { 0%, 100% { box-shadow: 0 7px 20px color-mix(in srgb, var(--accent) 28%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent); } 50% { box-shadow: 0 9px 28px color-mix(in srgb, var(--accent) 52%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 38%, transparent); } }
+.update-notice { border-color: var(--accent-border); background: linear-gradient(110deg, var(--accent-soft), var(--surface)); }
+.update-notice-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 12px 18px; }
+.update-notice-copy { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.update-notice-copy strong { font-size: 14px; }
+.update-notice-icon { display: grid; flex-shrink: 0; width: 32px; height: 32px; place-items: center; border-radius: 10px; color: var(--accent); background: var(--surface); }
+.update-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.update-notice-actions a { text-decoration: none; }
 .planning-status { display: flex; align-items: baseline; gap: 7px; margin: 7px 0 0; color: var(--muted); font-size: 13px; }
 .planning-status-text { min-width: 0; overflow-wrap: anywhere; }
 .status-dot { flex: 0 0 7px; height: 7px; margin-bottom: 1px; border-radius: 50%; background: var(--muted); }
@@ -231,6 +298,7 @@ onUnmounted(() => clearInterval(clock))
   .greeting h1 { font-size: 21px; }
   .greeting-footer { gap: 10px; }
   .greeting-meta { flex: 1 1 auto; min-width: 0; gap: 2px 10px; font-size: 12px; }
+  .update-notice-row { align-items: flex-start; flex-direction: column; padding: 12px 14px; }
   .start-chat { flex: 0 0 auto; height: 36px; }
   .timeline-row { grid-template-columns: 43px 32px minmax(0, 1fr); gap: 8px; }
   .timeline, .arrangement-list { padding-inline: 16px; }

@@ -15,7 +15,7 @@
       "save": {
         "parameters": {
           "id": "新建省略，更新必填",
-          "definition": "部分配置对象，新建必填 name；enabled默认true、priority默认1、daily_max默认1、start_time/end_time默认null、state_conditions默认[]、condition_mode默认all",
+          "definition": "部分配置对象，新建必填 name；enabled默认true、priority为1至5的整数（极低、低、均等、较高、最高，默认3）、daily_max默认1（null不限次数）、start_time/end_time默认null、state_conditions默认[]、condition_mode默认all",
           "expected_version": "更新必填，使用最近查询的整数 version",
           "bindings": "bindings 为可选变更数组，先校验再与源同事务保存。action=save/delete默认save；新增省略id，编辑/解绑须id与绑定字符串expected_version。未提及绑定保留；空数组不清空。wake必填target_kind和prompt；script必填target_kind、真实script_id、params。name省略自动命名。源查询返回bindings、wildcard_bindings、binding_count，各绑定含version；通配绑定须前往通用绑定管理修改。"
         },

@@ -2,7 +2,7 @@
 name: system-control
 description: 管理 SakuBot、动态加载或重载插件、导入导出插件包、从 Git 安装或手动更新第三方插件、开发和发布第三方插件，以及安排重启后继续任务。
 # generated skill entries
-functions: {"plugin_project": {"backend": "plugin_project", "timeout": 120}, "system_config": {"backend": "system_config", "timeout": 120}, "system_operations": {"backend": "system_operations", "timeout": 120}, "system_plugins": {"backend": "system_plugins", "timeout": 120}, "system_restart": {"backend": "system_restart", "timeout": 120}, "system_startup_wake": {"backend": "system_startup_wake", "timeout": 120}, "system_status": {"backend": "system_status", "timeout": 120}}
+functions: {"system_config": {"backend": "system_config", "timeout": 120}, "system_operations": {"backend": "system_operations", "timeout": 120}, "system_plugins": {"backend": "system_plugins", "timeout": 120}, "system_restart": {"backend": "system_restart", "timeout": 120}, "system_startup_wake": {"backend": "system_startup_wake", "timeout": 120}, "system_status": {"backend": "system_status", "timeout": 120}}
 # end generated skill entries
 ---
 
@@ -16,7 +16,7 @@ functions: {"plugin_project": {"backend": "plugin_project", "timeout": 120}, "sy
 返回与分支说明见 `references/operations.json`。确需逐步使用工具时，通过 `tool_search` 找到插件或 MCP 服务器组，再 `tool_load(type=..., id=...)` 整组加载。
 <!-- skill-execution:end -->
 
-通过 system_status、system_plugins、system_config、plugin_project、system_operations、system_restart 和 system_startup_wake 操作框架。只有主智能体可调用这些管理函数。
+通过 system_status、system_plugins、system_config、system_operations、system_restart 和 system_startup_wake 操作框架。只有主智能体可调用这些管理函数。
 
 ## 操作与结果
 
@@ -30,20 +30,15 @@ functions: {"plugin_project": {"backend": "plugin_project", "timeout": 120}, "sy
 - 导出使用 `action=export` 和 `id`，结果在 `/data/workspace/artifacts/plugin-<id>-<operation>.zip`；默认只含程序，`include_data=true` 才包含配置与业务数据，可能含密钥，只在用户要求时导出并按指定目标交付。
 - Git 安装使用 `action=git_install`，支持 `url`、`ref`、`subdir`、`enable`。默认不启用；`url` 不能内嵌账号或令牌；`ref` 留空时在安装时解析并固定默认分支，后续检查和更新不重新解析远程 HEAD；`subdir` 留空时使用根目录或自动识别唯一子包，多包必须指定。
 - Git 安装与更新只接受包含 `plugin.json` 和 `__init__.py` 的包目录，先在暂存目录克隆、校验语法/清单/依赖/`requires.sakubot` 兼容范围与符号链接，再发布程序或替换旧版。页面源码会在暂存目录用当前镜像内置 SDK 构建；自动安装声明的 Python wheel，不执行 `npm install` 或插件安装脚本。依赖冲突或构建失败时保持旧版。删除时清理不再使用的托管依赖，禁用时保留。
-- 更新前可先调用 `action=git_check` 同步只读检查，返回远程 commit 差异、SDK 页面重建需求（`sdk_changed`/`page_rebuild_required`）和本地改动状态；它不会自动更新。确认后使用 `action=git_update` 和 `id` 排队更新，只使用已记录来源，不能原地更换仓库或分支，需要更换时先删除再重装。
-- 更新在暂存目录完成拉取、校验和页面重建后才等待插件空闲并替换，失败恢复旧程序、来源记录和原启用状态。默认保留 `plugin_data`、KV 业务数据和启用状态；依赖声明变化时结果会标记 `restart_recommended`，应按提示安排重启。`list` 返回的 `source` 是脱敏 Git 来源；删除插件或从开发项目发布会清除来源绑定。
 
-## 开发与发布
+## 使用 Git 开发插件
 
-1. 先查看现有插件、需求和 SDK 文档，避免重复创建。plugin_project.sdk 返回开发文档位置。
-2. create 生成独立开发项目；修改已有第三方插件先 checkout。不要直接修改正在运行的程序。
-3. read 获取 file_version；write 带该版本，冲突后重新读取，不强行覆盖。
-4. check 进行静态语法、JSON 清单和依赖检查，不运行代码或测试。在插件根目录 requirements.txt 声明 Python 依赖，发布或回滚时自动安装，拒绝 URL、源码包和版本冲突。
-5. 有管理页面时先提交 build，在下一轮查看构建结果。页面使用 @sakubot/ui 公共 Vue 组件和主题。
-6. 用最新 check 的 version 提交 publish，运行中的目标插件默认等待空闲；旧版保存在 revisions。加载失败会尝试恢复上一版。
-7. versions 与 rollback 可以恢复之前发布的版本。默认保留配置和数据；代码回滚无法撤销插件已执行的数据迁移或外部操作。
-
-开发项目路径为 /data/plugin_projects，发布程序为 /data/plugins，旧版程序为 /data/plugin_revisions。配置和业务数据保持原有位置。
+1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装插件的 `source.official` 只读，`source.dev` 是可选开发源。
+2. 使用 `workspace_shell` 在容器的 `/data/workspace/projects/<id>` 克隆或初始化独立仓库。通过文件工具或 Shell 编辑、检查、测试，核对 `git status` 和 `git diff`，按用户授权提交和推送。不要直接修改 `/data/plugins`。部署读取 Git 提交，未提交文件不会随更新生效。
+3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回官方最新版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
+4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。同一提交且本地干净时无需更新，仍可换源或重建页面。
+5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。
+6. 变更排队，在本轮结束后执行。用 `system_operations` 查看结果。框架在暂存目录校验同名包、解析依赖并构建页面，失败时恢复原程序和来源。成功后保留启用状态、配置和业务数据，依赖变化时按提示重启。历史版本由 Git 管理，回退可切至明确的提交，无法撤销业务数据迁移或外部操作。
 
 ## 重启
 

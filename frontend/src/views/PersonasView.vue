@@ -17,7 +17,18 @@ const deleting = ref<Persona | null>(null)
 const busy = ref(false)
 const avatarInput = ref<HTMLInputElement>()
 const avatarBusy = ref(false)
+const noticeDefaults = {
+  retry_notice: '刚刚开小差了，让我尝试重新集中注意力',
+  failure_notice: '没精力理你了…',
+  compression_notice: '稍等，脑子太乱了，给我点时间让我整理一下思绪',
+}
+const noticeFields = [
+  ['retry_notice', '模型请求重试提示'],
+  ['failure_notice', '模型请求失败提示'],
+  ['compression_notice', '上下文压缩提示'],
+] as const
 const form = reactive({
+  ...noticeDefaults,
   id: '',
   name: '',
   prompt: '',
@@ -45,6 +56,9 @@ function edit(p?: Persona) {
     id: p?.id || '',
     name: p?.name || '',
     prompt: p?.prompt || '',
+    retry_notice: p?.retry_notice ?? noticeDefaults.retry_notice,
+    failure_notice: p?.failure_notice ?? noticeDefaults.failure_notice,
+    compression_notice: p?.compression_notice ?? noticeDefaults.compression_notice,
     avatar: p?.avatar || '',
     visible_plugins: p?.visible_plugins == null ? null : [...p.visible_plugins],
   })
@@ -229,6 +243,10 @@ async function remove() {
           spellcheck="false"
         ></STextarea>
         <span class="character-count">{{ form.prompt.length }}</span>
+      </div>
+      <div v-for="[key, label] in noticeFields" :key="key" class="field">
+        <label :for="key">{{ label }}</label>
+        <STextarea :id="key" v-model="form[key]" rows="2" maxlength="2000" />
       </div>
       <div class="field">
         <div class="persona-plugin-heading">

@@ -12,6 +12,7 @@ from sakubot.plugin import Invocation
 from sakubot.runtime import Runtime
 from sakubot.source_trust import may_manage
 from sakubot.store import Store, encode
+from sakubot.tool_access import ToolAccess
 from sakubot.wake_routing import absorbable_wakes
 
 
@@ -21,11 +22,15 @@ class FailedRequestRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.store = Store(Path(directory.name))
         self.addCleanup(self.store.db.close)
-        settings = NS(ready=lambda: True, conversation_source_trust={}, conversation=NS(source_change_enabled=True,
+        settings = NS(ready=lambda: True, unlimited_steps=False, conversation_source_trust={}, conversation=NS(source_change_enabled=True,
                       wake_insertion='same_source_boundary', same_source_priority=False))
         self.runtime = NS(store=self.store, conversation=None, current_run=None,
                           config=NS(settings=settings), live=Mock(), chat=Mock(),
                           changed=asyncio.Event(), registry=NS(), error='')
+        self.runtime.tool_access = ToolAccess(self.runtime)
+        self.runtime.main_activity = Mock()
+        self.runtime.persona_chat_fields = Mock(return_value={})
+        self.runtime.workspaces = NS(message_info=lambda inv: {})
         self.runtime.conversation = Conversation(self.runtime)
         self.runtime.failed_requests = FailedRequests(self.runtime)
         for identifier in ('alpha', 'bravo', 'charlie'):
@@ -60,6 +65,18 @@ class FailedRequestRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.failed_requests.queue(self.first['id'])
         return self.store.one('SELECT * FROM events WHERE id=?', (self.first['id'],))
 
+    def test_retry_restores_final_request_without_new_tool_budget(self):
+        self.checkpoint['metadata']['_remaining_tool_rounds'] = 0
+        self.checkpoint['one_shot'] = [{'role': 'system', 'content': '只回复文字',
+            '_injection': {'source': 'framework.tool_round_limit', 'lifetime': 'request'}}]
+        queued = self.queue_retry()
+        self.runtime.current_run = {'id': 'new'}
+        inv = Invocation('new', 'main', metadata={'_prompt_header': 'Current prompt'})
+        messages = self.runtime.failed_requests.restore(queued, inv)
+        self.assertEqual(inv.metadata['_remaining_tool_rounds'], 0)
+        self.assertEqual(inv.temporary_next, self.checkpoint['one_shot'])
+        self.assertEqual(Runtime.absorb_wakes(self.runtime, messages, inv), 0)
+
     def test_queued_retry_stays_out_of_normal_wake_absorption(self):
         queued = self.queue_retry()
         data = json.loads(queued['meta'])
@@ -72,7 +89,7 @@ class FailedRequestRoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_worker_restores_before_callbacks_without_consuming_new_pending(self):
         self.queue_retry()
         self.runtime.control = NS(quiescing=lambda: False)
-        self.runtime.agents = NS(get=lambda name: NS(dispatch=AsyncMock()))
+        self.runtime.agents = NS(instances={}, get=lambda name: NS(dispatch=AsyncMock()))
         self.runtime.prepare_agent = lambda inv: inv.metadata.update(_prompt_header='Current prompt')
         self.runtime.prompt = Mock(side_effect=AssertionError('Retry consumed newly pending context'))
         self.runtime.collect_wake_context = AsyncMock()
@@ -131,7 +148,7 @@ class FailedRequestRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.store.execute("UPDATE events SET status='pending' WHERE id=?", (self.second['id'],))
         unrelated = self.store.event('wake', 'background', 'Already queued', target='main', priority=80)
         self.runtime.control = NS(quiescing=lambda: False)
-        self.runtime.agents = NS(get=lambda name: NS(dispatch=AsyncMock()))
+        self.runtime.agents = NS(instances={}, get=lambda name: NS(dispatch=AsyncMock()))
         self.runtime.prepare_agent = Mock()
         self.runtime.prompt = Mock(return_value=[])
         self.runtime.collect_wake_context = AsyncMock()

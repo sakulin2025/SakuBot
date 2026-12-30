@@ -5,7 +5,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency: publish-sakubot-ghcr
 
@@ -13,7 +12,56 @@ env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/sakubot
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate synchronized version
+        id: read
+        shell: bash
+        run: |
+          version=$(python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+
+          text = Path('sakubot/__init__.py').read_text(encoding='utf-8')
+          match = re.search(r'^__version__\s*=\s*"([^"]+)"\s*$', text, re.M)
+          if not match:
+              raise SystemExit('sakubot/__init__.py: __version__ not found')
+          version = match.group(1)
+          if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
+              raise SystemExit(f'Invalid release version: {version}')
+
+          package = json.loads(Path('frontend/package.json').read_text(encoding='utf-8'))
+          if package.get('version') != version:
+              raise SystemExit('frontend/package.json version does not match sakubot/__init__.py')
+          lock = json.loads(Path('frontend/package-lock.json').read_text(encoding='utf-8'))
+          if lock.get('version') != version or lock.get('packages', {}).get('', {}).get('version') != version:
+              raise SystemExit('frontend/package-lock.json version does not match sakubot/__init__.py')
+          print(version)
+          PY
+          )
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Ensure release tag is unused or points at this commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.read.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null); then
+            if [ "$sha" != "$GITHUB_SHA" ]; then
+              echo "::error::$tag already points to $sha; bump the version before publishing"
+              exit 1
+            fi
+            echo "$tag already points to $GITHUB_SHA; reusing it"
+          fi
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -52,8 +100,11 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: build
+    needs: [build, version]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -82,3 +133,22 @@ jobs:
           docker buildx imagetools create \
             --tag "$IMAGE:sha-$GITHUB_SHA" --tag "$IMAGE:latest" "${sources[@]}"
           docker buildx imagetools inspect "$IMAGE:latest"
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+            if [ "$sha" != "$GITHUB_SHA" ]; then
+              echo "::error::$tag release points to $sha; expected $GITHUB_SHA"
+              exit 1
+            fi
+            echo "$tag release already exists for $GITHUB_SHA; skipping"
+            exit 0
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" \
+            --title "SakuBot $tag" --generate-notes --latest

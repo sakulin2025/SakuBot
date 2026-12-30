@@ -130,6 +130,8 @@ class Model:
         if tools:
             payload["tools"] = tools
         else:
+            payload.pop("functions", None)
+            payload.pop("function_call", None)
             payload.pop("tool_choice", None)
             payload.pop("parallel_tool_calls", None)
         if on_request is not None:

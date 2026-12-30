@@ -177,26 +177,28 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
         await self.control.plugins.delete('second_plugin', confirm=True)
         self.assertFalse((self.root / 'plugin_dependencies/.managed').exists())
 
-    async def test_publish_upgrade_and_failed_activation_restore_dependencies(self):
+    async def test_git_upgrade_and_failed_activation_restore_dependencies(self):
         self.wheel('saku_dep')
         self.wheel('saku_dep', '2')
-        projects = self.control.projects
         name = 'dep_example'
-        folder = projects.path(name)
+        folder = self.repo
         write_plugin(folder, name, requirements='saku-dep==1')
-        await projects.publish(name, projects.check(name)['version'])
+        commit(folder, 'initial')
+        await self.control.plugins.install_git(self.url(), enable=True)
         self.assertEqual(importlib.metadata.version('saku-dep'), '1')
         self.addCleanup(sys.modules.pop, 'saku_dep', None)
         self.assertEqual(importlib.import_module('saku_dep').version, '1')
         (folder / 'requirements.txt').write_text('saku-dep==2')
+        commit(folder, 'upgrade')
         self.runtime.registry.fail_next_enable = True
         with self.assertRaisesRegex(RuntimeError, 'enable failed'):
-            await projects.publish(name, projects.check(name)['version'])
+            await self.control.plugins.update_git(name)
         self.assertEqual(importlib.metadata.version('saku-dep'), '1')
-        published = await projects.publish(name, projects.check(name)['version'])
+        await self.control.plugins.update_git(name)
         self.assertEqual(importlib.metadata.version('saku-dep'), '2')
         self.assertEqual(importlib.import_module('saku_dep').version, '2')
-        await projects.publish(name, '', rollback=published['previous_version'])
+        git(folder, 'revert', '--no-edit', 'HEAD')
+        await self.control.plugins.update_git(name)
         self.assertEqual(importlib.import_module('saku_dep').version, '1')
         self.assertEqual(importlib.metadata.version('saku-dep'), '1')
 
@@ -635,7 +637,7 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
             checked = await self.control.plugins.check_git('update_plugin')
             self.assertTrue(checked['local_modified'])
             self.assertTrue(checked['update_available'])
-            repaired = await self.control.plugins.update_git('update_plugin')
+            repaired = await self.control.plugins.update_git('update_plugin', confirm=True, check_token=checked['check_token'])
             self.assertTrue(repaired['updated'])
             self.assertEqual(repaired['commit'], fourth)
             self.assertNotIn('# local edit', (program / '__init__.py').read_text())
@@ -644,14 +646,110 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
         checked = await self.control.plugins.check_git('update_plugin')
         self.assertTrue(checked['local_modified'])
         self.assertFalse(checked['update_available'])
-        repaired = await self.control.plugins.update_git('update_plugin')
+        repaired = await self.control.plugins.update_git('update_plugin', confirm=True, check_token=checked['check_token'])
         self.assertTrue(repaired['updated'])
         self.assertEqual(repaired['commit'], fourth)
         self.assertNotIn('# second local edit', (program / '__init__.py').read_text())
         checked = await self.control.plugins.check_git('update_plugin')
         self.assertFalse(checked['local_modified'])
 
-    async def test_delete_and_project_publish_clear_git_source(self):
+    async def test_switch_fork_and_reject_stale_and_dirty_checks(self):
+        plugins = self.control.plugins
+        name = 'sample_plugin'
+        write_plugin(self.repo)
+        base = commit(self.repo, 'initial')
+        await plugins.install_git(self.url())
+        fork = self.root / 'fork'
+        git(self.repo, 'clone', '-q', str(self.repo), str(fork))
+        git(fork, 'config', 'user.email', 'test@example.com')
+        git(fork, 'config', 'user.name', 'Test')
+        git(fork, 'checkout', '-b', 'dev')
+        target = dict(mode='custom', url=fork.as_uri(), ref='dev')
+        same = await plugins.check_git(name, target)
+        self.assertEqual(same['relation'], 'same')
+        self.assertFalse(same['warnings'])
+        write_plugin(fork, version='2.0.0')
+        latest = commit(fork, 'second')
+        with self.assertRaisesRegex(ValueError, '重新检查'):
+            await plugins.update_git(name, target=target, check_token=same['check_token'])
+        check = await plugins.check_git(name, target)
+        self.assertEqual((check['relation'], check['ahead'], check['behind']), ('ahead', 1, 0))
+        local = self.root / 'plugins' / name / 'extra.txt'
+        local.write_text('local')
+        with self.assertRaisesRegex(ValueError, '重新检查'):
+            await plugins.update_git(name, target=target, check_token=check['check_token'], confirm=True)
+        check = await plugins.check_git(name, target)
+        with self.assertRaisesRegex(ValueError, '确认风险'):
+            await plugins.update_git(name, target=target, force=True, check_token=check['check_token'])
+        self.assertTrue(local.exists())
+        receipt = self.control.submit('plugin.git_switch', dict(id=name, **target,
+                                      confirm=True, check_token=check['check_token']))
+        result = await self.control.execute(self.control.operations.get(receipt['operation_id'], private=True))
+        self.assertEqual(result['commit'], latest)
+        self.assertEqual(result['source']['ref'], 'dev')
+        self.assertFalse(local.exists())
+        old = dict(mode='custom', url=self.url(), ref='main')
+        check = await plugins.check_git(name, old)
+        self.assertEqual((check['relation'], check['behind']), ('behind', 1))
+        self.assertEqual(check['remote_commit'], base)
+        self.assertFalse(check['update_available'])
+        write_plugin(self.repo, version='3.0.0')
+        commit(self.repo, 'split')
+        check = await plugins.check_git(name, old)
+        self.assertEqual((check['relation'], check['ahead'], check['behind']), ('diverged', 1, 1))
+        self.assertTrue(check['warnings'])
+        independent = init_repo(self.root / 'independent')
+        write_plugin(independent, version='4.0.0')
+        commit(independent, 'other')
+        other = await plugins.check_git(name, dict(mode='custom', url=independent.as_uri()))
+        self.assertEqual(other['relation'], 'unrelated')
+        self.assertTrue(other['warnings'])
+
+    async def test_preinstalled_dev_and_official_restore(self):
+        from sakubot import preinstalled
+        plugins = self.control.plugins
+        write_plugin(self.repo, 'qq')
+        first = commit(self.repo, 'first')
+        git(self.repo, 'branch', 'dev')
+        bundle = {'qq': dict(url=self.url(), ref='main', ref_kind='branch', subdir='', commit=first)}
+        with patch.object(preinstalled, 'repository_manifest', return_value=bundle), patch.object(preinstalled, 'IDS', ('qq',)):
+            await plugins.install_git(self.url(), 'dev', enable=True)
+            check = await plugins.check_git('qq')
+            self.assertEqual(check['source']['active'], 'dev')
+            self.assertEqual(check['source']['official']['ref'], 'main')
+            self.assertFalse(preinstalled.missing(self.config))
+            with self.assertRaises(ValueError):
+                await plugins.check_git('qq', dict(mode='official', url=self.url(), ref='dev'))
+            with self.assertRaises(ValueError):
+                await plugins.set_dev('qq')
+            write_plugin(self.repo, 'qq', version='2.0.0')
+            latest = commit(self.repo, 'new official')
+            target = dict(mode='official')
+            check = await plugins.check_git('qq', target)
+            self.runtime.registry.fail_next_enable = True
+            with self.assertRaisesRegex(RuntimeError, 'enable failed'):
+                await plugins.update_git('qq', target=target, check_token=check['check_token'])
+            self.assertEqual(load_sources(self.store)['qq']['ref'], 'dev')
+            result = await plugins.update_git('qq', target=target, check_token=check['check_token'])
+            self.assertEqual(result['commit'], latest)
+            self.assertEqual(result['source']['dev']['ref'], 'dev')
+            self.assertEqual(result['source']['active'], 'official')
+            self.assertTrue(result['enabled'])
+            await plugins.set_dev('qq')
+            await plugins.set_dev('qq', dict(url=self.url(), ref='dev'))
+            target = dict(mode='dev')
+            check = await plugins.check_git('qq', target)
+            self.assertEqual(check['relation'], 'behind')
+            with self.assertRaisesRegex(ValueError, '确认风险'):
+                await plugins.update_git('qq', target=target, check_token=check['check_token'])
+            result = await plugins.update_git('qq', target=target, check_token=check['check_token'], confirm=True)
+            self.assertEqual(result['commit'], first)
+            self.assertEqual(result['source']['active'], 'dev')
+            self.assertFalse(preinstalled.missing(self.config))
+            await plugins.delete('qq', confirm=True)
+            self.assertEqual(preinstalled.reinstall_source(self.config, 'qq'), (self.url(), 'main', ''))
+
+    async def test_delete_clears_git_source(self):
         write_plugin(self.repo, 'cleanup_plugin', '1.0.0')
         commit(self.repo, 'first')
         await self.control.plugins.install_git(self.url())
@@ -664,19 +762,8 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
         catalog = {row['name']: row for row in self.runtime.registry.installed_catalog()}
         self.assertNotIn('cleanup_plugin', catalog)
 
-        publish_repo = self.root / 'source' / 'publish-repo'
-        init_repo(publish_repo)
-        write_plugin(publish_repo, 'publish_plugin', '1.0.0', body='value = 1')
-        commit(publish_repo, 'first')
-        await self.control.plugins.install_git(publish_repo.as_uri())
-        self.assertIn('publish_plugin', load_sources(self.store))
-        self.control.projects.create('publish_plugin', 'Project', with_page=False)
-        checked = self.control.projects.check('publish_plugin')
-        published = await self.control.projects.publish('publish_plugin', checked['version'], enable=False)
-        self.assertTrue(published['published'])
-        self.assertNotIn('publish_plugin', load_sources(self.store))
-        catalog = {row['name']: row for row in self.runtime.registry.installed_catalog()}
-        self.assertNotIn('source', catalog['publish_plugin'])
+        self.assertFalse((self.root / 'plugin_revisions').exists())
+        self.assertFalse((self.root / 'plugin_projects').exists())
 
 
 class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
@@ -695,8 +782,9 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_system_plugins_actions_schema_docs_and_dispatch(self):
         actions = ['list', 'scan', 'enable', 'disable', 'reload', 'delete',
-                   'import', 'export', 'git_install', 'git_check', 'git_update']
+                   'import', 'export', 'git_install', 'git_check', 'git_update', 'git_switch', 'git_set_dev', 'git_remove_dev']
         tool = self.runtime.registry.tools['system_plugins']
+        self.assertNotIn('plugin_project', self.runtime.registry.tools)
         self.assertEqual(tool.exposure, 'internal')
         self.assertEqual(tool.audience, 'main')
         self.assertEqual(tool.parameters['properties']['action']['enum'], actions)
@@ -719,7 +807,7 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
         calls = []
 
         class FakePlugins:
-            async def check_git(self, identifier):
+            async def check_git(self, identifier, target=None):
                 return {'name': identifier, 'update_available': True}
 
         class FakeControl:

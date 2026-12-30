@@ -57,6 +57,13 @@ The local proxy is now the `ls-nginx` container, not the old Nginx Proxy Manager
 
 SakuBot's site must resolve Docker container DNS dynamically. A previous static `proxy_pass http://sakubot:6190` retained an obsolete container IP after recreation and caused HTTP 502. The site currently uses Docker DNS `127.0.0.11` with a variable upstream. Preserve this behavior; do not hardcode the current container IP or overwrite server 230's different proxy setup.
 
+## Versioning and releases
+
+- Framework version is `MAJOR.MINOR.PATCH` (SemVer). MAJOR is a major or breaking release; MINOR is a feature update or plugin API update; PATCH is a bug fix, frontend update, or any update that does not affect the API.
+- `sakubot/__init__.py` (`__version__`) is the authoritative version. Keep `frontend/package.json` and both version fields in `frontend/package-lock.json` identical; update the current-version marker in `README.md` and the applicable-version line in `docs/plugin-development.md` when releasing. The publish workflow validates the code versions and rejects a release tag that already points to another commit.
+- `.github/workflows/publish.yml` is manual (`workflow_dispatch`): after both architecture builds and the manifest check succeed, it publishes `sha-<commit>` and `latest`, then creates the formal GitHub Release `v<version>` with auto-generated notes. Never create a release for a failed or partial image push.
+- SakuBot checks the latest GitHub Release for the repository on demand with a 6-hour success cache and 30-minute failure cache. The overview shows a notice below the greeting only when a newer formal version is available; it links to the release page and can be ignored per version. Ignored versions are stored server-side in SQLite KV.
+
 ## Workspace tools
 
 - Workspace file and Shell tools are permanent `core` tools; no tool loading is needed. Preserve Agent visibility and authorization.
@@ -87,7 +94,7 @@ If the repository root contains `.codegraph/`, use CodeGraph before grep, find, 
 - Plugin pages and routes must be declared by plugins. Do not hardcode plugin pages into the core router and hide them with enablement checks.
 - Navigation uses the intelligence section for models, Agents, plugins/tools, and runtime settings. Agent/persona management and plugin/skill/MCP management use internal tabs. Optional built-in plugins are in a collapsed accordion. Skills use a card grid. Timed Tasks groups timers, arrangements, and calendar views. Playground groups workspace, public endpoints, the state table, script programs, trigger bindings, and script executions. The event center belongs to Activity Center.
 - The System Features group contains native console routes for system management panels; never register them as plugin pages or embed them in iframes. Use the shared segmented tabs in native console views. In Playground, tab dividers separate Workspace and Public Endpoints, the State Table, and the three script tabs. Actual plugin pages still declare their own routes and groups. Network search is named Network Search rather than the old generic networking label.
-- The overview presents the greeting and scheduling status, initialization, planning frequency, today's upcoming plans, and active random arrangements in that order. Planning frequency is collapsed by default and shows the configured interval. Keep the GitHub link at the bottom. Context usage and confirmed manual compression are in Settings → Context.
+- The overview presents the greeting and scheduling status, the optional update notice (ignore this version / release notes link), initialization, planning frequency, today's upcoming plans, and active random arrangements in that order. Planning frequency is collapsed by default and shows the configured interval. Keep the GitHub link at the bottom. Context usage and confirmed manual compression are in Settings → Context.
 - The global header's 自主规划 switch controls arrangement scheduling. Manage the main Agent's enabled state in Agent settings. When the main Agent is paused, disable the chat composer and show its red glow.
 - The chat page fills the space outside navigation/header. Its composer is a floating blurred card with an auto-growing input and the send button at the bottom right.
 - Do not restore chat-header status tags, a web-sync toggle, an avatar, or a refresh button.

@@ -9,8 +9,30 @@ from .components import visible_ids, migrate_saved
 
 
 DEFAULT_PROMPT = "你是 SakuBot，主人的个人助手。自然、坦诚地与主人交流，持续记住共同经历。"
+NOTICE_DEFAULTS = {
+    "retry_notice": "刚刚开小差了，让我尝试重新集中注意力",
+    "failure_notice": "没精力理你了…",
+    "compression_notice": "稍等，脑子太乱了，给我点时间让我整理一下思绪",
+}
 _UNSET = object()
 _AVATAR_PATTERN = re.compile(r'data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})')
+
+
+def extract_legacy_notices(settings):
+    notices = {}
+    if "compression_notice" in settings:
+        notices["compression_notice"] = settings.pop("compression_notice")
+    if isinstance(settings.get("request_retry"), dict):
+        policy = settings["request_retry"] = dict(settings["request_retry"])
+        if "retry_notice" in policy:
+            notices["retry_notice"] = policy.pop("retry_notice")
+        fatal = policy.pop("fatal_notice", NOTICE_DEFAULTS["failure_notice"])
+        exhausted = policy.pop("exhausted_notice", "（睡着了）")
+        if fatal != NOTICE_DEFAULTS["failure_notice"]:
+            notices["failure_notice"] = fatal
+        elif exhausted != "（睡着了）":
+            notices["failure_notice"] = exhausted
+    return notices
 
 
 def avatar_url(identifier, value):
@@ -21,7 +43,7 @@ def avatar_url(identifier, value):
 
 
 def public_persona(row):
-    return {**row, "avatar": avatar_url(row["id"], row.get("avatar")),
+    return {**NOTICE_DEFAULTS, **row, "avatar": avatar_url(row["id"], row.get("avatar")),
             "visible_plugins": row.get("visible_plugins")}
 
 
@@ -70,6 +92,15 @@ class Personas:
             store.kv_set("personas", {"default": {"id": "default", "name": "默认人格",
                 "prompt": config.legacy_persona or DEFAULT_PROMPT, "created": now, "updated": now, "visible_plugins": None}})
 
+        if legacy := getattr(config, "legacy_notices", None):
+            records = store.kv_get("personas")
+            for row in records.values():
+                for key, value in legacy.items():
+                    row.setdefault(key, value)
+            store.kv_set("personas", records)
+            config.save(config.settings, require_ready=False)
+            config.legacy_notices = {}
+
     def list(self):
         return [public_persona(row) for row in
             sorted(self.store.kv_get("personas", {}).values(), key=lambda row: row["created"])]
@@ -80,7 +111,7 @@ class Personas:
             raise ValueError("人格不存在")
         return public_persona(row)
 
-    def save(self, name, prompt, identifier="", visible_plugins=_UNSET, avatar=_UNSET):
+    def save(self, name, prompt, identifier="", visible_plugins=_UNSET, avatar=_UNSET, **notices):
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
             raise ValueError("人格名称无效")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100000:
@@ -88,6 +119,12 @@ class Personas:
         records = self.store.kv_get("personas", {})
         if identifier and identifier not in records:
             raise ValueError("人格不存在")
+        if notices.keys() - NOTICE_DEFAULTS.keys():
+            raise ValueError("未知人格提示")
+        for key, default in NOTICE_DEFAULTS.items():
+            value = notices.setdefault(key, records.get(identifier, {}).get(key, default))
+            if not isinstance(value, str) or len(value) > 2000:
+                raise ValueError("人格提示无效")
         if visible_plugins is _UNSET:
             visible_plugins = records.get(identifier, {}).get("visible_plugins")
         if avatar is _UNSET:
@@ -99,7 +136,7 @@ class Personas:
             raise ValueError("插件列表无效")
         identifier = identifier or uuid.uuid4().hex[:12]
         now = time.time()
-        records[identifier] = {"id": identifier, "name": name.strip(), "prompt": prompt,
+        records[identifier] = {**notices, "id": identifier, "name": name.strip(), "prompt": prompt,
             "created": records.get(identifier, {}).get("created", now), "updated": now,
             "avatar": avatar,
             "visible_plugins": visible_ids(sorted(set(visible_plugins))) if visible_plugins is not None else None}

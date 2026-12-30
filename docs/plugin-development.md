@@ -1,6 +1,6 @@
 # SakuBot 插件开发文档
 
-适用版本：0.16.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
+适用版本：1.0.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
 
 ## 技能函数与工具组
 
@@ -51,11 +51,11 @@ plugin-repo/
 ```
 
 - `subdir` 为空时使用根目录包；根目录不是包但仓库只有一个合法子包时自动识别；多个子包必须指定 `subdir`。
-- `ref` 可为分支、标签或 commit；留空时安装时解析并固定默认分支名，后续检查/更新不重新解析远程 HEAD。更新只能沿用已记录来源，更换仓库或分支需删除后重装。
-- `plugin.json` 的 `name` 必须匹配 ID 规则且不与系统能力、内置、保留别名或已移除插件冲突；`version` 若提供须为 SemVer；可用 `requires.sakubot` 声明兼容版本范围。
-- `requirements.txt` 仅允许 PyPI 包名与版本/环境条件，禁止 URL、VCS、本地路径和 `-e`；可用 extras（如 `httpx2[socks]`）。Git 安装/更新、ZIP 导入、项目发布和回滚自动解析并安装 wheel。禁用保留依赖，删除插件后清理不再需要的托管包。详见[依赖管理](system-and-extensions.md#python-依赖管理)。
+- `ref` 可为分支、标签或 commit；留空时安装时解析并固定默认分支名，后续检查/更新不重新解析远程 HEAD。普通插件可直接切换仓库或分支，预装插件使用独立开发源。
+- `plugin.json` 的 `name` 必须匹配 ID 规则且不与系统能力、内置、保留别名或已移除插件冲突；`version` 若提供须为 SemVer；可用 `requires.sakubot` 声明兼容版本范围（框架使用 `MAJOR.MINOR.PATCH`：MAJOR 为大版本或不兼容变更，MINOR 为功能更新或插件 API 更新，PATCH 为 bug 修复、前端更新及不影响 API 的更新；插件可按需声明如 `">=1.0.0"`）。
+- `requirements.txt` 仅允许 PyPI 包名与版本/环境条件，禁止 URL、VCS、本地路径和 `-e`；可用 extras（如 `httpx2[socks]`）。Git 安装/更新、ZIP 导入自动解析并安装 wheel。禁用保留依赖，删除插件后清理不再需要的托管包。详见[依赖管理](system-and-extensions.md#python-依赖管理)。
 - 安装/更新忽略 `.git`、`node_modules`、`.venv`、`__pycache__`、`.env` 等，拒绝符号链接、越界子目录、超限体积/文件数，不运行 `setup.py`、仓库安装脚本或 `npm install`。
-- 更新只替换程序目录，保留 `plugin_data` 与 KV 业务数据；删除插件或从开发项目发布会清除 Git 来源绑定。仓库地址不能内嵌账号、密码、令牌、查询参数或片段，私有仓库沿用容器 SSH key 或 Git 凭据。
+- 更新只替换程序目录，保留 `plugin_data` 与 KV 业务数据；删除插件会清除 Git 来源绑定。仓库地址不能内嵌账号、密码、令牌、查询参数或片段，私有仓库沿用容器 SSH key 或 Git 凭据。
 
 插件 ID 必须匹配 `[a-z][a-z0-9_]{0,40}`，例如 `notebook`。单文件名称或包目录名就是 ID，类中的 `name` 也应保持一致。不要同时放置同名文件和包，也不要与内置插件重名；内置实现优先加载。
 
@@ -858,9 +858,18 @@ class Extension(Plugin):
 
 公共 API `trigger_source`、`emit_trigger`、`publish_trigger` 供插件声明来源与发布业务事件。订阅随插件生命周期撤销，绑定与执行由框架持久保存。详见 [脚本与触发源开发文档](scripts.md)。
 
+## 使用 Git 开发插件
+
+1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装插件的 `source.official` 只读，`source.dev` 是可选开发源。
+2. 使用 `workspace_shell` 在容器的 `/data/workspace/projects/<id>` 克隆或初始化独立仓库。通过文件工具或 Shell 编辑、检查、测试，核对 `git status` 和 `git diff`，按用户授权提交和推送。不要直接修改 `/data/plugins`。部署读取 Git 提交，未提交文件不会随更新生效。
+3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回官方最新版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
+4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。同一提交且本地干净时无需更新，仍可换源或重建页面。
+5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。
+6. 变更排队，在本轮结束后执行。用 `system_operations` 查看结果。框架在暂存目录校验同名包、解析依赖并构建页面，失败时恢复原程序和来源。成功后保留启用状态、配置和业务数据，依赖变化时按提示重启。历史版本由 Git 管理，回退可切至明确的提交，无法撤销业务数据迁移或外部操作。
+
 ## 框架管理与开发发布
 
-可选内置插件“系统管理”提供主智能体管理工具；框架持久队列、增量配置、监督重启、插件开发目录、Vue 构建 SDK 和程序回滚见 [系统管理](system-control.md)。
+可选内置插件“系统管理”提供主智能体管理工具；框架持久队列、增量配置、监督重启、Git 来源切换、Vue 构建 SDK 和更新失败恢复见 [系统管理](system-control.md)。
 
 工具声明新增 `self.tool(name, description, parameters, handler, audience="main")`，仅主智能体模型调用可见并可执行。默认 `audience="all"` 保持现有行为。显式启用的主智能体工具可以越过普通人格插件列表，但权限仅覆盖标记的函数。该插件的其他工具和上下文仍按人格筛选。主智能体工具仍受插件可用性和 `with_tools(False)` 控制；协作智能体、脚本和页面 `call_tool()` 不能使用。
 
@@ -922,7 +931,7 @@ QQ 的 `main_sessions` 为 `{type: "group" | "private", number: "数字号码"}`
 
 ### 主智能体进度汇报策略
 
-运行设置的 `progress_reminder` 只影响主智能体，每次 wake 固定配置并独立计数，吸收消息不重置。默认关闭，次数阈值 5，累计工具执行时间阈值 30 秒。模型推理耗时不计入工具执行耗时。
+运行设置的 `progress_reminder` 只影响主智能体，每次 wake 固定配置并独立计数，吸收消息不重置。默认开启提醒模式，工具调用量阈值为 10 次，累计工具执行时间阈值为 60 秒。模型推理耗时不计入工具执行耗时。
 
 批次开始前，只检查已有计数和耗时。未达到阈值时允许完整执行本批，即使本批超过阈值；批次结束后达到任一阈值，向下一次模型请求的工具结果之后加入临时进度提示。提醒模式始终允许执行；强制模式在批次开始时已达阈值且首项不是 `message_send` 时，整批返回未执行错误。首项发送失败时，其余调用也不执行。成功返回 `submitted: true` 的 `message_send` 重置次数和耗时；这表示提交成功，不保证所有远端已收到。失败的实际调用也计数，被策略拦截的调用不计数。沿用最大步骤与单轮超时限制，不无限重试。
 
@@ -966,9 +975,13 @@ reply_context用于本轮临时位置与关联资料，不作为普通事件正�
 
 插件webhook的公开路由支持GET/POST/PUT/PATCH/DELETE，各入口通过methods选择，默认POST；需自行认证。Mattermost通用Webhook提供随机入口URL认证，不把外部payload中的用户ID视为主人授权。
 
+## 工具调用轮数
+
+运行设置 `max_steps` 默认 16，范围 1–64。同一条模型回复中的多个工具调用合计一轮。开启 `unlimited_steps` 后保留原数值并取消轮数限制。达到上限时，框架完成整批调用后追加一次不声明工具的模型请求，通过临时提示要求模型根据已有结果直接回复。此提示仅用于收尾请求，重试时保留，后续对话仍可正常使用工具。
+
 ## 模型请求重试
 
-运行设置request_retry包含max_retries（默认3，0关闭自动重试）、retry_notice（本轮首次重试提示）、exhausted_notice、fatal_notice；提示可留空关闭。网络超时/断线、408/425/429及5xx可重试，余额/额度、认证和无效请求不可自动重试；上游明确额度错误优先于HTTP429分类。取消不重试。重试仅针对同一模型请求，采用有上限的指数退避及Retry-After，不重新执行已完成工具。模型请求详情逐次保留attempt，临时网络错误记录model.retry，耗尽后保留model.failed。
+运行设置 `request_retry.max_retries` 控制最大重试次数（默认 3，0 关闭自动重试）。主 Agent 使用本轮人格的模型请求重试提示 `retry_notice`（仅首次重试）和模型请求失败提示 `failure_notice`（重试耗尽或不可重试），留空可关闭对应提示。网络超时/断线、408/425/429及5xx可重试，余额/额度、认证和无效请求不可自动重试；上游明确额度错误优先于HTTP429分类。取消不重试。重试仅针对同一模型请求，采用有上限的指数退避及Retry-After，不重新执行已完成工具。模型请求详情逐次保留attempt，临时网络错误记录model.retry，耗尽后保留model.failed。
 
 主智能体的提示在网页保留，但exclude_context=true不进入模型历史；通过统一通知入口投递，遵守inv.send_result_to_source与显式reply_target，话题沿用当前回复位置，不再跳过显式目标。model_retry_last是建议给脚本使用的显式恢复工具；模型主动调用拒绝。网页重试复用原event_id，按失败请求检查点恢复，不追加用户消息；只支持最近一次主智能体模型请求失败，其他失败不自动重跑。
 

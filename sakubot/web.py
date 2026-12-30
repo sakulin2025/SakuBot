@@ -173,7 +173,7 @@ async def patch_config(request: Request):
         "model": {"main_model_id", "lightweight_model_id", "tts_model_id"},
         "runtime": {"enabled"},
         "conversation": {"conversation"},
-        "settings": {"request_retry", "progress_reminder", "wake_prompt_template", "main_persona_id", "max_steps", "context_chars", "agent_concurrency", "main_fork_tools_enabled", "compression_enabled", "compression_mode", "compression_threshold", "compression_idle_threshold", "compression_idle_min_minutes", "compression_idle_max_minutes", "compression_notice", "conversation"},
+        "settings": {"request_retry", "progress_reminder", "wake_prompt_template", "main_persona_id", "max_steps", "unlimited_steps", "context_chars", "agent_concurrency", "main_fork_tools_enabled", "compression_enabled", "compression_mode", "compression_threshold", "compression_idle_threshold", "compression_idle_min_minutes", "compression_idle_max_minutes", "conversation"},
     }
     section = data.get("section")
     values = data.get("values")

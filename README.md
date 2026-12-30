@@ -2,7 +2,7 @@
   <img src="docs/assets/sakubot.svg" alt="SakuBot" width="408" />
 </h1>
 
-<p align="center">v0.23.0</p>
+<p align="center">v1.0.0</p>
 
 除另有声明外，本仓库的源代码采用 [Mozilla Public License 2.0（MPL-2.0）](LICENSE) 授权。
 
@@ -52,7 +52,7 @@ docker compose up -d
 
 Compose 使用 Docker 卷 `sakubot_data` 持久化容器内的 `/data`。首次启动后可用 `docker compose exec sakubot cat /data/admin_token` 查看管理令牌。
 
-维护者可在 GitHub Actions 中手动运行 [Publish SakuBot to GHCR](.github/workflows/publish.yml)。工作流在两种架构的原生运行器上并行构建所选分支或标签。两项构建均成功且镜像清单通过检查后，工作流会更新 `latest`，并同时发布 `sha-<完整提交哈希>`。首次发布后，如需允许匿名拉取，请在 [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) 中将 sakubot 包的可见性设为 Public。
+维护者可在 GitHub Actions 中手动运行 [Publish SakuBot to GHCR](.github/workflows/publish.yml)。工作流先校验 `sakubot/__init__.py` 与前端包版本一致且 `v<版本>` 未指向其他提交，再在两种架构的原生运行器上并行构建镜像。两项构建均成功且镜像清单通过检查后，工作流会更新 `latest`、发布 `sha-<完整提交哈希>`，并创建对应的正式 GitHub Release（自动生成发行说明）。版本号遵循 `MAJOR.MINOR.PATCH`：大版本、功能或插件 API 更新、bug 修复或前端等非 API 更新。首次发布后，如需允许匿名拉取，请在 [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/using-the-container-registry) 中将 sakubot 包的可见性设为 Public。
 
 下文 `data/` 指容器内的 `/data/`。
 
@@ -338,6 +338,6 @@ QQ 插件管理页统一提供 NapCat、人物、外部消息回应三个标签�
 
 - [脚本自动化与插件触发源](docs/scripts.md)
 
-[系统管理与插件开发发布](docs/system-control.md)：可选的主智能体管理能力、持久操作队列、插件增量加载、代码回滚与重启恢复。
+[系统管理与 Git 插件开发](docs/system-control.md)介绍独立 Git 工作区、切换仓库与分支、更新检查和风险确认。预装插件可另设开发源，随时切回官方分支最新版本。
 
 业务能力采用技能优先模式：`skill_search → skill_read → skill_tool`；需要逐步交互时 `tool_search → tool_load`。插件和 MCP 的完整函数目录保存在框架，模型按需加载。开发与迁移见 [技能执行与检索](docs/skill-execution.md)。
