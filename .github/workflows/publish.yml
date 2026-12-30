@@ -101,6 +101,13 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      - name: Verify offline preinstallation in the pushed image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker run --rm -i --network none -e PIP_NO_INDEX=1 "$IMAGE@$DIGEST" \
+            python - "$VERSION" < scripts/check-preinstalled.py
       - name: Save digest
         run: echo "${{ steps.build.outputs.digest }}" > "${{ matrix.arch }}.digest"
       - uses: actions/upload-artifact@v6
