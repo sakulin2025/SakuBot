@@ -226,6 +226,21 @@ class MarketplaceTemplateTests(unittest.TestCase):
         write_plugin(self.package, 'weather', summary='test', requirements='requests>=2')
         self.base = commit_all(self.root)
 
+    def test_market_publisher_requires_admin(self):
+        package = self.root / 'plugins/root/demo_devtool'
+        write_plugin(package, 'demo_devtool')
+        commit_all(self.root)
+        for actor in ('alice', 'Root'):
+            with self.assertRaises(ValueError):
+                builder.check_pr(self.root, self.base, actor)
+        builder.check_pr(self.root, self.base, 'alice', admin=True)
+        self.assertFalse(validator.inspect_package(package, 'root', package.name)['author']['github'])
+        base = git(self.root, 'rev-parse', 'HEAD')
+        write_plugin(self.package, 'weather', '1.0.1')
+        commit_all(self.root)
+        with self.assertRaises(ValueError):
+            builder.check_pr(self.root, base, 'bob', admin=True)
+
     def test_incremental_release_owner_version_and_rebuild(self):
         root = self.root
         index = builder.build(root, root / 'first')

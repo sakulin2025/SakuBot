@@ -69,19 +69,22 @@ def source_hash(package, files):
     return digest.hexdigest()
 
 
-def check_pr(root, base, actor):
+def check_pr(root, base, actor, *, admin=False):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=root)
     paths = git('diff', '--no-renames', '--name-only', '-z', base, 'HEAD').decode().strip('\0').split('\0')
-    publisher = actor.lower()
+    allowed = {actor.lower()} - {'root'}
+    if admin:
+        allowed.add('root')
     changes = set()
     for path in paths:
         parts = path.split('/')
-        if len(parts) < 4 or parts[:2] != ['plugins', publisher]:
+        if len(parts) < 4 or parts[0] != 'plugins' or parts[1] not in allowed:
             raise ValueError(f'只能修改自己的插件目录：{path!r}')
         changes.add('/'.join(parts[:3]))
     for path in sorted(changes):
         package = root / path
+        publisher = package.parent.name
         if not package.exists() and not package.is_symlink():
             print('下架', path)
             continue
@@ -177,10 +180,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--base')
     parser.add_argument('--actor')
+    parser.add_argument('--admin', action='store_true')
     parser.add_argument('--rebuild', action='store_true')
     parser.add_argument('--output', type=Path, default=Path('dist'))
     args = parser.parse_args()
     if args.base:
-        check_pr(Path.cwd(), args.base, args.actor)
+        check_pr(Path.cwd(), args.base, args.actor, admin=args.admin)
     else:
         build(Path.cwd(), args.output, args.rebuild)

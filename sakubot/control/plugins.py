@@ -126,6 +126,8 @@ class Plugins:
             await self.idle(identifier, force)
 
             async def stop():
+                from ..discovery import snapshot
+                snapshot(self.runtime, identifier, program)
                 await self._toggle(identifier, False, force=force)
 
             async with plugin_dependencies.change(self.runtime.config.root, identifier, online=False,

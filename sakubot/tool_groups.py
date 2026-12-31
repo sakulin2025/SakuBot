@@ -70,6 +70,16 @@ def catalog(runtime, invocation, *, query='', kind='', limit=5):
         groups[('plugin', identifier)] = {'type': 'plugin', 'id': identifier, 'name': name,
             'description': description[:400], 'tool_count': len(members[identifier]),
             'skills': [row['id'] for row in rows], 'ready': True, 'score': round(score, 4)}
+    if kind != 'mcp':
+        from .discovery import offline
+        for owner, label, status, rows, tools in offline(runtime, invocation):
+            description = status.get('summary') or '；'.join(r['description'] for r in rows)
+            content = ' '.join([description, status['reason'], *tools, *tools.values(),
+                                *(r['id'] + ' ' + r['name'] + ' ' + ' '.join(r['entries']) for r in rows)])
+            score = lexical_score(query, owner, label, content) if query else 1
+            groups[('offline', owner)] = dict(type='plugin', id=owner, name=label, ready=False,
+                description=description[:400], skills=[r['id'] for r in rows], tools=list(tools),
+                tool_count=len(tools), score=round(score, 4), **status)
     for source in mcp.sources().values():
         if not mcp.allowed(source, invocation):
             continue
@@ -82,7 +92,7 @@ def catalog(runtime, invocation, *, query='', kind='', limit=5):
             'description': description, 'tool_count': len(tools), 'skills': [],
             'ready': bool(connection and connection.ready), 'enabled': mcp.effective_enabled(source), 'score': round(score, 4)}
     items = [row for row in groups.values() if row['score'] > 0 and (not kind or row['type'] == kind)]
-    items.sort(key=lambda row: (-row['score'], row['type'], row['id']))
+    items.sort(key=lambda row: (-row['score'], not row['ready'], row['type'], row['id']))
     return {'items': items[:limit], 'total': len(items), 'has_more': len(items) > limit}
 
 

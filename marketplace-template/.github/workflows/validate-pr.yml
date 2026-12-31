@@ -16,14 +16,30 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install packaging
+      - name: Check repository administration by PR author
+        id: permission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.event.pull_request.user.login }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE" HEAD -- plugins/root; then
+            if [[ "${ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ]]; then
+              permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .permission)
+              [[ "$permission" == admin ]] || { echo "::error::Only repository admins can modify plugins/root"; exit 1; }
+            fi
+            echo "admin=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Check ownership, source and version against base
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           ACTOR: ${{ github.event.pull_request.user.login }}
         run: |
+          args=()
+          if [[ "${{ steps.permission.outputs.admin }}" == true ]]; then args+=(--admin); fi
           mkdir "$RUNNER_TEMP/checker"
           for file in build_index.py validate_submission.py sdk.json sdk.Dockerfile prepare-sdk.sh; do
             git show "$BASE:scripts/$file" > "$RUNNER_TEMP/checker/$file"
           done
           sh "$RUNNER_TEMP/checker/prepare-sdk.sh"
-          python "$RUNNER_TEMP/checker/build_index.py" --base "$BASE" --actor "$ACTOR"
+          python "$RUNNER_TEMP/checker/build_index.py" --base "$BASE" --actor "$ACTOR" "${args[@]}"

@@ -1,4 +1,5 @@
 """The small, permanent discovery and execution surface for agents."""
+from sakubot.discovery import unavailable_skills
 from sakubot.plugin import Plugin, ToolDisplay, object_schema, text
 from sakubot.skill_search import lexical_score
 from sakubot.tool_leases import lifetime_schema
@@ -8,7 +9,7 @@ class Extension(Plugin):
     name = 'skills'
 
     def setup(self):
-        self.tool('skill_search', '按任务搜索技能，优先通过技能完成功能。mode=hybrid 默认结合关键词和语义，keyword 为简单匹配，semantic 为语义匹配；向量服务不可用时返回关键词降级说明。命中后 skill_read 读取当前流程与入口。',
+        self.tool('skill_search', '按任务搜索技能，优先通过技能完成功能。mode=hybrid 默认结合关键词和语义，keyword 为简单匹配，semantic 为语义匹配；向量服务不可用时返回关键词降级说明。不可用时向用户说明 reason 和 remediation，勿索取密钥。可用时 skill_read 读取当前流程与入口。',
                   object_schema({'query': {**text('自然语言任务、名称或关键词'), 'minLength': 1, 'maxLength': 2000},
                     'mode': {'type': 'string', 'enum': ['keyword', 'semantic', 'hybrid']},
                     'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}, ('query',)), self.search, exposure='core', display=ToolDisplay('搜索技能'))
@@ -24,7 +25,7 @@ class Extension(Plugin):
                   object_schema({'skill': text('完整技能 ID，如 qweather.usage'), 'func': text('functions 中的实际函数名'),
                     'args': {'type': 'object', 'additionalProperties': True, 'description': '该技能函数的参数，采用 skill_read 返回的 parameters'}}, ('skill', 'func')),
                   self.skill_tool, exposure='core', display=ToolDisplay('调用技能函数', icon='star'))
-        self.tool('tool_search', '按插件或 MCP 服务器搜索工具组，返回组 ID、用途、工具数量和相关技能，不逐个搜索函数。query 留空浏览；技能函数直接 skill_tool，无需加载工具组。',
+        self.tool('tool_search', '按插件或 MCP 服务器搜索工具组，返回组 ID、用途、工具数量和相关技能，不逐个搜索函数。ready=false 时说明原因和恢复步骤，勿索取密钥。query 留空浏览；技能函数直接 skill_tool，无需加载工具组。',
                   object_schema({'query': {**text('插件、设备、服务名或用途，可留空'), 'maxLength': 2000},
                     'type': {'type': 'string', 'enum': ['plugin', 'mcp']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 30}}),
                   self.tool_search, audience='main', exposure='core', display=ToolDisplay('搜索工具组'))
@@ -47,21 +48,29 @@ class Extension(Plugin):
         return self.runtime.registry.visible_plugin_ids(invocation)
 
     async def search(self, invocation, args):
-        result = await self.runtime.skills.search(args['query'], self.visible(invocation),
-                                                 mode=args.get('mode', 'hybrid'), limit=args.get('limit', 5))
-        visible_ids = {row['id'] for row in self.runtime.skills.catalog(self.visible(invocation))}
-        result['items'] = [row for row in result['items'] if row['id'] in visible_ids]
-        result['total'] = min(result['total'], len(visible_ids))
+        result = await self.runtime.skills.searcher.search(
+            args['query'], self.visible(invocation), extra=unavailable_skills(self.runtime, invocation),
+            mode=args.get('mode', 'hybrid'), limit=args.get('limit', 5))
+        # Semantic lookup may have awaited a provider while permissions or availability changed.
+        current = {row['id']: row for row in self.runtime.skills.catalog(self.visible(invocation))
+                   + unavailable_skills(self.runtime, invocation)}
+        result['items'] = [{**current[row['id']], **{k: v for k, v in row.items() if k.endswith('score')}}
+                           for row in result['items'] if row['id'] in current]
+        result['total'] = min(result['total'], len(current))
+        result['has_more'] = result['total'] > len(result['items'])
         return result
 
     async def list(self, invocation, args):
         query = args.get('query', '').casefold()
-        rows = [row for row in self.runtime.skills.catalog(self.visible(invocation))
+        rows = [row for row in self.runtime.skills.catalog(self.visible(invocation)) + unavailable_skills(self.runtime, invocation)
                 if not query or lexical_score(query, row['id'], row['name'], row['description'], row['keywords']) > 0]
         offset, limit = args.get('offset', 0), args.get('limit', 20)
         return {'items': rows[offset:offset + limit], 'total': len(rows), 'has_more': offset + limit < len(rows)}
 
     async def read(self, invocation, args):
+        for row in unavailable_skills(self.runtime, invocation):
+            if row['id'] == args['id']:
+                return row
         return self.runtime.skills.read(args['id'], self.visible(invocation), invocation=invocation)
 
     async def read_file(self, invocation, args):

@@ -254,6 +254,7 @@ watch(
         <div class="plugin-card-top mkt-card-top">
           <span class="plugin-icon"><UiIcon :name="item.icon || 'plugins'" :size="26" /></span>
           <div class="mkt-card-badges">
+            <UiBadge v-if="item.publisher === 'root'" status="neutral" label="市场维护" :dot="false" />
             <UiBadge v-if="item.version" status="neutral" :label="'v' + item.version" :dot="false" />
           </div>
         </div>

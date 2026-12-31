@@ -54,3 +54,11 @@ docker build --target release --build-context market-dist=../sakubot-marketplace
 本机开发可将市场的 dist 目录只读挂载至 `/opt/sakubot-marketplace`。挂载只覆盖默认仓库 main 分支的默认索引，其他来源按配置访问。重新构建本地市场后刷新即可。移除挂载恢复远程索引。
 
 本地构建 release 时，可额外传入 `--build-context wheel-cache=/path/to/wheels`，指向可信的目标架构 wheel 文件目录。解析器先按插件依赖和 `extensions/requirements.lock` 离线解析，缺少匹配的包时再联网获取。开发镜像跳过该步骤。
+
+## 市场维护插件与发布助手
+
+每个市场都可以用保留发布者 `root` 维护自己的插件。市场卡片和详情显示“市场维护”，仅表示该市场的维护关系。添加第三方源前应确认来源可信。相同完整 ID 共用安装位置，应选用稳定且不同的市场缩写，例如 `sbp_devtool@root` 和 `demo_devtool@root` 可同时安装。用户自行决定安装、启用、更新与卸载。
+
+在 SakuBot 市场安装 `sbp_devtool@root`，在插件设置填写 GitHub 发布令牌并启用。令牌需要能读取市场、推送投稿分支、创建与查询 PR、查看检查结果。没有市场写权限的账号还需能创建和写入个人 Fork。令牌保存在插件数据目录，请保护数据目录和备份。
+
+主 Agent 使用 `sbp_devtool@root.publish` 技能检查账号，并从容器可见的独立 Git 仓库生成预览。确认账号、目录、版本、提交和文件清单后再提交。预览有效期 15 分钟。市场管理员为本市场投稿时指定 `market_owned=true`。再次投稿会复用该账号和插件尚未关闭的投稿分支。预检只做静态检查，页面编译和最终校验由市场 CI 完成，合并仍需人工处理。

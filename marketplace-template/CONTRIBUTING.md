@@ -1,6 +1,6 @@
 # 提交插件
 
-新增或更新时，只修改 `plugins/<小写 GitHub 登录名>/<插件短 ID>/`。同一次插件 PR 不要改工作流、脚本、注册表或索引。下架可删除自己的整个插件目录。
+普通作者新增或更新时，只修改 `plugins/<小写 GitHub 登录名>/<插件短 ID>/`。同一次插件 PR 不要改工作流、脚本、注册表或索引。下架可删除自己的整个插件目录。
 
 `plugin.json` 的 `name` 与目录短 ID 一致。完整安装 ID 由市场生成，例如 `plugins/alice/weather/` 对应 `weather@alice`。插件代码通过 `self.id` 取得运行时身份。使用 `label` 作为展示名，`version` 使用递增的三段版本号。发布者由目录与 PR 身份确定，`author` 只用于展示。
 
@@ -56,3 +56,9 @@ scripts/sakubot-plugin publish /path/to/weather
 ```
 
 发布命令要求插件目录为干净的独立 Git 仓库根目录，使用 HEAD 源码快照。它会创建分支、按需 Fork 并发起 PR。自建市场请附加 `--market owner/repo`。更新已有插件时必须提高版本。
+
+## 市场维护插件
+
+仓库管理员可以通过 PR 维护 `plugins/root/<市场缩写>_<插件短 ID>/`。例如 `sbp_devtool@root`。前缀由市场自行约定，发布后应保持稳定。管理员可用 `scripts/sakubot-plugin publish /path/to/plugin --market-owned` 投稿。PR 校验按投稿人账号检查管理权限，登录名恰好为 root 的普通用户也不能占用该目录。管理权限不允许替其他作者修改插件。
+
+首次启用时先将工作流及校验脚本合入 main，再单独投稿插件。PR 使用基线版本的校验脚本。请将校验设为合并必需检查，并限制工作流和校验脚本的修改权限。

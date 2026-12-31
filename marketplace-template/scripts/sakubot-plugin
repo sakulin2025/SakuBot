@@ -21,7 +21,10 @@ def main():
     parser.add_argument('action', choices=['init', 'validate', 'publish'])
     parser.add_argument('path', type=Path, help='插件目录')
     parser.add_argument('--market', default='sakulin2025/sakubot-marketplace')
+    parser.add_argument('--market-owned', action='store_true', help='管理员向 plugins/root 投稿')
     args = parser.parse_args()
+    if args.market_owned and args.action != 'publish':
+        parser.error('--market-owned 仅适用于 publish')
     directory = args.path.resolve()
     if args.action == 'init':
         name = directory.name
@@ -34,7 +37,11 @@ def main():
             f'from sakubot.plugin import Plugin\n\n\nclass Extension(Plugin):\n    name = {name!r}\n')
         return
     publishing = args.action == 'publish'
-    owner = run('gh', 'api', 'user', '--jq', '.login').lower() if publishing else 'local'
+    login = run('gh', 'api', 'user', '--jq', '.login').lower() if publishing else 'local'
+    owner = 'root' if args.market_owned else login
+    if owner == 'root' and (not args.market_owned or run(
+            'gh', 'api', 'repos/' + args.market, '--jq', '.permissions.admin') != 'true'):
+        parser.error('root 仅供仓库管理员使用，请检查权限及 --market-owned')
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / 'snapshot'
         if publishing:
@@ -74,13 +81,13 @@ def main():
         title = f'{name}@{owner} v{version}'
         run('git', 'commit', '-m', title, cwd=market)
         remote = 'origin'
-        if args.market.split('/')[0].lower() != owner:
+        if not args.market_owned and args.market.split('/')[0].lower() != login:
             run('gh', 'repo', 'fork', args.market, '--clone=false', '--remote=false', cwd=market)
-            remote = f'https://github.com/{owner}/{args.market.split("/")[-1]}.git'
+            remote = f'https://github.com/{login}/{args.market.split("/")[-1]}.git'
         run('git', '-c', 'credential.https://github.com.helper=!gh auth git-credential',
             'push', remote, branch, cwd=market)
         print(run('gh', 'pr', 'create', '--repo', args.market, '--base', 'main', '--head',
-                  f'{owner}:{branch}', '--title', title, '--body', title, cwd=market))
+                  branch if remote == 'origin' else f'{login}:{branch}', '--title', title, '--body', title, cwd=market))
 
 
 if __name__ == '__main__':

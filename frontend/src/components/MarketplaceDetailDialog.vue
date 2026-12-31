@@ -53,6 +53,7 @@ function submitInstall() {
         <span class="plugin-icon"><UiIcon :name="plugin.icon || 'plugins'" :size="24" /></span>
         <div class="mkt-detail-title">
           <div class="mkt-detail-badges">
+            <UiBadge v-if="plugin.publisher === 'root'" status="neutral" label="市场维护" :dot="false" />
             <UiBadge v-if="plugin.conflict" status="warning" label="该 ID 已由其他来源安装" />
             <UiBadge v-if="plugin.update_available" status="warning" label="可更新" />
             <UiBadge v-else-if="plugin.installed" status="enabled" label="已安装" />

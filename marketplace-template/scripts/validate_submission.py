@@ -493,7 +493,8 @@ def inspect_package(package: Path, publisher: str, plugin_id: str) -> dict:
     tags = sanitize_tags(manifest.get("tags"))
     license_name = _clean_text(manifest.get("license"), 40) or _detect_license(package, repo_dir)
     homepage = _safe_http_url(manifest.get("homepage"))
-    author = _extract_author(manifest, repo_url, git_author)
+    author = ({'name': '市场维护者', 'github': '', 'url': ''} if publisher == 'root'
+              else _extract_author(manifest, repo_url, git_author))
 
     return {
         "name": name,

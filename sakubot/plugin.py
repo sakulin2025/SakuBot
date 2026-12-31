@@ -461,8 +461,8 @@ class Registry:
             self.tools = updated
             self.revision = uuid.uuid4().hex
 
-    def authorized_plugin_ids(self, inv):
-        loaded = {plugin.id for plugin in self.plugins}
+    def authorized_plugin_ids(self, inv, *, candidates=None):
+        loaded = {plugin.id for plugin in self.plugins} if candidates is None else candidates
         if inv.origin in ("dashboard", "script", "plugin"):
             return loaded | self.tool_sources.keys()
         agents = self.runtime.agents
@@ -779,6 +779,9 @@ class Registry:
             if start:
                 await plugin.start()
             self.plugins.append(plugin)
+            if not required(name):
+                from .discovery import snapshot
+                snapshot(self.runtime, name, Path(module.__file__).parent if hasattr(module, '__path__') else Path(module.__file__))
             if start:
                 self.runtime.mcp.owner_started(plugin)
             self.errors.pop(name, None)
@@ -831,7 +834,7 @@ class Registry:
         importlib.invalidate_caches()
         await self.enable(identifier, start=self.runtime.sources_started)
 
-    def installed_catalog(self):
+    def installed_catalog(self, *, discovery=False):
         definitions = {}
         preinstalled = set(self.runtime.store.kv_get('preinstalled:state', {}).get('ids', []))
         git_sources = load_sources(self.runtime.store)
@@ -863,7 +866,9 @@ class Registry:
                         if root == BUILTIN_ROOT and (self.runtime.config.root / "plugins" / name).exists() else [],
                     **self.availability(name), "icon": str(metadata.get("icon") or "plugins"),
                     "selected": name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
-                if root != BUILTIN_ROOT and name in git_sources:
+                if discovery:
+                    entry['summary'] = metadata.get('summary') or metadata.get('description') or ''
+                elif root != BUILTIN_ROOT and name in git_sources:
                     from .control.git_sources import describe
                     source = describe(name, git_sources[name], runtime=self.runtime)
                     if source:
@@ -871,9 +876,17 @@ class Registry:
                 definitions[name] = entry
         from .plugin_settings import declaration, configuration, missing
         for item in definitions.values():
+            if discovery and (item['loaded'] or item['builtin']):
+                continue
             spec = declaration(self.runtime, item['name']) if not item['builtin'] else None
             item['has_settings'] = bool(spec)
-            item['configured'] = not spec or not missing(spec, configuration(self.runtime, item['name'], spec)[0])
+            try:
+                item['configured'] = not spec or not missing(spec, configuration(self.runtime, item['name'], spec)[0])
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):
+                if not discovery:
+                    raise
+                item.update(state='unavailable', reason='无法读取插件配置')
+                continue
             if spec and not item['configured'] and item['name'] not in self.errors:
                 item['state'] = 'pending_configuration'
                 item['reason'] = '请完成插件设置'

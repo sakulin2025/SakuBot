@@ -78,12 +78,12 @@ class SkillSearch:
             target = self.queries[key]
             return {identifier: sum(a * b for a, b in zip(vector, target)) for identifier, vector in vectors.items()}
 
-    async def search(self, query, visible, *, mode='hybrid', limit=5):
+    async def search(self, query, visible, *, mode='hybrid', limit=5, extra=()):
         query = query.strip()
         if not query or len(query) > 2000 or mode not in ('keyword', 'semantic', 'hybrid') or type(limit) is not int or not 1 <= limit <= 20:
             raise ValueError('检索需要 1～2000 字查询、有效模式及 1～20 条结果上限')
-        rows = self.skills.catalog(visible)
-        lexical = {row['id']: lexical_score(query, row['id'], row['name'], row['description'], row['keywords']) for row in rows}
+        rows = self.skills.catalog(visible) + list(extra)
+        lexical = {row['id']: lexical_score(query, row['id'], row['name'], row['description'], [*row['keywords'], *row['entries'], row.get('plugin_name', '')]) for row in rows}
         semantic, warning = {}, ''
         if mode != 'keyword' and rows:
             try:

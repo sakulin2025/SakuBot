@@ -283,6 +283,7 @@ function submitAll() {
       </div>
 
       <div v-if="creating || editingIndex !== null" class="mkt-editor">
+        <p v-if="creating || !draft.builtin" role="note">仅添加可信市场。安装并启用的插件可执行代码，访问本机数据和凭据。</p>
         <div class="mkt-editor-grid">
           <SFormItem label="源 ID" for="mkt-src-id" required>
             <SInput
