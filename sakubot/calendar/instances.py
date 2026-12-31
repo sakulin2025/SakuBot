@@ -1,4 +1,5 @@
 """Occurrence projection and single-instance overrides, separate from definitions."""
+from sakubot.local_time import local_zone
 from datetime import date,timedelta
 from zoneinfo import ZoneInfo
 from .recurrence import expand,dt
@@ -9,7 +10,7 @@ FIELDS={'title','description','start','end','cancelled','reminders','visible'}
 def validate_override(definition,value):
     if not isinstance(value,dict) or set(value)-FIELDS:raise ValueError('实例覆盖只支持title/description/start/end/cancelled/reminders')
     if 'visible' in value and type(value['visible']) is not bool:raise ValueError('visible须为布尔值')
-    zone=ZoneInfo(definition.get('timezone','Asia/Shanghai'))
+    zone=ZoneInfo(definition.get('timezone',local_zone().key))
     for key in ('start','end'):
         if key in value:dt(value[key],zone)
     if 'cancelled' in value and type(value['cancelled']) is not bool:raise ValueError('cancelled须为布尔值')
@@ -27,7 +28,7 @@ def project(row,begin,finish,overrides):
             original=date.fromisoformat(key[len(prefix):])
             base.update((item['id'],item) for item in expand(row,original,original) if item['id']==key)
     result=[]
-    zone=ZoneInfo(row['data'].get('timezone','Asia/Shanghai'))
+    zone=ZoneInfo(row['data'].get('timezone',local_zone().key))
     lower=dt(begin.isoformat(),zone);upper=dt((finish+timedelta(days=1)).isoformat(),zone)
     for key,item in base.items():
         override=overrides.get(key,{})

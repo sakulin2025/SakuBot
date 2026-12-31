@@ -7,6 +7,8 @@ import uuid
 
 from .context_archive import ContextArchive, working_summary, projection, units
 from .context_rows import is_persistent
+from .message_tail import prepare as prepare_tails
+from .model import Model
 from .store import encode
 from .token_budget import estimate
 
@@ -118,7 +120,7 @@ class Compression:
             groups.pop()
         return groups
 
-    def truncate(self, messages, inv, tools, request_tail, limit, force, groups):
+    def truncate(self, messages, force, groups, fits):
         def proposal(count):
             selected = [row for group in groups[:count] for row in group]
             removed = {id(row) for row in selected}
@@ -129,7 +131,7 @@ class Compression:
         while not force and first < last:
             middle = (first + last) // 2
             retained, _ = proposal(middle)
-            if self.tokens([*retained, *request_tail], tools, inv.model_id) < limit:
+            if fits(retained):
                 last = middle
             else:
                 first = middle + 1
@@ -241,11 +243,16 @@ class Compression:
             if 'record' in locals():record.update(status='failed',finished=time.time(),error=str(exc)[:500])
         finally:self.persist(inv)
 
-    async def compact(self, messages, inv, tools, *, force=False, request_tail=(), trigger=None, commit_check=None):
+    async def compact(self, messages, inv, tools, *, force=False, request_tail=(), trigger=None,
+                      commit_check=None, workspace=None):
         trigger = trigger or ('manual' if force else 'threshold')
         settings=inv.metadata.get('_model_settings',self.runtime.config.settings)
-        if not force and not settings.compression_enabled:return
-        mode = settings.compression_mode
+        if not force and not settings.compression_enabled:
+            if trigger == 'idle':
+                return
+            trigger = 'overflow'
+        overflow = trigger == 'overflow'
+        mode = 'truncate' if overflow else settings.compression_mode
         truncate = mode == 'truncate'
         _,model=settings.selected_model(model_id=inv.model_id)
         if not model:return
@@ -254,8 +261,15 @@ class Compression:
         reserve=reserve if type(reserve) is int and reserve>0 else 4096
         limit=(window*settings.compression_idle_threshold if trigger == 'idle' else
                max(1000,min(int(window*settings.compression_threshold),window-reserve-1000)))
-        used=self.tokens([*messages, *request_tail],tools,inv.model_id)
-        if not force and used<limit:
+        def request_size(rows):
+            wire = Model.wire_messages([*rows, *request_tail], model)
+            return estimate(wire, tools) * self.ratios.get(model.id, 1)
+
+        used = request_size(messages) if overflow else self.tokens([*messages, *request_tail],tools,inv.model_id)
+        if overflow:
+            if used + reserve <= window:
+                return
+        elif not force and used<limit:
             if trigger == 'idle':return {'status':'skipped','reason':'below_threshold'}
             if not truncate and used>=limit*.75 and time.time()>=self.cooldown.get(inv.agent_id,0) and not self.preparing.get(inv.agent_id):
                 task=asyncio.create_task(self.prewarm(copy.deepcopy(messages),inv,settings,window))
@@ -267,14 +281,29 @@ class Compression:
                 task.add_done_callback(done)
             return
         if not truncate and not force and time.time()<self.cooldown.get(inv.agent_id,0):
-            if used+reserve>=window:raise RuntimeError('压缩处于失败冷却期且原上下文超窗，已保留原文；请检查压缩记录后重试')
             return {'status':'skipped','reason':'cooldown'}
         if truncate:
             groups = self.truncation_groups(messages, inv)
+            too_large = '当前任务、工具及回复预留空间超过模型窗口，已保留原文，请缩小本次输入或工具结果'
             if not groups:
                 if force: raise RuntimeError('没有可截断的旧上下文')
+                if overflow: raise RuntimeError(too_large)
                 return {'status': 'skipped', 'reason': 'no_complete_history'}
-            proposed, selected = self.truncate(messages, inv, tools, request_tail, limit, force, groups)
+
+            def fits_window(rows):
+                # Removing an anchor may expand a trailer. Probe without changing live rows.
+                probe = [copy.deepcopy(row) if row.get('_message_tail') else row for row in rows]
+                prepare_tails(probe, workspace=workspace)
+                return request_size(probe) + reserve <= window
+
+            def fits_threshold(rows):
+                return self.tokens([*rows, *request_tail], tools, inv.model_id) < limit
+
+            proposed, selected = self.truncate(messages, force, groups, fits_window if overflow else fits_threshold)
+            if trigger in ('overflow', 'threshold') and not fits_window(proposed):
+                raise RuntimeError(too_large)
+            if overflow:
+                prepare_tails(proposed, workspace=workspace)
         else:
             plan=self.plan(messages,inv,window,force)
             if not plan:
@@ -285,7 +314,7 @@ class Compression:
                 'input_tokens_estimated':used,'status':'running','phase':'compact','chunks':[]}
         inv.metadata.setdefault('compressions',[]).append(record)
         def event(kind,**data):
-            publish = self.runtime.live.publish if trigger in ('manual', 'idle') else self.runtime.conversation.process
+            publish = self.runtime.live.publish if trigger in ('manual', 'idle', 'overflow') else self.runtime.conversation.process
             publish('compression.'+kind,run_id=inv.run_id,agent_id=inv.agent_id,compression_id=record['id'],**data)
         self.runtime.store.log('info','agents','compression.started',run_id=inv.run_id,data={'id':record['id'],'mode':mode,'input_tokens_estimated':used})
         self.persist(inv);event('started')
@@ -343,5 +372,7 @@ class Compression:
             if not truncate and not interrupted:self.cooldown[inv.agent_id]=time.time()+120
             event('failed',error=error)
             self.runtime.store.log('info' if interrupted else 'error','agents','compression.failed',run_id=inv.run_id,data={'id':record['id'],'error':error})
-            if force or trigger == 'idle' or interrupted or used+reserve>=window:raise
+            # A failed foreground summary can still use the final, silent window guard.
+            if force or trigger != 'threshold' or interrupted or 'retained_messages' in record:
+                raise
         finally:self.persist(inv)

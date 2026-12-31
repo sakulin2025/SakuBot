@@ -314,29 +314,21 @@ onBeforeUnmount(() => {
   </SCard>
   <UiModal :open="creating" title="创建事件" @close="creating = false">
     <form id="event-form" class="form-stack" @submit.prevent="submit">
-      <div class="field">
-        <label for="event-kind">事件类型</label>
+      <SFormItem for="event-kind" label="事件类型">
         <SSelect id="event-kind" v-model="draft.kind">
           <option value="wake">唤醒 Agent</option>
           <option value="context">上下文</option>
           <option value="notify">直接通知</option>
         </SSelect>
-      </div>
-      <div class="field">
-        <label for="event-text">消息正文</label>
+      </SFormItem>
+      <SFormItem for="event-text" label="消息正文">
         <STextarea id="event-text" v-model="draft.text" rows="6" required></STextarea>
-      </div>
-      <div v-if="draft.kind === 'wake'" class="field">
-        <label for="wake-details">附加资料</label>
+      </SFormItem>
+      <SFormItem v-if="draft.kind === 'wake'" for="wake-details" label="附加资料">
         <STextarea id="wake-details" v-model="draft.wake_details" rows="3" maxlength="30000" />
-      </div>
-      <label v-if="draft.kind !== 'context'" class="checkbox-field">
-        <SCheckbox v-model="draft.send_result_to_source" />发送到主对话源
-      </label>
-      <label v-if="draft.kind === 'notify'" class="checkbox-field">
-        <SCheckbox v-model="draft.include_context" />
-        加入上下文
-      </label>
+      </SFormItem>
+      <SFormItem v-if="draft.kind !== 'context'" label="发送到主对话源"><SCheckbox aria-label="发送到主对话源" v-model="draft.send_result_to_source" /></SFormItem>
+      <SFormItem v-if="draft.kind === 'notify'" label="加入上下文"><SCheckbox aria-label="加入上下文" v-model="draft.include_context" /></SFormItem>
     </form>
     <template #footer>
       <SButton class="button" @click="creating = false">取消</SButton>

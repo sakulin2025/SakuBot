@@ -31,8 +31,7 @@ function jsonUpdate(key: string, value: string) {
 </script>
 <template>
   <fieldset class="parameters" :disabled="disabled">
-    <div v-for="field in fields" :key="field.key" class="field">
-      <label>{{ field.title || field.key }}</label>
+    <SFormItem v-for="field in fields" :key="field.key"><template #label>{{ field.title || field.key }}</template>
       <SSwitch
         v-if="field.type === 'boolean'"
         :model-value="modelValue[field.key] ?? field.default ?? false"
@@ -93,7 +92,7 @@ function jsonUpdate(key: string, value: string) {
           )
         "
       />
-    </div>
+    </SFormItem>
   </fieldset>
 </template>
 <style scoped>

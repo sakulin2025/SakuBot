@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, reactive } from 'vue'
 import { api } from '../api'
-import { waitOperation } from '../systemOperations'
 import { useConsole } from '../stores/console'
 import { sessionToken, unauthorized } from '../credentials'
 import UiIcon from '../components/UiIcon.vue'
@@ -27,8 +26,7 @@ const exporting = ref<PluginInfo | null>(null),
   exportData = ref(false)
 const deleting = ref<PluginInfo | null>(null),
   purge = ref(false)
-const gitInstalling = ref(false),
-  gitError = ref('')
+const gitInstalling = ref(false)
 const gitDraft = reactive({ url: '', ref: '', subdir: '', enable: false })
 const gitSourcePlugin = ref<PluginInfo | null>(null)
 function fail(error: unknown, fallback: string) {
@@ -36,33 +34,20 @@ function fail(error: unknown, fallback: string) {
 }
 function openGitInstall() {
   gitInstalling.value = true
-  gitError.value = ''
   Object.assign(gitDraft, { url: '', ref: '', subdir: '', enable: false })
 }
 async function installGit() {
   const url = gitDraft.url.trim()
   if (!url || busy.value) return
-  busy.value = true
-  gitError.value = ''
+  gitInstalling.value = false
   try {
-    const receipt = await api<{ operation_id: string }>('plugin-git/install', {
+    await api('plugin-git/install', {
       method: 'POST',
-      body: {
-        url,
-        ref: gitDraft.ref.trim(),
-        subdir: gitDraft.subdir.trim(),
-        enable: gitDraft.enable,
-      },
+      body: { url, ref: gitDraft.ref.trim(), subdir: gitDraft.subdir.trim(), enable: gitDraft.enable },
       timeout: 30000,
     })
-    const operation = await waitOperation(receipt.operation_id)
-    await store.refresh()
-    gitInstalling.value = false
-    store.toast(operation.result?.name ? '已安装 ' + operation.result.name : '已安装')
   } catch (error) {
-    gitError.value = error instanceof Error ? error.message : '安装失败'
-  } finally {
-    busy.value = false
+    fail(error, '安装失败')
   }
 }
 function stateLabel(state?: string) {
@@ -285,10 +270,7 @@ async function removePlugin() {
         @change="choose"
       />
     </SFormItem>
-    <label class="check-label">
-      <SCheckbox v-model="importData" :disabled="busy" />
-      导入配置与数据
-    </label>
+    <SFormItem label="导入配置与数据"><SCheckbox aria-label="导入配置与数据" v-model="importData" :disabled="busy" /></SFormItem>
     <template #footer>
       <SButton :disabled="busy" @click="importing = false">取消</SButton>
       <SButton variant="primary" :loading="busy" :disabled="!file" @click="importPlugin">导入</SButton>
@@ -296,10 +278,7 @@ async function removePlugin() {
   </UiModal>
   <UiModal :open="!!exporting" title="导出插件" @close="!busy && (exporting = null)">
     <strong>{{ exporting?.label }}</strong>
-    <label class="check-label">
-      <SCheckbox v-model="exportData" :disabled="busy" />
-      包含配置与数据
-    </label>
+    <SFormItem label="包含配置与数据"><SCheckbox aria-label="包含配置与数据" v-model="exportData" :disabled="busy" /></SFormItem>
     <template #footer>
       <SButton :disabled="busy" @click="exporting = null">取消</SButton>
       <SButton variant="primary" :loading="busy" @click="exportPlugin">导出</SButton>
@@ -308,16 +287,13 @@ async function removePlugin() {
   <UiModal :open="!!deleting" title="删除插件" @close="!busy && (deleting = null)">
     <strong>{{ deleting?.label }}</strong>
     <span class="cell-sub mono">{{ deleting?.name }}</span>
-    <label class="check-label">
-      <SCheckbox v-model="purge" :disabled="busy" />
-      清除配置与数据
-    </label>
+    <SFormItem label="清除配置与数据"><SCheckbox aria-label="清除配置与数据" v-model="purge" :disabled="busy" /></SFormItem>
     <template #footer>
       <SButton :disabled="busy" @click="deleting = null">取消</SButton>
       <SButton variant="danger" :loading="busy" @click="removePlugin">确认删除</SButton>
     </template>
   </UiModal>
-  <UiModal :open="gitInstalling" title="Git 安装" @close="!busy && (gitInstalling = false)">
+  <UiModal :open="gitInstalling" title="Git 安装" @close="gitInstalling = false">
     <form id="git-install-form" class="git-form" @submit.prevent="installGit">
       <SFormItem label="仓库地址" for="git-url" required>
         <SInput
@@ -326,7 +302,7 @@ async function removePlugin() {
           required
           maxlength="2000"
           placeholder="https://example.com/plugin.git"
-          :disabled="busy"
+
         />
       </SFormItem>
       <SFormItem label="分支或标签" for="git-ref">
@@ -335,7 +311,7 @@ async function removePlugin() {
           v-model="gitDraft.ref"
           maxlength="200"
           placeholder="默认分支"
-          :disabled="busy"
+
         />
       </SFormItem>
       <SFormItem label="子目录" for="git-subdir">
@@ -344,23 +320,18 @@ async function removePlugin() {
           v-model="gitDraft.subdir"
           maxlength="300"
           placeholder="可选"
-          :disabled="busy"
+
         />
       </SFormItem>
-      <label class="check-label">
-        <SCheckbox v-model="gitDraft.enable" :disabled="busy" />
-        安装后启用
-      </label>
+      <SFormItem label="安装后启用"><SCheckbox aria-label="安装后启用" v-model="gitDraft.enable" /></SFormItem>
       <p class="git-warning">第三方插件将在 SakuBot 进程中执行代码。</p>
-      <p v-if="gitError" class="git-message error" role="alert">{{ gitError }}</p>
     </form>
     <template #footer>
-      <SButton :disabled="busy" @click="gitInstalling = false">取消</SButton>
+      <SButton @click="gitInstalling = false">取消</SButton>
       <SButton
         variant="primary"
         form="git-install-form"
         type="submit"
-        :loading="busy"
         :disabled="!gitDraft.url.trim()"
       >
         安装

@@ -42,7 +42,7 @@ All methods are also callable by scripts as `await tools['method']({...})`; cons
 | calendar_data | action get/set/merge/delete/list; ref, namespace, key, value?, expected_version? | Document or document array |
 | calendar_query | start/end YYYY-MM-DD, optional calendar_id or date_value | `{start,end,occurrences,states,holidays,subscriptions}` |
 
-`calendar_manage(save)` body: `{title:string,timezone:string='Asia/Shanghai',enabled:bool=true,...}`. `record_save` body: `{calendar_id:string,data:dict}`. Edits replace the body; fetch current data/version first and preserve fields you are not changing. Deleting a calendar requires clearing its objects/subscriptions first. Subscription deletion withdraws its schedules but retains source objects/documents for history.
+`calendar_manage(save)` body: `{title:string,timezone:string (defaults to the system time zone),enabled:bool=true,...}`. `record_save` body: `{calendar_id:string,data:dict}`. Edits replace the body; fetch current data/version first and preserve fields you are not changing. Deleting a calendar requires clearing its objects/subscriptions first. Subscription deletion withdraws its schedules but retains source objects/documents for history.
 
 Schedule body:
 

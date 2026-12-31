@@ -119,7 +119,8 @@ onUnmounted(() => { alive = false; clearTimeout(timer) })
       <SFormItem label="模式"><SSelect v-model="form.mode"><option value="event">发送事件</option><option value="state_update">更新状态</option><option value="state_query">查询状态</option></SSelect></SFormItem>
       <SFormItem label="方法"><div class="choices"><label v-for="method in allowed" :key="method"><SCheckbox :model-value="form.mode === 'state_query' || form.methods.includes(method)" :disabled="form.mode === 'state_query'" @update:model-value="v => selectMethod(method, v)" />{{ method }}</label></div></SFormItem>
       <SFormItem label="说明"><STextarea v-model="form.description" :rows="2" /></SFormItem>
-      <div class="choices"><label><SCheckbox v-model="form.enabled" />启用</label><label><SCheckbox v-model="form.require_auth" />需要 Bearer 管理令牌</label></div>
+      <SFormItem label="启用"><SSwitch v-model="form.enabled" label="启用" /></SFormItem>
+      <SFormItem label="需要 Bearer 管理令牌"><SSwitch v-model="form.require_auth" label="需要 Bearer 管理令牌" /></SFormItem>
       <template v-if="form.mode === 'event'">
         <SFormItem label="响应策略"><SSelect v-model="form.response_mode"><option value="immediate">立即响应</option><option value="wait">等待业务响应</option></SSelect></SFormItem>
         <SFormItem v-if="form.response_mode === 'wait'" label="等待秒数"><SInput v-model="form.timeout" type="number" min="0.1" max="300" step="0.1" /></SFormItem>

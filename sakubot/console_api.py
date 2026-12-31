@@ -15,6 +15,8 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 
 def register_console_api(app, authorize, config, store, runtime, config_lock):
     auth = [Depends(authorize)]
+    from .console_state import register_state
+    register_state(app, runtime, config)
 
     @app.api_route('/hooks/{plugin}/{path:path}', methods=['GET','POST','PUT','PATCH','DELETE'])
     async def plugin_webhook(plugin: str, path: str, request: Request):
@@ -43,6 +45,19 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
         if len(services) != 2:
             raise HTTPException(503, '待办调度暂不可用')
         return overview(services['arrangements'], services['timers'])
+
+    @app.post('/api/system-tasks/read', dependencies=auth)
+    async def read_tasks(ids: list[str]):
+        runtime.system_tasks.acknowledge(ids)
+        return {'ok': True}
+
+    @app.post('/api/system-tasks/{identifier}/retry', dependencies=auth)
+    async def retry_task(identifier: str):
+        return runtime.system_tasks.retry(identifier, runtime.control.submit)
+
+    @app.get('/api/system-tasks', dependencies=auth)
+    async def task_history(before: int | None = Query(None, ge=1, le=9223372036854775807)):
+        return runtime.system_tasks.history(before)
 
     @app.get('/api/system-operations', dependencies=auth)
     async def system_operations():
@@ -77,11 +92,6 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
     async def reload_plugin(identifier: str):
         await runtime.control.plugins.reload(identifier)
         return await plugin_registry()
-
-    @app.get('/api/preinstalled-plugins/missing', dependencies=auth)
-    async def missing_preinstalled_plugins():
-        from .preinstalled import missing
-        return missing(config)
 
     @app.get('/api/update-check', dependencies=auth)
     async def update_check():

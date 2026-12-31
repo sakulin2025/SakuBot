@@ -643,7 +643,8 @@ export default defineComponent({
   font-size: 10px;
   color: var(--muted);
 }
-.field > .s-select {
+.field > .s-select,
+.setting-control > .s-select {
   width: 100%;
 }
 .compact-field > .s-select {

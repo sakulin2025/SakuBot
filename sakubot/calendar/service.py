@@ -1,4 +1,5 @@
 """Shared calendar objects and namespaced documents backed by the framework DB."""
+from sakubot.local_time import local_zone
 import asyncio
 import hashlib
 import json
@@ -33,7 +34,7 @@ class CalendarService:
 
     def ensure_calendar(self,key,title,**extra):
         try:return self.get(key)
-        except ValueError:return self.save('calendar',{'title':title,'timezone':'Asia/Shanghai',**extra},key=key,calendar_id=key)
+        except ValueError:return self.save('calendar',{'title':title,'timezone':local_zone().key,**extra},key=key,calendar_id=key)
 
     def withdraw_schedules(self,subscription_id):
         # Bulk provider-kind migration; attached documents are retained, no per-object events.
@@ -68,7 +69,7 @@ class CalendarService:
             if type(data.get('refresh_seconds',21600)) is not int or data.get('refresh_seconds',21600)<300:raise ValueError('更新间隔不能少于300秒')
         if kind=='calendar':
             from zoneinfo import ZoneInfo
-            ZoneInfo(data.get('timezone','Asia/Shanghai'))
+            ZoneInfo(data.get('timezone',local_zone().key))
         elif kind in ('schedule','record','subscription'):
             parent=self.get(calendar_id)
             if parent['kind']!='calendar':raise ValueError('所属对象不是日历')
@@ -118,7 +119,7 @@ class CalendarService:
             if not instance:raise ValueError('实例不属于当前重复规则')
             from .recurrence import dt
             from zoneinfo import ZoneInfo
-            zone=ZoneInfo(row['data'].get('timezone','Asia/Shanghai'))
+            zone=ZoneInfo(row['data'].get('timezone',local_zone().key))
             if dt(effective.get('end',instance['end']),zone)<dt(effective.get('start',instance['start']),zone):raise ValueError('实例结束时间不能早于开始时间')
         with self.db:
             if action=='delete':self.db.execute('DELETE FROM calendar_documents WHERE ref=? AND namespace=? AND key=?',(ref,namespace,key))
@@ -176,7 +177,7 @@ class CalendarService:
         if not provider:raise ValueError('订阅提供者不可用')
         from datetime import datetime
         from zoneinfo import ZoneInfo
-        today=datetime.now(ZoneInfo('Asia/Shanghai')).date();begin=today-timedelta(days=7);end=today+timedelta(days=365)
+        today=datetime.now(local_zone()).date();begin=today-timedelta(days=7);end=today+timedelta(days=365)
         try:
             result=provider['generate'](sub,begin,end)
             if inspect.isawaitable(result):result=await result

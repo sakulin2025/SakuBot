@@ -190,7 +190,7 @@ class Conversation:
                      or self.runtime.config.settings.conversation_source_tool_events.get(identifier) is True))
 
     def is_fallback(self, identifier):
-        if not isinstance(identifier, str) or identifier not in self.sources:
+        if not self.is_trusted(identifier):
             return False
         if self.is_builtin(identifier):
             return self.sources[identifier]['fallback']
@@ -229,6 +229,8 @@ class Conversation:
             raise ValueError('对话源或降级目标设置无效')
         if self.is_builtin(identifier):
             raise ValueError('内置会话源的降级设置不能修改')
+        if fallback and not self.is_trusted(identifier):
+            raise ValueError('只有信任的会话源才能作为降级目标')
         settings = self.runtime.config.settings
         values = {**getattr(settings, 'conversation_source_fallback', {}), identifier: fallback}
         self.runtime.control.configuration.save_managed(conversation_source_fallback=values)
@@ -686,7 +688,7 @@ class Conversation:
         attempted = {failed_source} if failed_source else set()
         for identifier in self.fallback_candidates(attempted):
             source = self.sources.get(identifier)
-            if not source:
+            if not source or not self.is_fallback(identifier):
                 continue
             if identifier in set(exclude):
                 continue

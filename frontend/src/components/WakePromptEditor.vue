@@ -2,6 +2,11 @@
 import { onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 const props = defineProps<{ modelValue: string; kind?: 'environment' | 'source_change' | 'source_risk'; title?: string }>()
+const fields = {
+  environment: { label: '本轮提示词', description: '每次发送消息时附带的文字，支持 Jinja 模板' },
+  source_change: { label: '变更提示词', description: '会话源变更时附带的文字，支持 Jinja 模板' },
+  source_risk: { label: '风险说明提示词', description: '当会话源不可信时附带的警告性文字，支持 Jinja 模板' },
+}
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const defaults = ref<string>()
 const variables = ref<{ name: string; label: string }[]>([])
@@ -34,10 +39,10 @@ function reset() {
 }
 </script>
 <template>
-  <SCard :title="title || '主智能体本轮提示词'">
+  <SSettingsGroup :title="title || '主智能体本轮提示词'">
     <div class="form-body">
       <slot name="controls" />
-      <SFormItem label="Jinja 模板" :for="`wake-prompt-${kind || 'environment'}`">
+      <SFormItem v-bind="fields[kind || 'environment']" :for="`wake-prompt-${kind || 'environment'}`">
         <STextarea :id="`wake-prompt-${kind || 'environment'}`" :model-value="modelValue" :rows="14" :maxlength="20000" :required="!!kind && kind !== 'environment'"
           placeholder="{{ time.now }}" @update:model-value="emit('update:modelValue', $event)" />
       </SFormItem>
@@ -59,7 +64,7 @@ function reset() {
         <SButton type="button" variant="danger" @click="reset">确认重置</SButton>
       </template>
     </SDialog>
-  </SCard>
+  </SSettingsGroup>
 </template>
 <style scoped>
 .wake-prompt-actions { display: flex; flex-wrap: wrap; gap: 8px; }

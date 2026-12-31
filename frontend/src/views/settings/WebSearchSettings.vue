@@ -94,7 +94,7 @@ onMounted(load)
 
 <template>
   <SForm id="search-config" class="search-settings" aria-label="网络搜索" :disabled="loading" @submit="saveNow">
-    <SCard title="网络搜索" :loading="loading">
+    <SSettingsGroup title="网络搜索" :loading="loading">
       <div v-if="saved" class="settings-fields">
         <SFormItem label="搜索服务">
           <SSelect v-model="draft.provider" aria-label="搜索服务">
@@ -130,7 +130,7 @@ onMounted(load)
         <p class="settings-error" role="alert">{{ error }}</p>
         <SButton v-if="!saved" icon="refresh" type="button" @click="load">重新加载</SButton>
       </div>
-    </SCard>
+    </SSettingsGroup>
   </SForm>
 </template>
 

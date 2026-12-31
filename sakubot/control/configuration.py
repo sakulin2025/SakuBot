@@ -20,7 +20,7 @@ class Configuration:
 
     async def _apply(self, draft):
         previous = self.runtime.config.settings
-        draft = {**draft, **{name: getattr(previous, name) for name in MANAGED_SETTINGS}}
+        draft = {'timezone': previous.timezone, **draft, **{name: getattr(previous, name) for name in MANAGED_SETTINGS}}
         providers=draft.get('providers', [])
         if not isinstance(providers,list) or any(not isinstance(row,dict) for row in providers):
             raise ValueError('供应商配置须为对象列表')

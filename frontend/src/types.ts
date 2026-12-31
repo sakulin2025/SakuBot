@@ -1,4 +1,5 @@
 export interface Configuration {
+  timezone: string
   enabled: boolean
   providers: Provider[]
   models: ModelEntry[]

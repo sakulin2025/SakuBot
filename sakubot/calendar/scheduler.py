@@ -1,4 +1,5 @@
 """Durable time-boundary events; restart catch-up is bounded to fifteen minutes."""
+from sakubot.local_time import local_zone
 import asyncio
 import hashlib
 import inspect
@@ -22,12 +23,12 @@ async def run(plugin):
                     except Exception:pass
             last=plugin.state.get('last_tick',now)
             after=max(last,now-900)
-            day=datetime.now(ZoneInfo('Asia/Shanghai')).date()
+            day=datetime.now(local_zone()).date()
             # Include the full supported reminder horizon, but never replay ancient boundaries.
             occurrences=service.occurrences((day-timedelta(days=1)).isoformat(),(day+timedelta(days=365)).isoformat())
             with service.db:
                 for item in occurrences:
-                    zone=ZoneInfo(item['data'].get('timezone','Asia/Shanghai'))
+                    zone=ZoneInfo(item['data'].get('timezone',local_zone().key))
                     start=dt(item['start'],zone).timestamp();end=dt(item['end'],zone).timestamp()
                     boundaries=[('started',start,None),('ended',end,None)]
                     boundaries += [('starting',start-minutes*60,minutes) for minutes in item['data'].get('reminders',[])]

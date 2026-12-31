@@ -1,3 +1,4 @@
+import { systemZone } from './timezone'
 import { sessionToken, unauthorized } from './credentials'
 
 export class ApiError extends Error {
@@ -46,6 +47,7 @@ export async function api<T>(
 export function formatDate(time?: number | null): string {
   return time
     ? new Intl.DateTimeFormat('zh-CN', {
+        timeZone: systemZone.value,
         month: '2-digit',
         day: '2-digit',
         hour: '2-digit',

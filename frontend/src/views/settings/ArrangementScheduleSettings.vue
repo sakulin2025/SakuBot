@@ -53,6 +53,10 @@ async function load() {
   }
 }
 
+const windowError = computed(() => {
+  if (!draft.start_time || !draft.end_time) return '请填写调度时间范围'
+  return draft.end_time > draft.start_time ? '' : '结束时间必须晚于开始时间，不能跨日'
+})
 const validInterval = computed(() => Number.isFinite(draft.interval_minutes) && draft.interval_minutes > 0
   && Number.isFinite(draft.jitter_minutes) && draft.jitter_minutes >= 0 && draft.jitter_minutes < draft.interval_minutes)
 const formatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
@@ -87,7 +91,7 @@ register(patch, async (changes) => {
   }
 }, () => {
   if (!validInterval.value) return '轮询间隔须为正数，波动范围须为非负数且小于间隔'
-  if (!draft.start_time || !draft.end_time || !draft.timezone.trim()) return '请填写主区间和时区'
+  if (windowError.value) return windowError.value
   if (document.querySelector('#arrangement-schedule-settings :invalid')) return '请检查安排调度的状态条件'
   return ''
 })
@@ -97,27 +101,17 @@ onMounted(load)
 
 <template>
   <section>
-    <SCard title="安排调度" :loading="loading">
+    <SSettingsGroup title="安排调度" :loading="loading">
       <SForm v-if="saved" id="arrangement-schedule-settings" class="form-body" @submit="saveNow">
-        <div class="form-row">
-          <SFormItem label="主区间开始" for="arrangement-start">
-            <SInput id="arrangement-start" v-model="draft.start_time" type="time" required />
-          </SFormItem>
-          <SFormItem label="主区间结束" for="arrangement-end">
-            <SInput id="arrangement-end" v-model="draft.end_time" type="time" required />
-          </SFormItem>
-        </div>
-        <SFormItem label="时区" for="arrangement-timezone">
-          <SInput id="arrangement-timezone" v-model="draft.timezone" required />
+        <SFormItem label="调度时间范围" description="Agent 将在每天的这个范围内触发自由活动" for="arrangement-start" :error="windowError">
+          <SDayTimeRange id="arrangement" v-model:start="draft.start_time" v-model:end="draft.end_time" />
         </SFormItem>
-        <div class="form-row">
           <SFormItem label="轮询间隔（分钟）" for="arrangement-interval">
             <SInput id="arrangement-interval" v-model.number="draft.interval_minutes" type="number" min="0" step="any" required />
           </SFormItem>
           <SFormItem label="波动范围（±分钟）" for="arrangement-jitter">
             <SInput id="arrangement-jitter" v-model.number="draft.jitter_minutes" type="number" min="0" step="any" required />
           </SFormItem>
-        </div>
         <SFormItem label="随机区间（分钟）">{{ randomInterval }}</SFormItem>
         <SFormItem label="全局状态条件">
           <SystemStateConditions v-model:rules="draft.state_conditions" v-model:mode="draft.condition_mode" :catalog="states" />
@@ -127,7 +121,7 @@ onMounted(load)
         <span class="save-error" role="alert">{{ loadError }}</span>
         <SButton type="button" icon="refresh" @click="load">重新加载</SButton>
       </div>
-    </SCard>
+    </SSettingsGroup>
   </section>
 </template>
 

@@ -65,8 +65,7 @@ defineProps<{ embedded?: boolean }>()
   </SPageHeader>
   <SCard class="surface agents-table-surface">
     <div class="agent-defaults-bar">
-      <div class="compact-field">
-        <label for="default-persona">默认人格</label>
+      <SFormItem for="default-persona" label="默认人格">
         <SSelect
           id="default-persona"
           :value="store.agentDefaults.persona_id"
@@ -77,9 +76,8 @@ defineProps<{ embedded?: boolean }>()
             {{ persona.name }}
           </option>
         </SSelect>
-      </div>
-      <div class="compact-field">
-        <label for="default-model">默认模型</label>
+      </SFormItem>
+      <SFormItem for="default-model" label="默认模型">
         <SSelect
           id="default-model"
           :value="store.agentDefaults.model_id"
@@ -91,7 +89,7 @@ defineProps<{ embedded?: boolean }>()
             {{ model.name || model.model_id }}
           </option>
         </SSelect>
-      </div>
+      </SFormItem>
       <span v-if="error" class="form-error">{{ error }}</span>
     </div>
     <div class="table-toolbar">

@@ -520,8 +520,8 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
 }
 .wb-form-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px 28px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
 }
 .wb-form-footer {
   display: flex;

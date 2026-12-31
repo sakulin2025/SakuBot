@@ -180,11 +180,17 @@ class SettingsMigrationTests(unittest.IsolatedAsyncioTestCase):
         last_round = {'reason': 'triggered', 'round_id': 'existing-round'}
         self.store.execute('INSERT INTO arrangement_settings VALUES(1,?,?,?,?)',
                            (json.dumps(old), 7, 1200, json.dumps(last_round)))
+        config = json.loads(self.config_path.read_text())
+        config.pop('timezone')
+        self.config_path.write_text(json.dumps(config))
+        self.runtime.config = Config()
         plugin = SimpleNamespace(runtime=self.runtime)
         service = Arrangements(plugin)
         self.assertEqual(service.config(), {'id': 1, 'data': old, 'version': 7, 'next_at': 1200,
                                             'last_result': last_round})
-        self.assertEqual(json.loads(self.config_path.read_text())['arrangement_schedule']['data'], old)
+        persisted = json.loads(self.config_path.read_text())
+        self.assertEqual(persisted['timezone'], old['timezone'])
+        self.assertEqual(persisted['arrangement_schedule']['data'], {k: v for k, v in old.items() if k != 'timezone'})
 
         unchanged_clock = service.configure({'start_time': '10:00'}, 7)
         self.assertEqual(unchanged_clock['version'], 8)

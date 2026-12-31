@@ -1,4 +1,5 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { setSystemZone } from '../timezone'
 import { defineStore } from 'pinia'
 import { api, ApiError } from '../api'
 import type {
@@ -21,6 +22,7 @@ export const useConsole = defineStore('console', () => {
   const authenticated = ref(false)
   const status = ref<Status | null>(null)
   const config = ref<Configuration | null>(null)
+  watch(() => config.value?.timezone, setSystemZone, { flush: 'sync' })
   const setup = ref<Setup | null>(null)
   const pages = ref<PluginPage[]>([])
   const plugins = ref<PluginInfo[]>([])

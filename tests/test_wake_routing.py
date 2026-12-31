@@ -47,6 +47,20 @@ class WakeRoutingTests(unittest.TestCase):
         invocation = self.invoke(event, run_id)
         return activate(self.runtime, event, invocation), invocation
 
+    def test_trusted_fallback_skips_notice_and_updates_wake_baseline(self):
+        self.settings.conversation_source_fallback['chat.bravo'] = True
+        self.settings.conversation_source_trust['chat.bravo'] = True
+        self.activate_wake('chat.alpha', 'first')
+        event, invocation = self.activate_wake('chat.bravo', 'second')
+        self.assertNotIn('source_change_notice', json.loads(event['meta']))
+        self.assertEqual(self.conversation.last_wake_source(), 'chat.bravo')
+        event, invocation = self.activate_wake('chat.alpha', 'third')
+        self.assertEqual(json.loads(event['meta'])['source_change_notice']['previous'], 'chat.bravo')
+        self.assertIsNone(change_source(self.runtime, 'chat.bravo', invocation, explicit=True)[1])
+        self.settings.conversation_source_trust['chat.bravo'] = False
+        event, _ = self.activate_wake('chat.bravo', 'fourth')
+        self.assertIn('source_change_notice', json.loads(event['meta']))
+
     def test_background_source_change_does_not_remind_when_original_source_wakes(self):
         self.activate_wake('chat.alpha', 'first')
         self.assertEqual(self.conversation.last_wake_source(), 'chat.alpha')

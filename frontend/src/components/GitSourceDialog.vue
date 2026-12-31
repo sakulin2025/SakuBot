@@ -115,6 +115,15 @@ async function submit(
   body: object,
 ) {
   if (updating.value) return
+  if (action === 'update' || action === 'switch') {
+    emit('close')
+    try {
+      await api(endpoint + action, { method: 'POST', body })
+    } catch (e) {
+      store.toast(e instanceof Error ? e.message : '提交更新失败', true)
+    }
+    return
+  }
   prompt.value = undefined
   unbindConfirmed.value = false
   updating.value = true
@@ -323,10 +332,7 @@ onMounted(() => inspect())
         <p class="git-warning" role="alert">
           解除市场绑定后，插件更新将不再经由插件市场检查审核提交，而是直接从 Git 仓库拉取最新提交（可能包含未经市场审核的代码），且无法自动恢复市场绑定。
         </p>
-        <label class="check-label">
-          <SCheckbox v-model="unbindConfirmed" :disabled="updating" />
-          我已了解风险，确认解除市场绑定
-        </label>
+        <SFormItem label="我已了解风险，确认解除市场绑定"><SCheckbox aria-label="我已了解风险，确认解除市场绑定" v-model="unbindConfirmed" :disabled="updating" /></SFormItem>
       </div>
     </template>
     <p v-else-if="prompt === 'remove'">{{ source.dev?.url }} · {{ source.dev?.ref }}</p>

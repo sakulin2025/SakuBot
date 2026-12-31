@@ -18,7 +18,7 @@ from sakubot.system.timers.timing import validate as timer_definition
 class PlanningOverviewTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, SAKUBOT_DATA=directory))
+        self.enterContext(patch.dict(os.environ, SAKUBOT_DATA=directory, TZ="Asia/Shanghai"))
         config = Config()
         store = Store(config.root)
         self.addCleanup(store.db.close)
@@ -28,7 +28,16 @@ class PlanningOverviewTests(unittest.TestCase):
         self.arrangements = Arrangements(plugin)
         self.timers = TimerSources(plugin)
         self.now = datetime(2030, 6, 2, 16, tzinfo=timezone.utc).timestamp()
-        self.configure(start_time='00:00', end_time='00:00', timezone='Asia/Shanghai')
+        self.configure(start_time='00:00', end_time='23:59')
+
+    def test_main_window_is_same_day_and_uses_system_timezone(self):
+        for end in ('09:00', '08:59'):
+            with self.assertRaisesRegex(ValueError, '晚于'):
+                self.configure(start_time='09:00', end_time=end)
+        with self.assertRaisesRegex(ValueError, '系统维护'):
+            self.configure(timezone='UTC')
+        self.assertEqual(self.configure(start_time='09:00', end_time='09:01')['data']['timezone'], 'Asia/Shanghai')
+        self.assertEqual(arrangement_definition({'name': 'night', 'start_time': '23:00', 'end_time': '03:00'})['end_time'], '03:00')
 
     def configure(self, **definition):
         return self.arrangements.configure(definition, self.arrangements.config()['version'])

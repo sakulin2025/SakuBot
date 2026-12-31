@@ -390,10 +390,7 @@ function submitAll() {
             maxlength="500"
           />
         </SFormItem>
-        <label v-if="settings.github_token_configured" class="check-label">
-          <SCheckbox v-model="clearToken" :disabled="saving" />
-          清除已保存的 GitHub Token
-        </label>
+        <SFormItem v-if="settings.github_token_configured" label="清除已保存的 GitHub Token"><SCheckbox aria-label="清除已保存的 GitHub Token" v-model="clearToken" :disabled="saving" /></SFormItem>
       </div>
     </div>
 

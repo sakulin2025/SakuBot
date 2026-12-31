@@ -10,8 +10,7 @@ const modes = [
 </script>
 
 <template>
-  <fieldset class="palette-picker">
-    <legend>配色</legend>
+  <fieldset class="palette-picker" aria-label="配色">
     <div class="palette-options">
       <label v-for="palette in themePalettes" :key="palette.value" class="palette-option">
         <input

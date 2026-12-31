@@ -9,7 +9,6 @@ import PluginIcon from './PluginIcon.vue'
 const props = defineProps<{
   plugin: MarketplacePlugin | null
   categoryLabel: string
-  installing: boolean
 }>()
 
 const emit = defineEmits<{
@@ -34,7 +33,7 @@ function pageModeLabel(mode: MarketplacePlugin['page_mode']) {
 }
 
 function submitInstall() {
-  if (!props.plugin || props.installing || !props.plugin.compatible) return
+  if (!props.plugin || !props.plugin.compatible) return
   emit('install', {
     plugin: props.plugin,
     enable: enableAfter.value,
@@ -47,7 +46,7 @@ function submitInstall() {
   <UiModal
     :open="!!plugin"
     :title="plugin ? plugin.name : '插件详情'"
-    @close="!installing && emit('close')"
+    @close="emit('close')"
   >
     <template v-if="plugin">
       <div class="mkt-detail-head">
@@ -134,14 +133,8 @@ function submitInstall() {
       </div>
 
       <div v-if="!plugin.installed && !plugin.conflict" class="mkt-install-options">
-        <label class="check-label">
-          <SCheckbox v-model="enableAfter" :disabled="installing || !plugin.compatible" />
-          安装后启用
-        </label>
-        <label v-if="plugin.mirror_repo" class="check-label">
-          <SCheckbox v-model="useMirror" :disabled="installing || !plugin.compatible" />
-          使用下载镜像
-        </label>
+        <SFormItem label="安装后启用"><SCheckbox aria-label="安装后启用" v-model="enableAfter" :disabled="!plugin.compatible" /></SFormItem>
+        <SFormItem v-if="plugin.mirror_repo" label="使用下载镜像"><SCheckbox aria-label="使用下载镜像" v-model="useMirror" :disabled="!plugin.compatible" /></SFormItem>
         <p v-if="!plugin.compatible" class="mkt-error" role="alert">{{ plugin.compatibility_reason }}</p>
         <p v-else class="mkt-warning">第三方插件将在 SakuBot 进程中执行代码。</p>
       </div>
@@ -160,12 +153,11 @@ function submitInstall() {
       </a>
     </template>
     <template #footer>
-      <SButton :disabled="installing" @click="emit('close')">关闭</SButton>
+      <SButton @click="emit('close')">关闭</SButton>
       <SButton
         v-if="plugin && !plugin.installed && !plugin.conflict"
         variant="primary"
         icon="download"
-        :loading="installing"
         :disabled="!plugin.compatible"
         @click="submitInstall"
       >

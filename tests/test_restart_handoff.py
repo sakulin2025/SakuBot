@@ -48,6 +48,26 @@ class RestartHandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(attempts), 2)
         self.assertTrue(self.operations.get(identifier)['result']['resumed'])
 
+    async def test_manual_restart_recovers_without_wake(self):
+        op = self.operations.create('system.restart', {})
+        self.operations.update(op['id'], 'restarting')
+
+        async def emit(*args, **kwargs):
+            raise AssertionError('manual restart must not emit a wake')
+
+        self.runtime.emit = emit
+        await Restart(self.control).recover()
+        recovered = self.operations.get(op['id'])
+        self.assertEqual(recovered['status'], 'done')
+        self.assertEqual(recovered['result']['restarted'], True)
+        self.assertFalse(recovered['result']['resumed'])
+        self.assertFalse(recovered['result']['resume_pending'])
+
+    def test_manual_restart_accepts_empty_payload(self):
+        from sakubot.control.service import Control
+        Control.validate('system.restart', {})
+        Control.validate('system.restart', {'reason': '应用新依赖'})
+
     async def test_recovers_old_partially_written_handoff(self):
         identifier = self.create()
         self.operations.update(identifier, 'done', result={'resume_pending': True})

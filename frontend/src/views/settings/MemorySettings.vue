@@ -255,7 +255,7 @@ onMounted(() => { void refresh(1) })
 
 <template>
   <div class="memory-panel">
-    <SCard title="记忆设置" :loading="settingsLoading && !configuration">
+    <SSettingsGroup title="记忆设置" :loading="settingsLoading && !configuration">
       <template #actions>
         <UiBadge
           :status="ready ? 'online' : 'offline'"
@@ -277,25 +277,21 @@ onMounted(() => { void refresh(1) })
               </option>
             </SSelect>
           </SFormItem>
-          <div class="settings-row">
-            <label id="memory-auto-label">自动记忆</label>
+          <SFormItem label-id="memory-auto-label" label="自动记忆">
             <SSwitch v-model="settings.auto_memory" aria-labelledby="memory-auto-label" />
-          </div>
-          <div class="settings-row">
-            <label id="memory-recall-label">自动召回记忆</label>
+          </SFormItem>
+          <SFormItem label-id="memory-recall-label" label="自动召回记忆">
             <SSwitch v-model="settings.auto_recall" aria-labelledby="memory-recall-label" />
-          </div>
-          <div class="form-row">
+          </SFormItem>
             <SFormItem v-if="settings.auto_recall" label="召回条数" for="memory-recall-limit">
               <SInput id="memory-recall-limit" v-model.number="settings.recall_limit" type="number" min="1" max="20" required />
             </SFormItem>
             <SFormItem label="最低相似度" for="memory-min-score">
               <SInput id="memory-min-score" v-model.number="settings.min_score" type="number" min="-1" max="1" step="0.01" required />
             </SFormItem>
-          </div>
         </div>
       </SForm>
-    </SCard>
+    </SSettingsGroup>
 
     <SCard title="记忆项目" :loading="loading">
       <template #actions>

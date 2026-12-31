@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
-import { waitOperation } from '../systemOperations'
+import { consoleState } from '../consoleState'
 import { useConsole } from '../stores/console'
 import type { MarketplacePlugin, MarketplaceSnapshot, PluginInfo } from '../types'
 import UiIcon from '../components/UiIcon.vue'
@@ -21,7 +21,6 @@ const snapshot = ref<MarketplaceSnapshot | null>(null)
 const loading = ref(true)
 const refreshing = ref(false)
 const savingSettings = ref(false)
-const installing = ref(false)
 const loadError = ref('')
 
 const query = ref('')
@@ -80,12 +79,14 @@ function syncSelectedDetail() {
   detailPlugin.value = updated ?? null
 }
 
+let loadVersion = 0
 async function load(force = false, sourceId = '') {
+  const version = ++loadVersion
   if (force) refreshing.value = true
   else if (!snapshot.value) loading.value = true
   loadError.value = ''
   try {
-    snapshot.value = force
+    const data = force
       ? await api<MarketplaceSnapshot>('plugin-marketplace/refresh', {
           method: 'POST',
           body: sourceId ? { source_id: sourceId } : {},
@@ -93,15 +94,19 @@ async function load(force = false, sourceId = '') {
           signal,
         })
       : await api<MarketplaceSnapshot>('plugin-marketplace', { timeout: 30000, signal })
+    if (version !== loadVersion) return
+    snapshot.value = data
     syncSelectedDetail()
   } catch (error) {
-    if (signal.aborted) return
+    if (signal.aborted || version !== loadVersion) return
     const message = error instanceof Error ? error.message : '加载插件市场失败'
     loadError.value = message
     if (force) store.toast(message, true)
   } finally {
-    loading.value = false
-    refreshing.value = false
+    if (version === loadVersion) {
+      loading.value = false
+      refreshing.value = false
+    }
   }
 }
 
@@ -127,10 +132,9 @@ async function saveSettings(payload: Record<string, unknown>) {
 }
 
 async function installPlugin(payload: { plugin: MarketplacePlugin; enable: boolean; useMirror: boolean }) {
-  if (installing.value) return
-  installing.value = true
+  detailPlugin.value = null
   try {
-    const receipt = await api<{ operation_id: string }>('plugin-marketplace/install', {
+    await api('plugin-marketplace/install', {
       method: 'POST',
       body: {
         source_id: payload.plugin.source_id,
@@ -139,19 +143,9 @@ async function installPlugin(payload: { plugin: MarketplacePlugin; enable: boole
         use_mirror: payload.useMirror,
       },
       timeout: 30000,
-      signal,
     })
-    const operation = await waitOperation(receipt.operation_id, signal)
-    if (signal.aborted) return
-    await store.refresh()
-    await load(false)
-    detailPlugin.value = null
-    store.toast(operation.result?.name ? '已安装 ' + operation.result.name : '已安装 ' + payload.plugin.name)
   } catch (error) {
-    if (signal.aborted) return
     store.toast(error instanceof Error ? error.message : '安装失败', true)
-  } finally {
-    installing.value = false
   }
 }
 
@@ -180,7 +174,7 @@ function toggleTag(tag: string) {
 onMounted(() => load(false))
 onUnmounted(() => controller.abort())
 watch(
-  () => store.status?.registry_revision,
+  [() => store.status?.registry_revision, () => consoleState.pluginTaskRevision],
   () => {
     if (snapshot.value) void load(false)
   },
@@ -234,9 +228,9 @@ watch(
 
   <Teleport to="body">
     <div class="floating-actions">
-      <SButton icon="settings" :disabled="installing" @click="sourcesOpen = true">市场源</SButton>
-      <SButton icon="pr" :disabled="installing" @click="submitOpen = true">提交插件</SButton>
-      <SButton icon="refresh" :loading="refreshing" :disabled="loading || installing" @click="load(true)">
+      <SButton icon="settings" @click="sourcesOpen = true">市场源</SButton>
+      <SButton icon="pr" @click="submitOpen = true">提交插件</SButton>
+      <SButton icon="refresh" :loading="refreshing" :disabled="loading" @click="load(true)">
         刷新
       </SButton>
     </div>
@@ -313,7 +307,6 @@ watch(
               v-if="item.installed"
               class="plugin-action"
               :icon="item.update_available ? 'gitUpdate' : 'git'"
-              :disabled="installing"
               :title="item.update_available ? '检查更新' : '更新来源'"
               :aria-label="item.update_available ? '检查更新' : '更新来源'"
               @click="openGitUpdate(item.package_id)"
@@ -322,7 +315,7 @@ watch(
               v-else-if="!item.installed && !item.conflict"
               class="plugin-action"
               icon="download"
-              :disabled="installing || !item.compatible"
+              :disabled="!item.compatible"
               :title="item.compatible ? '安装插件' : item.compatibility_reason"
               :aria-label="item.compatible ? '安装插件' : item.compatibility_reason"
               @click="detailPlugin = item"
@@ -337,7 +330,6 @@ watch(
   <MarketplaceDetailDialog
     :plugin="detailPlugin"
     :category-label="detailPlugin ? (categoryMap[detailPlugin.category] || detailPlugin.category) : ''"
-    :installing="installing"
     @close="detailPlugin = null"
     @install="installPlugin"
     @open-git="openGitUpdate"

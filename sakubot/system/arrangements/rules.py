@@ -4,12 +4,12 @@ import json
 import math
 import re
 from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 
 CONDITIONS = {'state_conditions': [], 'condition_mode': 'all'}
 CONFIG = {'enabled': True, 'start_time': '09:00', 'end_time': '23:00',
-          'timezone': 'Asia/Shanghai', 'interval_minutes': 60, 'jitter_minutes': 15, **CONDITIONS}
+          'interval_minutes': 60, 'jitter_minutes': 15, **CONDITIONS}
 ITEM = {'name': '', 'enabled': True, 'priority': 3, 'daily_max': 1,
         'start_time': None, 'end_time': None, **CONDITIONS}
 
@@ -19,7 +19,7 @@ def number(value, name, *, positive=False):
         raise ValueError(name + ('须为有限正数' if positive else '须为有限非负数'))
 
 
-def validate(patch, previous=None, *, config=False):
+def validate(patch, previous=None, *, config=False, legacy=False):
     defaults = CONFIG if config else ITEM
     if not isinstance(patch, dict) or patch.keys() - defaults.keys():
         raise ValueError('配置字段无效')
@@ -32,10 +32,8 @@ def validate(patch, previous=None, *, config=False):
     elif not all(isinstance(clock, str) and re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', clock) for clock in (start, end)):
         raise ValueError('时间须同时填写为 HH:MM；单项不限时间时两者均为 null')
     if config:
-        try:
-            ZoneInfo(data['timezone'])
-        except (ZoneInfoNotFoundError, ValueError, TypeError):
-            raise ValueError('时区须为有效 IANA 名称') from None
+        if start >= end and not legacy:
+            raise ValueError('主区间结束时间必须晚于开始时间，不能跨日')
         number(data['interval_minutes'], '轮询间隔', positive=True)
         number(data['jitter_minutes'], '波动范围')
         if data['jitter_minutes'] >= data['interval_minutes']:

@@ -80,6 +80,8 @@ class Runtime:
         self.current_run = None
         self.error = ""
         self.changed = asyncio.Event()
+        from .console_state import ConsoleState
+        self.console_state = ConsoleState()
         self.control = Control(self)
         self.metrics=StatusMetrics(self)
         self.request_prefix = RequestPrefixDiagnostics()
@@ -562,14 +564,22 @@ class Runtime:
             tools = [tool.schema() for tool in available]
             wake_context(messages, inv, self.prompt_environment(inv))
             from . import message_tail as tails
-            tails.prepare(messages, workspace=self.workspaces.message_info(inv))
-            await self.compression.compact(messages, inv, tools, request_tail=inv.temporary_next)
+            workspace = self.workspaces.message_info(inv)
+            tails.prepare(messages, workspace=workspace)
+            if selected and inv.metadata['_model_settings'].compression_enabled:
+                await self.compression.compact(messages, inv, tools, request_tail=inv.temporary_next,
+                                               workspace=workspace)
             await self.prepare_wake_batch(messages, inv)
             wake_context(messages, inv, self.prompt_environment(inv))
-            tails.prepare(messages, workspace=self.workspaces.message_info(inv))
+            workspace = self.workspaces.message_info(inv)
+            tails.prepare(messages, workspace=workspace)
             available = self.registry.model_tools(inv) if offer_tools else []
             tools = [tool.schema() for tool in available]
             one_shot = [transient_row(row, scope='request') for row in ordered(inv.temporary_next)]
+            # Recheck the final batch after wake absorption, tool refresh and trailer restoration.
+            if selected:
+                await self.compression.compact(messages, inv, tools, trigger='overflow', request_tail=one_shot,
+                                               workspace=workspace)
             inv.temporary_next.clear()
             request_messages = [*messages, *one_shot]
             message_sources = [describe(row) for row in request_messages]
@@ -874,7 +884,7 @@ class Runtime:
             "version": schedule.version,
         }
         return {"enabled": self.config.settings.enabled, "configured": self.config.settings.ready(),
-                "arrangement_schedule": schedule_status,
+                "arrangement_schedule": schedule_status, "timezone": self.config.settings.timezone,
                 "registry_revision": self.registry.revision, "agents_revision": self.agents.revision,
                 "main_session": "main",
                 "main_context_usage": self.main_context_usage(),

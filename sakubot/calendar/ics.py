@@ -1,4 +1,5 @@
 """Basic, explicit ICS import. Unsupported recurrence rules fail rather than drift."""
+from sakubot.local_time import local_zone
 from datetime import datetime,timedelta
 from io import StringIO, TextIOWrapper
 import re
@@ -41,9 +42,9 @@ def parse_lines(lines):
             if not event or 'DTSTART' not in event:raise ValueError('ICS事件缺少DTSTART')
             def value(key):
                 raw,params=event[key][0]
-                if re.fullmatch(r'\d{8}',raw):return datetime.strptime(raw,'%Y%m%d').date().isoformat(),True,params.get('TZID','Asia/Shanghai')
+                if re.fullmatch(r'\d{8}',raw):return datetime.strptime(raw,'%Y%m%d').date().isoformat(),True,params.get('TZID',local_zone().key)
                 if not re.fullmatch(r'\d{8}T\d{6}Z?',raw):raise ValueError('ICS时间格式不支持')
-                return datetime.strptime(raw.rstrip('Z'),'%Y%m%dT%H%M%S').isoformat()+('+00:00' if raw.endswith('Z') else ''),False,params.get('TZID','Asia/Shanghai')
+                return datetime.strptime(raw.rstrip('Z'),'%Y%m%dT%H%M%S').isoformat()+('+00:00' if raw.endswith('Z') else ''),False,params.get('TZID',local_zone().key)
             start,all_day,zone=value('DTSTART')
             end=value('DTEND')[0] if 'DTEND' in event else (datetime.fromisoformat(start)+timedelta(days=1 if all_day else 0)).isoformat()
             if 'RDATE' in event or 'EXRULE' in event:raise ValueError('ICS RDATE/EXRULE暂不支持')

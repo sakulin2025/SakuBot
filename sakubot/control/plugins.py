@@ -175,16 +175,10 @@ class Plugins:
             return ''
         return '\n'.join(line.strip() for line in lines if line.strip() and not line.strip().startswith('#'))
 
-    async def install_git(self, url, ref='', subdir='', enable=False, operation_id='', *, reinstall_id='', marketplace=None):
+    async def install_git(self, url, ref='', subdir='', enable=False, operation_id='', *, marketplace=None):
         if type(enable) is not bool:
             raise ValueError('插件启用状态无效')
         async with self.control.lock:
-            if reinstall_id:
-                source = preinstalled.reinstall_source(self.runtime.config, reinstall_id)
-                if isinstance(source, dict):
-                    marketplace = source
-                else:
-                    url, ref, subdir = source
             if marketplace is not None:
                 release = await self.runtime.marketplace.resolve_plugin_update(marketplace)
                 if marketplace.get('sha256', release['commit']) != release['commit']:
@@ -198,6 +192,8 @@ class Plugins:
             root = self.runtime.config.root
             staging_root = root / 'temp'
             staging_root.mkdir(parents=True, exist_ok=True)
+            if operation_id:
+                self.control.operations.progress(operation_id, 15, '下载插件')
             log = self._git_log(operation_id)
             with tempfile.TemporaryDirectory(dir=staging_root, prefix='plugin-git-') as tmp:
                 stage = Path(tmp)
@@ -207,16 +203,20 @@ class Plugins:
                 else:
                     resolved = await resolve_remote_ref(url, ref)
                     commit = await clone_ref(url, resolved, stage / 'repo', log=log)
-                expected_name = reinstall_id or (marketplace['plugin_id'] if marketplace is not None else '')
+                expected_name = marketplace['plugin_id'] if marketplace is not None else ''
+                if operation_id:
+                    self.control.operations.progress(operation_id, 45, '校验并构建插件')
                 prepared = await prepare_program(stage / 'repo', subdir, stage / 'program',
                                                  expected_name=expected_name, log=log)
-                name = (marketplace['package_id'] if marketplace is not None else
-                        reinstall_id or plugin_git.git_identity(prepared['name'], url))
+                name = (marketplace['package_id'] if marketplace is not None
+                        else plugin_git.git_identity(prepared['name'], url))
                 destination = root / 'plugins' / name
                 single = destination.with_suffix('.py')
                 if destination.exists() or destination.is_symlink() or single.exists() or single.is_symlink():
                     raise ValueError('同名插件已存在')
                 destination.parent.mkdir(parents=True, exist_ok=True)
+                if operation_id:
+                    self.control.operations.progress(operation_id, 75, '安装依赖并写入插件程序')
                 async with plugin_dependencies.change(root, name, stage / 'program'):
                     os.rename(stage / 'program', destination)
                     now = time.time()
@@ -236,11 +236,6 @@ class Plugins:
                         save_sources(store, sources)
                         if enable:
                             await self._toggle(name, True)
-                        if reinstall_id:
-                            state = store.kv_get(preinstalled.KEY, {})
-                            if name not in state.setdefault('ids', []):
-                                state['ids'].append(name)
-                                store.kv_set(preinstalled.KEY, state)
                     except BaseException:
                         if enable:
                             try:
@@ -379,6 +374,8 @@ class Plugins:
                 }
             staging_root = root / 'temp'
             staging_root.mkdir(parents=True, exist_ok=True)
+            if operation_id:
+                self.control.operations.progress(operation_id, 15, '下载插件')
             log = self._git_log(operation_id)
             old_requirements = self._requirements_text(old_program)
             with tempfile.TemporaryDirectory(dir=staging_root, prefix='plugin-git-update-') as tmp:
@@ -389,6 +386,8 @@ class Plugins:
                     commit = await clone_ref(url, ref_info, stage / 'repo', log=log)
                 if commit != checked['remote_commit']:
                     raise ValueError('目标提交已变化，请重新检查')
+                if operation_id:
+                    self.control.operations.progress(operation_id, 45, '校验并构建插件')
                 prepared = await prepare_program(
                     stage / 'repo', subdir, stage / 'program', expected_name=identifier, log=log)
                 new_hash = prepared['program_hash']
@@ -432,6 +431,8 @@ class Plugins:
                     await self.runtime.registry.disable(identifier)
 
                 try:
+                    if operation_id:
+                        self.control.operations.progress(operation_id, 75, '更新依赖并替换插件程序')
                     async with plugin_dependencies.change(root, identifier, publish_stage, before_swap=stop):
                         if (git_sources.fingerprint(root, identifier) != current_hash
                                 or load_sources(store).get(identifier) != record):

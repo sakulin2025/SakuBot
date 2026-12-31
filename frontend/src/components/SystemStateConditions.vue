@@ -68,6 +68,7 @@ function input(rule: Rule, event: Event) {
 
 <style scoped>
 .condition-actions{display:flex;gap:10px;align-items:center}.condition-actions .s-select{min-width:130px}
-.condition-row{display:grid;grid-template-columns:minmax(0,2fr) 75px minmax(0,1fr) auto;gap:8px;margin-top:10px}
-@media(max-width:650px){.condition-row{grid-template-columns:minmax(0,1fr) 75px}.condition-row>:nth-child(3){grid-column:1}}
+.condition-row > .s-select { width:100%; min-width:0; }
+.condition-row{display:grid;grid-template-columns:minmax(0,2fr) 100px minmax(0,1fr) auto;gap:8px;margin-top:10px}
+@media(max-width:650px){.condition-row{grid-template-columns:minmax(0,1fr) 100px}.condition-row>:nth-child(3){grid-column:1}}
 </style>

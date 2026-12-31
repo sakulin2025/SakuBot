@@ -94,8 +94,8 @@ async function save() {
 <style scoped>
 .settings-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px 28px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
   border: 0;
   padding: 4px 0;
   margin: 0;

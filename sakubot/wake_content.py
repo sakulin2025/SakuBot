@@ -3,13 +3,12 @@
 import json
 import re
 from datetime import datetime
-from zoneinfo import ZoneInfo
+from .local_time import local_zone
 
 from .prompt_text import fields
 from .source_trust import metadata
 from .message_tail import categories, message as tail_message, render_sections
 
-ZONE = ZoneInfo('Asia/Shanghai')
 WEEKDAYS = '一二三四五六日'
 LEGACY_HEADER = re.compile(r'\A【消息资料】\n- 事件 ID：(\d+)\n- 时间：(\d+(?:\.\d+)?)(?=\n)')
 LEGACY_QQ = re.compile(r'\A外部会话消息 · (Group|Private):\d+\n([^\n]+?)（QQ [^）]+）(?:，回复消息 [^：]+)?：\n', re.I)
@@ -27,7 +26,7 @@ def friendly_time(value):
     try:
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not value:
             return ''
-        when = datetime.fromtimestamp(value, ZONE)
+        when = datetime.fromtimestamp(value, local_zone())
     except (OverflowError, OSError, ValueError):
         return ''
     if when.hour < 6:
@@ -182,7 +181,7 @@ def inspect_invocation(invocation, event_id=None):
             if legacy_automation is not None:
                 extras['observation'] = clean_metadata(legacy_automation)
             items.append({
-                'event_id': event['id'], 'time': presented_time(event, data), 'timezone': 'Asia/Shanghai',
+                'event_id': event['id'], 'time': presented_time(event, data), 'timezone': local_zone().key,
                 'type': event['kind'], 'source': event['source'], 'sender_id': event.get('actor'),
                 'sender_name': event.get('label'), 'target': event.get('target'), 'body': body,
                 'details': data.get('wake_details', legacy_details), 'message_tail': data.get('message_tail', []), 'metadata': extras,
@@ -190,7 +189,7 @@ def inspect_invocation(invocation, event_id=None):
         return {'events': items}
     direct = invocation.metadata.get('direct_wakes', [])
     return {'events': [], 'direct_wakes': [
-        {'body': item['goal'], 'time': friendly_time(item.get('at')), 'timezone': 'Asia/Shanghai',
+        {'body': item['goal'], 'time': friendly_time(item.get('at')), 'timezone': local_zone().key,
          'details': item.get('wake_details') or '', 'message_tail': item.get('message_tail', []),
          'metadata': clean_metadata(item.get('metadata') or {})}
         for item in direct

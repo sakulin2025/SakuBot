@@ -13,7 +13,7 @@ from .restart import Restart
 from .startup_wake import StartupWake
 
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
-           'plugin.marketplace_install','plugin.git_install','plugin.git_update','plugin.reinstall',
+           'plugin.marketplace_install','plugin.git_install','plugin.git_update',
            'plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev',
            'plugin.git_unbind_marketplace','config.patch','system.restart'}
 
@@ -24,7 +24,8 @@ class Control:
         self.boot_id = os.environ.get('SAKUBOT_BOOT_ID') or uuid.uuid4().hex
         self.started = time.time()
         self.lock = asyncio.Lock()
-        self.operations = Operations(runtime.store, self.boot_id)
+        self.operations = Operations(runtime.store, self.boot_id, getattr(runtime, 'console_state', None))
+        runtime.system_tasks = self.operations
         self.plugins = Plugins(self)
         self.configuration = Configuration(self)
         self.restart = Restart(self)
@@ -61,14 +62,6 @@ class Control:
             requester = 'system_control'
             if not self.runtime.registry.loaded(requester):
                 raise ValueError('系统管理插件未启用')
-        if action == 'plugin.reinstall':
-            from ..preinstalled import reinstall_source
-            reinstall_source(self.runtime.config, payload['id'])
-            pending = self.runtime.store.one(
-                "SELECT id,status FROM system_operations WHERE action=? AND status IN ('queued','running') "
-                "AND json_extract(payload,'$.id')=? LIMIT 1", (action, payload['id']))
-            if pending:
-                return {'operation_id': pending['id'], 'status': pending['status'], 'execution': 'queued'}
         if action == 'system.restart':
             if not self.restart.supported():
                 raise ValueError('当前启动方式不支持内部重启')
@@ -112,14 +105,13 @@ class Control:
                 'plugin_id':base['id'],'sha256':{'type':'string','pattern':'^[a-f0-9]{64}$'},
                 'use_mirror':boolean,'enable':boolean,
             },('source_id','package_id','plugin_id','sha256')),
-            'plugin.reinstall':({'id':base['id']},('id',)),
             'plugin.git_update':(update,('id','check_token')),
             'plugin.git_switch':({**update,**target},('id','mode','check_token')),
             'plugin.git_set_dev':({'id':base['id'],**{k:v for k,v in target.items() if k!='mode'}},('id','url')),
             'plugin.git_remove_dev':({'id':base['id']},('id',)),
             'plugin.git_unbind_marketplace':({'id':base['id'],'confirm':{'const':True}},('id','confirm')),
             'system.restart':({'reason':{'type':'string','minLength':1,'maxLength':2000}, 'progress':{'type':'string','maxLength':20000},
-                               'resume':{'type':'string','maxLength':20000},'send_result_to_source':boolean},('reason',)),
+                               'resume':{'type':'string','maxLength':20000},'send_result_to_source':boolean},()),
         }
         if action == 'config.patch':
             from ..config import Settings
@@ -163,8 +155,6 @@ class Control:
                                                   enable=p.get('enable',False), operation_id=op['id'])
         if action == 'plugin.marketplace_install':
             return await self.plugins.install_git('', marketplace=p, enable=p.get('enable',False), operation_id=op['id'])
-        if action == 'plugin.reinstall':
-            return await self.plugins.install_git('', operation_id=op['id'], reinstall_id=p['id'])
         if action == 'plugin.git_unbind_marketplace':
             return await self.plugins.unbind_marketplace(p['id'], confirm=p.get('confirm', False))
         if action in ('plugin.git_update','plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev'):

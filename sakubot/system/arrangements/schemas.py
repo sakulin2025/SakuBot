@@ -20,7 +20,8 @@ ITEM = object_schema({
 })
 CONFIG = object_schema({
     'enabled': {'type': 'boolean', 'description': '总开关，默认 true'},
-    **WINDOW, 'timezone': text('统一 IANA 时区，默认 Asia/Shanghai'),
+    'start_time': text('主区间每日起点 HH:MM，包含'),
+    'end_time': text('主区间同日终点 HH:MM，不包含，必须晚于起点'),
     'interval_minutes': {'type': 'number', 'exclusiveMinimum': 0, 'description': '平均轮询间隔分钟，默认 60'},
     'jitter_minutes': {'type': 'number', 'minimum': 0, 'description': '间隔上下波动分钟，默认 15，须小于平均间隔'},
     **CONDITIONS,

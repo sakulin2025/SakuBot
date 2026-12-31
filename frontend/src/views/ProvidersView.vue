@@ -150,25 +150,17 @@ async function remove() {
   </SCard>
   <UiModal :open="editing" :title="selected ? '编辑供应商' : '新增供应商'" @close="editing = false">
     <form ref="providerForm" id="provider-form" class="form-stack" @submit.prevent="save(false)">
-      <div class="field">
-        <label for="provider-name">名称</label>
+      <SFormItem for="provider-name" label="名称">
         <SInput id="provider-name" v-model="draft.name" maxlength="100" required />
-      </div>
-      <div class="field">
-        <label for="provider-base">API 地址</label>
+      </SFormItem>
+      <SFormItem for="provider-base" label="API 地址">
         <SInput id="provider-base" v-model="draft.api_base" type="url" required />
-      </div>
-      <div class="field">
-        <label for="provider-key">
-          API Key
-          <span v-if="selected?.api_key_configured" class="field-state">已设置</span>
-        </label>
+      </SFormItem>
+      <SFormItem for="provider-key"><template #label>API Key
+          <span v-if="selected?.api_key_configured" class="field-state">已设置</span></template>
         <SecretInput id="provider-key" v-model="draft.api_key" />
-      </div>
-      <label class="checkbox-field">
-        <SCheckbox v-model="draft.enabled" />
-        启用供应商
-      </label>
+      </SFormItem>
+      <SFormItem label="启用供应商"><SCheckbox aria-label="启用供应商" v-model="draft.enabled" /></SFormItem>
     </form>
     <template #footer>
       <SButton class="button" :disabled="saving" @click="save(true)">

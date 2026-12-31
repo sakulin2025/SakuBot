@@ -244,7 +244,8 @@ class Model:
         except (ValueError, KeyError, IndexError, TypeError):
             raise RuntimeError('模型流式响应格式不兼容 Chat Completions') from None
 
-    def prepare_messages(self, messages, tools, model, reserve):
+    @staticmethod
+    def wire_messages(messages, model):
         prepared = []
         for message in messages:
             item = {key: value for key, value in message.items() if not key.startswith("_")}
@@ -259,6 +260,10 @@ class Model:
                         content.append(part)
                 item["content"] = content
             prepared.append(item)
+        return prepared
+
+    def prepare_messages(self, messages, tools, model, reserve):
+        prepared = self.wire_messages(messages, model)
         window = model.effective_window()
         if not window:
             return prepared

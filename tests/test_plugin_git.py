@@ -234,53 +234,6 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.store.kv_get('qq:setting'), 'keep')
             self.assertFalse((await self.control.plugins.check_git('qq'))['local_modified'])
 
-    async def test_reinstall_missing_bundle_uses_git_and_restores_tracking(self):
-        from sakubot import preinstalled
-        packages = self.root / 'bundles'
-        write_plugin(packages / 'qq', 'qq')
-        write_plugin(self.repo, 'qq', version='1.2.0')
-        latest = commit(self.repo, 'remote only')
-        (packages / 'sources.json').write_text(json.dumps({'qq': {
-            'url': self.url(), 'ref': 'main', 'commit': 'b' * 40}}))
-        self.store.kv_set(preinstalled.KEY, {'status': 'complete', 'ids': []})
-        self.store.kv_set('qq:setting', 'keep')
-        with patch.object(preinstalled, 'PACKAGES', packages), patch.object(preinstalled, 'IDS', ('qq',)):
-            self.assertTrue(preinstalled.missing(self.config)[0]['installable'])
-            op = self.control.submit('plugin.reinstall', {'id': 'qq'})
-            self.assertEqual(op, self.control.submit('plugin.reinstall', {'id': 'qq'}))
-            result = await self.control.execute(self.control.operations.get(op['operation_id']))
-            self.assertFalse(result['enabled'])
-            self.assertEqual(preinstalled.missing(self.config), [])
-            self.assertEqual(load_sources(self.store)['qq']['commit'], latest)
-            self.assertEqual(self.store.kv_get(preinstalled.KEY)['ids'], ['qq'])
-            self.assertEqual(self.store.kv_get('qq:setting'), 'keep')
-            self.assertFalse((await self.control.plugins.check_git('qq'))['update_available'])
-            with self.assertRaisesRegex(ValueError, '已存在'):
-                await self.control.execute(self.control.operations.get(op['operation_id']))
-
-    async def test_reinstall_requires_manifest_url_and_correct_identity(self):
-        from sakubot import preinstalled
-        packages = self.root / 'bundles'
-        write_plugin(packages / 'qq', 'qq')
-        write_plugin(self.repo, 'other')
-        commit(self.repo, 'wrong plugin')
-        with patch.object(preinstalled, 'PACKAGES', packages), patch.object(preinstalled, 'IDS', ('qq',)):
-            with self.assertRaisesRegex(ValueError, '不属于'):
-                self.control.submit('plugin.reinstall', {'id': 'other'})
-            with self.assertRaisesRegex(ValueError, '参数无效'):
-                self.control.submit('plugin.reinstall', {'id': 'qq', 'url': self.url()})
-            for entry in ({}, {'url': ''}, {'url': 'invalid'}):
-                (packages / 'sources.json').write_text(json.dumps({'qq': entry}))
-                self.assertFalse(preinstalled.missing(self.config)[0]['installable'])
-                with self.assertRaisesRegex(ValueError, '无法安装'):
-                    self.control.submit('plugin.reinstall', {'id': 'qq'})
-            (packages / 'sources.json').write_text(json.dumps({'qq': {'url': self.url()}}))
-            op = self.control.submit('plugin.reinstall', {'id': 'qq'})
-            with self.assertRaisesRegex(ValueError, '不一致'):
-                await self.control.execute(self.control.operations.get(op['operation_id']))
-            self.assertFalse(any((self.root / 'plugins').iterdir()))
-            self.assertEqual(load_sources(self.store), {})
-
     async def test_validation_rejects_credentials_options_and_unsafe_paths(self):
         for bad in ('https://user:pass@example.com/repo.git', 'https://token@example.com/repo.git',
                     'https://example.com/repo.git?token=secret', 'https://example.com/repo.git#secret',
@@ -717,7 +670,6 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
             check = await plugins.check_git('qq')
             self.assertEqual(check['source']['active'], 'dev')
             self.assertEqual(check['source']['official']['ref'], 'main')
-            self.assertFalse(preinstalled.missing(self.config))
             with self.assertRaises(ValueError):
                 await plugins.check_git('qq', dict(mode='official', url=self.url(), ref='dev'))
             with self.assertRaises(ValueError):
@@ -745,9 +697,7 @@ class PluginGitTests(unittest.IsolatedAsyncioTestCase):
             result = await plugins.update_git('qq', target=target, check_token=check['check_token'], confirm=True)
             self.assertEqual(result['commit'], first)
             self.assertEqual(result['source']['active'], 'dev')
-            self.assertFalse(preinstalled.missing(self.config))
             await plugins.delete('qq', confirm=True)
-            self.assertEqual(preinstalled.reinstall_source(self.config, 'qq'), (self.url(), 'main', ''))
 
     async def test_delete_clears_git_source(self):
         write_plugin(self.repo, 'cleanup_plugin', '1.0.0')

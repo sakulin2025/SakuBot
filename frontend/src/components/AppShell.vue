@@ -8,6 +8,9 @@ import { useConsole } from '../stores/console'
 import UiIcon from './UiIcon.vue'
 import PluginIcon from './PluginIcon.vue'
 import ThemeSwitcher from './ThemeSwitcher.vue'
+import { useConsoleConnection } from '../consoleState'
+import TaskInbox from './TaskInbox.vue'
+useConsoleConnection()
 const store = useConsole()
 const route = useRoute()
 const navigation = computed(() => buildNavigation(store.pages))
@@ -80,6 +83,7 @@ const arrangementSchedule = computed(() => store.status?.arrangement_schedule)
             :loading="store.savingArrangementSchedule"
             @update:model-value="store.setArrangementScheduleEnabled"
           />
+          <TaskInbox />
         </div>
       </header>
       <main class="main-content" :class="{ 'chat-content': route.path === '/chat', 'plugin-content': String(route.name || '').startsWith('extension:') }"><slot /></main>

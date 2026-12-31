@@ -179,20 +179,18 @@ onUnmounted(() => { alive = false; epoch++; clearTimeout(timer) })
             </div>
           </SFormItem>
         </div>
-        <section class="probability">
-          <label for="arrangement-priority">抽中概率</label>
+        <SFormItem label="抽中概率" for="arrangement-priority">
           <SLevelSlider id="arrangement-priority" v-model="draft.priority" :min="1" :max="levels.length"
             :aria-valuetext="levels[draft.priority - 1]" />
           <div class="level-labels">
             <button v-for="(name, i) in levels" :key="name" type="button" :aria-pressed="draft.priority === i + 1"
               @click="draft.priority = i + 1">{{ name }}</button>
           </div>
-        </section>
+        </SFormItem>
         <section class="time-window">
-          <label class="time-heading">
-            <span><UiIcon name="clock" :size="16" />只在具体时间段触发</span>
+          <SFormItem label="只在具体时间段触发" icon="clock">
             <SSwitch v-model="limitedTime" label="只在具体时间段触发" />
-          </label>
+          </SFormItem>
           <div v-if="limitedTime" class="field-pair times">
             <SFormItem label="开始" for="arrangement-start"><SInput id="arrangement-start" v-model="draft.start_time" type="time" required /></SFormItem>
             <SFormItem for="arrangement-end">
@@ -216,10 +214,7 @@ onUnmounted(() => { alive = false; epoch++; clearTimeout(timer) })
         <SFormItem label="唤醒任务正文" for="arrangement-prompt">
           <STextarea id="arrangement-prompt" v-model="simplePrompt" :disabled="busy" :rows="4" required maxlength="50000" />
         </SFormItem>
-        <label class="simple-notify">
-          <SSwitch v-model="simpleNotify" :disabled="busy" label="打扰主人" />
-          打扰主人
-        </label>
+        <SFormItem label="打扰主人"><SSwitch v-model="simpleNotify" :disabled="busy" label="打扰主人" /></SFormItem>
       </section>
       <SourceBindings v-if="editing" v-show="advancedMode" v-model="changes" :bindings="ownBindings" :wildcard-bindings="wildcardBindings" :disabled="busy" />
       <p v-if="error" class="form-error" role="alert">{{ error }}</p>
@@ -256,7 +251,7 @@ onUnmounted(() => { alive = false; epoch++; clearTimeout(timer) })
 .limit-row input:disabled { opacity:.5; }
 .switch-label, .time-heading, summary { cursor:pointer; white-space:nowrap; }
 .switch-label { font-size:12px; gap:8px; }
-.probability, .time-window, details { border:1px solid var(--border); border-radius:14px; min-width:0; }
+.time-window, details { border:1px solid var(--border); border-radius:14px; min-width:0; }
 .probability { padding:14px 20px 10px; background:color-mix(in srgb,var(--accent) 5%,var(--surface)); }
 .probability label, .time-heading, summary { font-weight:550; }
 .level-labels { display:flex; justify-content:space-between; margin:0 -5px; }
@@ -264,7 +259,7 @@ onUnmounted(() => { alive = false; epoch++; clearTimeout(timer) })
 .level-labels button:hover, .level-labels button[aria-pressed=true], .pill { background:color-mix(in srgb,var(--accent) 12%,transparent); color:var(--accent); font-weight:600; }
 .pill { font-size:11px; padding:1px 7px; border-radius:10px; }
 .time-heading, summary { padding:0 16px; min-height:48px; }
-.time-heading { justify-content:space-between; }
+.time-window { padding-inline: 12px; }
 .times, .rules { padding:0 16px 16px; }
 summary { list-style:none; margin-bottom:0; }
 summary::-webkit-details-marker { display:none; }

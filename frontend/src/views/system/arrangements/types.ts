@@ -1,3 +1,4 @@
+import { systemZone } from '../../../timezone'
 import type { ArrangementFrequency } from '../../../types'
 
 export interface StateRule { state_id: string; operator: 'eq' | 'ne'; value: unknown }
@@ -28,5 +29,5 @@ export interface Catalog {
 }
 export const emptyConditions = (): Conditions => ({ state_conditions: [], condition_mode: 'all' })
 export const newDefinition = (): Definition => ({ name: '', enabled: true, priority: 3, daily_max: 1, start_time: null, end_time: null, ...emptyConditions() })
-export const newConfiguration = (): Configuration => ({ enabled: true, start_time: '09:00', end_time: '23:00', timezone: 'Asia/Shanghai', interval_minutes: 60, jitter_minutes: 15, ...emptyConditions() })
+export const newConfiguration = (): Configuration => ({ enabled: true, start_time: '09:00', end_time: '23:00', timezone: systemZone.value, interval_minutes: 60, jitter_minutes: 15, ...emptyConditions() })
 import type { Binding } from '../../../components/events/types'

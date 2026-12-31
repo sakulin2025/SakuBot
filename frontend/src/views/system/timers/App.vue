@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { systemZone } from '../../../timezone'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useSystemPanel } from '../panel-api'
 import { UiIcon, UiModal, formatDate } from '../panel-ui'
@@ -10,7 +11,7 @@ interface Timer { id: string; version: number; data: Definition; next_at: number
 interface TimerEvent { id: string; at: number; payload: {name: string; scheduled_at: number; observed_at: number}; delivery_status: string; error: string }
 const panel = useSystemPanel('timers')
 const rows = ref<Timer[]>([]), query = ref(''), editing = ref(false), removing = ref<Timer | null>(null), busy = ref(false), loading = ref(false), error = ref('')
-const defaults = (): Definition => ({name:'', enabled:true, timing:'daily', interval_seconds:300, daily_time:'09:00', at:'', timezone:'Asia/Shanghai'})
+const defaults = (): Definition => ({name:'', enabled:true, timing:'daily', interval_seconds:300, daily_time:'09:00', at:'', timezone:systemZone.value})
 const draft = reactive(defaults()), editId = ref(''), editVersion = ref(0), onceTime = ref('')
 let originalOnceTime = '', originalZone = ''
 const ownBindings = ref<Binding[]>([]), wildcardBindings = ref<Binding[]>([]), changes = ref<BindingChange[]>([])

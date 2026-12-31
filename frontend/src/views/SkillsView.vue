@@ -137,14 +137,12 @@ watch(() => store.status?.registry_revision, load)
       <SInput v-model="query" placeholder="搜索技能" aria-label="搜索技能" />
     </div>
   </div>
-  <div class="page-toolbar">
-    <label for="skill-search-model">语义模型</label>
+  <SFormItem for="skill-search-model" label="语义模型" icon="memory" :description="searchSettings.ready ? '语义可用' : '关键词'">
     <SSelect id="skill-search-model" v-model="searchModel">
       <option value="">沿用长期记忆模型</option>
       <option v-for="model in searchSettings.models" :key="model.id" :value="model.id">{{ model.name }}</option>
     </SSelect>
-    <span class="badge neutral">{{ searchSettings.ready ? '语义可用' : '关键词' }}</span>
-  </div>
+  </SFormItem>
   <Teleport to="body"><div class="floating-actions">
     <SButton :loading="loading" @click="load">刷新</SButton>
     <SButton v-if="searchModel !== searchSettings.model_id" variant="primary" :loading="saving" @click="saveSearchSettings">保存</SButton>

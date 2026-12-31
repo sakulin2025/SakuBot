@@ -144,3 +144,49 @@ class ContextCompressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(messages, [self.header, working_summary('Summary'), history[1]])
         self.assertEqual(self.runtime.model.complete_task.await_count, 2)
         self.assertEqual(len(self.runtime.store.rows('SELECT id FROM context_archives')), 1)
+
+    async def test_disabled_only_truncates_at_window_and_keeps_tool_batches(self):
+        self.settings.compression_enabled = False
+        self.settings.compression_mode = 'llm_summary'
+        self.save_turn([{'role': 'user', 'content': 'a' * 3300},
+                        {'role': 'assistant', 'tool_calls': [{'id': 'call'}]},
+                        {'role': 'tool', 'content': 'result', 'tool_call_id': 'call'}], 1)
+        for pos in (2, 3):
+            self.save_turn([{'role': 'user', 'content': 'b' * 3900}], pos)
+        _, history = load(self.runtime)
+        active = context_row({'role': 'user', 'content': 'Current task'}, 'wake')
+        messages = [self.header, *history, active]
+        original = list(messages)
+        await self.compression.compact(messages, self.inv, [])
+        self.assertEqual(messages, original)
+        self.assertFalse(self.runtime.jobs)
+        tools = [{'name': 'demo', 'description': 'd' * 1000}]
+        tail = [{'role': 'user', 'content': 't' * 1400}]
+        await self.compression.compact(messages, self.inv, tools, request_tail=tail)
+        self.assertEqual(messages, [self.header, *history[3:], active])
+        self.assertEqual(load(self.runtime)[1], history[3:])
+        self.assertEqual(self.inv.metadata['compressions'][0]['trigger'], 'overflow')
+        self.runtime.model.complete_task.assert_not_awaited()
+        self.runtime.conversation.notify.assert_not_awaited()
+        self.runtime.conversation.process.assert_not_called()
+
+    async def test_oversized_current_request_does_not_commit_history_loss(self):
+        self.settings.compression_enabled = False
+        self.save_turn([{'role': 'user', 'content': 'Old'}], 1)
+        _, history = load(self.runtime)
+        active = context_row({'role': 'user', 'content': 'x' * 16000}, 'wake')
+        messages = [self.header, *history, active]
+        with self.assertRaisesRegex(RuntimeError, '超过模型窗口'):
+            await self.compression.compact(messages, self.inv, [])
+        self.assertEqual(messages, [self.header, *history, active])
+        self.assertEqual(load(self.runtime)[1], history)
+
+    async def test_final_overflow_guard_during_summary_cooldown(self):
+        self.settings.compression_mode = 'llm_summary'
+        self.compression.cooldown['main'] = time.time() + 120
+        active = context_row({'role': 'user', 'content': 'Current task'}, 'wake')
+        messages = [self.header, working_summary('x' * 16000), active]
+        await self.compression.compact(messages, self.inv, [])
+        await self.compression.compact(messages, self.inv, [], trigger='overflow')
+        self.assertEqual(messages, [self.header, active])
+        self.runtime.model.complete_task.assert_not_awaited()

@@ -1,11 +1,12 @@
 """One time calculation path for persisted timer sources."""
 import re
+from sakubot.local_time import local_zone
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 DEFAULTS = {'name': '', 'enabled': True, 'timing': 'interval', 'interval_seconds': 300,
-            'daily_time': '', 'at': '', 'timezone': 'Asia/Shanghai'}
+            'daily_time': '', 'at': '', 'timezone': None}
 
 
 def zone(name):
@@ -48,7 +49,7 @@ def calculate(data, after):
 def validate(patch, previous=None):
     if not isinstance(patch, dict) or patch.keys() - DEFAULTS.keys():
         raise ValueError('定时源配置字段无效；执行动作请放入 bindings')
-    data = {**DEFAULTS, **(previous or {}), **patch}
+    data = {**DEFAULTS, 'timezone': local_zone().key, **(previous or {}), **patch}
     if not isinstance(data['name'], str) or not data['name'].strip():
         raise ValueError('请填写定时任务名称')
     data['name'] = data['name'].strip()

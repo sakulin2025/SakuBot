@@ -42,9 +42,9 @@ skill_search 支持 keyword、semantic、hybrid，默认混合检索；模型不
 | 30m | 加载成功后30分钟 |
 | 1h | 加载成功后1小时 |
 | 2h | 加载成功后2小时 |
-| today | 下一次北京时间（Asia/Shanghai）零点 |
+| today | 下一次系统时区零点 |
 
-返回 lifetime、loaded_at、expires_at（Unix秒；wake 为 null）、expires_at_iso（带北京时间偏移；wake 为 null）、timezone。today 按日历日期计算，不是24小时后，也不是已经过去的当天零点。
+返回 lifetime、loaded_at、expires_at（Unix秒；wake 为 null）、expires_at_iso（带系统当地时间偏移；wake 为 null）、timezone。today 按日历日期计算，不是24小时后，也不是已经过去的当天零点。
 
 记录按实际 Agent ID 和插件／MCP组保存，不使用 source_of 合并分身；其他成员与分身不继承加载状态。定时记录存于 kv 的 tool-group-leases:<agent_id>，默认wake只在 Invocation 内保存。重置 Agent、清空主上下文或删除 Agent 清理该 Agent 的记录；正常服务重启保留未到期的定时记录。
 

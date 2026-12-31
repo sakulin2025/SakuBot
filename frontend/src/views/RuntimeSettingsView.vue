@@ -3,17 +3,15 @@ import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } fr
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { api, ApiError, formatDate } from '../api'
 import { useConsole } from '../stores/console'
-import SecretInput from '../components/SecretInput.vue'
+import AdminTokenAction from './settings/AdminTokenAction.vue'
 import WakePromptEditor from '../components/WakePromptEditor.vue'
 import ThemeSwitcher from '../components/ThemeSwitcher.vue'
 import ThemePalettePicker from '../components/ThemePalettePicker.vue'
 import ArrangementScheduleSettings from './settings/ArrangementScheduleSettings.vue'
 import ContextUsage from './settings/ContextUsage.vue'
 import MemorySettings from './settings/MemorySettings.vue'
-import ReinstallPlugins from './settings/ReinstallPlugins.vue'
 import RestartSystemAction from './settings/RestartSystemAction.vue'
 import WebSearchSettings from './settings/WebSearchSettings.vue'
-import { rememberToken } from '../credentials'
 import type { Configuration } from '../types'
 import { provideSettingsSave, settingsChanges } from './settings/auto-save'
 const store = useConsole()
@@ -33,11 +31,21 @@ const showRuntimeForm = computed(() => !['theme', 'memory', 'security'].includes
 watch(() => route.query.tab, (tab) => {
   activeGroup.value = groups.find((group) => group.value === tab)?.value ?? groups[0].value
 }, { immediate: true })
+const zoneNames = ref<string[]>([])
+watch(activeGroup, async (group) => {
+  if (group !== 'security' || zoneNames.value.length) return
+  try {
+    zoneNames.value = await api<string[]>('timezones')
+  } catch {
+    store.toast('时区列表加载失败')
+  }
+}, { immediate: true })
 const values = reactive({
+  timezone: 'UTC',
   wake_prompt_template: '',
   max_steps: 16,
   unlimited_steps: false,
-  context_chars: 48000,
+  context_chars: 1_048_576,
   agent_concurrency: 3,
   main_fork_tools_enabled: true,
   progress_reminder: { enabled: true, tool_threshold: 10, seconds_threshold: 60, mode: 'remind', prompt: '请使用 message_send 向当前主会话源简短说明刚刚完成了什么，以及接下来准备做什么。无需罗列工具，不要泄露当前会话源不应获知的信息。' },
@@ -114,8 +122,8 @@ async function setFallback(sourceId: string, fallback: boolean) {
   finally { fallbackBusy.value[sourceId] = false }
 }
 const endpointUrls = [
-  { label: 'WebSocket', url: location.origin.replace(/^http/, 'ws') + '/api/conversation/ws' },
-  { label: 'HTTP · SSE', url: location.origin + '/api/conversation/ask' },
+  { label: '持续对话端点', url: location.origin.replace(/^http/, 'ws') + '/api/conversation/ws' },
+  { label: '单轮对话端点', url: location.origin + '/api/conversation/ask' },
 ]
 async function copyEndpoint(url: string) {
   try { await navigator.clipboard.writeText(url); store.toast('已复制') }
@@ -198,6 +206,7 @@ function toggleUnlimited(enabled: boolean) {
 }
 function settingsDraft() {
   return {
+    timezone: values.timezone,
     wake_prompt_template: values.wake_prompt_template,
     max_steps: values.max_steps,
     unlimited_steps: values.unlimited_steps,
@@ -224,6 +233,7 @@ function changedSettings() {
 watch(() => store.config, (config) => {
   if (!config || changedSettings()) return
   Object.assign(values, {
+    timezone: config.timezone,
     wake_prompt_template: config.wake_prompt_template,
     max_steps: config.max_steps,
     unlimited_steps: config.unlimited_steps,
@@ -254,23 +264,6 @@ register(changedSettings, async (changes) => {
   return ''
 })
 
-const token = reactive({ value: '', confirmation: '' })
-const tokenBusy = ref(false)
-const tokenError = computed(() => token.value && token.confirmation && token.value !== token.confirmation ? '两次输入不一致' : '')
-register(() => token.value || token.confirmation ? { ...token } : null, async (snapshot) => {
-  tokenBusy.value = true
-  try {
-    await api('admin-token', { method: 'PATCH', body: { token: snapshot.value } })
-    rememberToken(snapshot.value)
-    if (token.value === snapshot.value && token.confirmation === snapshot.confirmation) {
-      token.value = ''
-      token.confirmation = ''
-    }
-  } finally {
-    tokenBusy.value = false
-  }
-}, () => tokenError.value || (!/^[!-~]{1,256}$/.test(token.value) ? '请输入有效的新令牌' : !token.confirmation ? '请确认新令牌' : ''))
-
 const savingStatus = computed(() => saving.value || Object.values(trustBusy.value).some(Boolean))
 const statusLabel = computed(() => savingStatus.value ? '保存中' : error.value || (dirty.value ? '待保存' : '已保存'))
 
@@ -293,10 +286,10 @@ function changeGroup(group: string) {
         @submit="saveNow"
       >
         <section v-show="activeGroup === 'execution'" class="settings-group" data-settings-group="execution">
-          <SCard title="执行参数">
+          <SSettingsGroup title="执行参数">
             <div class="form-body">
-              <div class="form-row">
-                <SFormItem label="每轮最大工具调用轮数" for="max-steps">
+
+                <SFormItem icon="tasks" label="每轮最大工具调用轮数" for="max-steps">
                   <div class="step-limit">
                     <SInput
                       id="max-steps"
@@ -311,7 +304,7 @@ function changeGroup(group: string) {
                     <span>无上限</span>
                   </div>
                 </SFormItem>
-                <SFormItem label="Agent 最大并发数" for="concurrency">
+                <SFormItem icon="people" label="Agent 最大并发数" for="concurrency">
                   <SInput
                     id="concurrency"
                     v-model.number="values.agent_concurrency"
@@ -321,84 +314,78 @@ function changeGroup(group: string) {
                     required
                   />
                 </SFormItem>
-                <SFormItem class="retry-count" label="模型最大重试次数" for="request-retries">
+                <SFormItem icon="refresh" label="模型最大重试次数" description="模型请求失败后最多重试的次数" for="request-retries">
                   <SInput id="request-retries" v-model.number="values.request_retry.max_retries" type="number" min="0" max="10" required />
                 </SFormItem>
-              </div>
-              <div class="settings-row">
-                <label id="main-fork-tools-enabled">主智能体副本可使用专属工具</label>
+
+              <SFormItem label-id="main-fork-tools-enabled" icon="persona" label="主智能体副本可使用专属工具">
                 <SSwitch v-model="values.main_fork_tools_enabled" aria-labelledby="main-fork-tools-enabled" />
-              </div>
+              </SFormItem>
             </div>
-          </SCard>
-          <SCard title="汇报进度提醒">
+          </SSettingsGroup>
+          <SSettingsGroup title="汇报进度提醒">
             <div class="form-body">
-              <div class="settings-row">
-                <label id="progress-enabled">汇报进度提醒</label>
+              <SFormItem label-id="progress-enabled" icon="bell" label="汇报进度提醒" description="防止 Agent 持续闷声进入长时工作状态而不汇报">
                 <SSwitch v-model="values.progress_reminder.enabled" aria-labelledby="progress-enabled" />
-              </div>
+              </SFormItem>
               <template v-if="values.progress_reminder.enabled">
-                <SFormItem label="提醒工具调用量阈值" for="progress-count">
+                <SFormItem icon="tasks" label="提醒工具调用量阈值" description="控制 Agent 闷声连续调用多少次工具后要求其汇报" for="progress-count">
                   <SInput id="progress-count" v-model.number="values.progress_reminder.tool_threshold" type="number" min="1" max="1000" required />
                 </SFormItem>
-                <SFormItem label="累计工具耗时阈值（秒）" for="progress-seconds">
+                <SFormItem icon="clock" label="累计工具耗时阈值（秒）" description="控制 Agent 闷声调用多久工具后要求其汇报" for="progress-seconds">
                   <SInput id="progress-seconds" v-model.number="values.progress_reminder.seconds_threshold" type="number" min="1" max="86400" required />
                 </SFormItem>
-                <SFormItem label="要求模式" for="progress-mode">
+                <SFormItem icon="settings" label="要求模式" description="设定为 强制 时，Agent 将必须汇报才能继续完成工作" for="progress-mode">
                   <SSelect id="progress-mode" v-model="values.progress_reminder.mode"><option value="remind">提醒</option><option value="require">强制</option></SSelect>
                 </SFormItem>
-                <SFormItem label="提示词" for="progress-prompt">
+                <SFormItem icon="edit" label="提示词" for="progress-prompt">
                   <STextarea id="progress-prompt" v-model="values.progress_reminder.prompt" :rows="4" maxlength="10000" required />
                 </SFormItem>
               </template>
             </div>
-          </SCard>
+          </SSettingsGroup>
         </section>
         <section v-show="activeGroup === 'conversation'" class="settings-group" data-settings-group="conversation">
           <WakePromptEditor v-model="values.wake_prompt_template" />
-          <SCard title="主对话">
+          <SSettingsGroup title="主对话">
             <div class="form-body">
-              <SFormItem label="消息唤醒方式" for="wake-insertion">
+              <SFormItem icon="chat" label="消息唤醒方式" for="wake-insertion">
                 <SSelect id="wake-insertion" v-model="routing.wake_insertion">
                   <option value="queue">加入队列</option>
                   <option value="next_boundary">在安全位置插入</option>
                   <option value="same_source_boundary">同源时在安全位置插入</option>
                 </SSelect>
               </SFormItem>
-              <div v-if="routing.wake_insertion === 'same_source_boundary'" class="settings-row">
-                <label id="same-source-priority-label">同源优先插入</label>
+              <SFormItem v-if="routing.wake_insertion === 'same_source_boundary'" label-id="same-source-priority-label" icon="arrow" label="同源优先插入">
                 <SSwitch v-model="routing.same_source_priority" aria-labelledby="same-source-priority-label" />
-              </div>
-              <div class="settings-row">
-                <label id="endpoint-label">会话端点</label>
+              </SFormItem>
+              <SFormItem label-id="endpoint-label" icon="connection" label="对外会话端点">
+                <template #description>在你的其他 App 中访问你的智能体，具体可以参阅 <a href="https://github.com/sakulin2025/SakuBot/blob/main/docs/conversation-endpoint.md" target="_blank" rel="noopener noreferrer">对外文档</a></template>
                 <SSwitch v-model="routing.endpoint_enabled" aria-labelledby="endpoint-label" />
-              </div>
+              </SFormItem>
               <template v-if="routing.endpoint_enabled">
-                <div v-for="item in endpointUrls" :key="item.label" class="settings-row endpoint-address">
-                  <label>{{ item.label }}</label>
+                <SFormItem v-for="item in endpointUrls" :key="item.label" class="endpoint-address"><template #label>{{ item.label }}</template>
                   <code>{{ item.url }}</code>
                   <SButton type="button" @click="copyEndpoint(item.url)">复制</SButton>
-                </div>
+                </SFormItem>
               </template>
-              <div class="settings-row">
-                <label id="ignore-parenthesized-messages-label">忽略括号包裹的文字消息</label>
+              <SFormItem label-id="ignore-parenthesized-messages-label" icon="hidden" label="忽略括号包裹的文字消息" description="忽略部分 LLM 习惯的使用括号代替心里话的发言">
                 <SSwitch v-model="routing.ignore_parenthesized_messages" aria-labelledby="ignore-parenthesized-messages-label" />
-              </div>
-              <div class="settings-row">
-                <label id="ignore-similar-messages-label">忽略相似文字消息</label>
+              </SFormItem>
+              <SFormItem label-id="ignore-similar-messages-label" icon="copy" label="忽略相似文字消息" description="在指定时间内跳过与上一条文字消息相似的回复">
                 <SSwitch v-model="routing.ignore_similar_messages" aria-labelledby="ignore-similar-messages-label" />
-              </div>
+              </SFormItem>
               <template v-if="routing.ignore_similar_messages">
-                <div class="form-row">
-                  <SFormItem label="相似度阈值 (%)" for="similar-message-threshold">
+
+                  <SFormItem icon="settings" label="相似度阈值 (%)" for="similar-message-threshold">
                     <SInput id="similar-message-threshold" v-model.number="routing.similar_message_threshold" type="number" min="1" max="100" required />
                   </SFormItem>
-                  <SFormItem label="时间窗口（秒）" for="similar-message-window">
+                  <SFormItem icon="clock" label="时间窗口（秒）" for="similar-message-window">
                     <SInput id="similar-message-window" v-model.number="routing.similar_message_window_seconds" type="number" min="1" max="86400" required />
                   </SFormItem>
-                </div>
+
               </template>
-              <SFormItem label="当前响应源">
+              <SFormItem icon="send" label="当前响应源" description="活跃会话源不可用时，自动在其他作为 降级目标 的会话源当中尝试发送">
                 <span>{{ sources.find((item) => item.id === currentSource)?.name || currentSource || '—' }}</span>
               </SFormItem>
               <div v-if="sources.length" class="settings-table">
@@ -411,7 +398,7 @@ function changeGroup(group: string) {
                       <th>最近使用</th>
                       <th>降级目标</th>
                       <th>信任</th>
-                      <th>同步工具调用</th>
+                      <th>发送工具调用过程</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -420,10 +407,10 @@ function changeGroup(group: string) {
                       <td>{{ source.capabilities.map((key) => capabilityNames[key] || key).join(' · ') || '—' }}</td>
                       <td><span :title="source.available === false ? source.reason : ''">{{ source.connection_state ? (source.available ? '已连接' : '未连接') : (source.available === false ? '不可用' : '可用') }}</span></td>
                       <td>{{ formatDate(source.last_used_at) }}</td>
-                      <td @change.stop @input.stop><SSwitch :model-value="source.fallback" :disabled="fallbackBusy[source.id] || source.builtin" :aria-label="`降级目标 ${source.name}`" @update:model-value="setFallback(source.id, $event)" /></td>
+                      <td @change.stop @input.stop><SSwitch :model-value="source.fallback" :disabled="fallbackBusy[source.id] || trustBusy[source.id] || !source.trusted || source.builtin" :aria-label="`降级目标 ${source.name}`" @update:model-value="setFallback(source.id, $event)" /></td>
                       <td @change.stop @input.stop><SSwitch :model-value="source.trusted" :disabled="trustBusy[source.id] || source.builtin" :aria-label="`信任 ${source.name}`" @update:model-value="setTrust(source.id, $event)" /></td>
                       <td @change.stop @input.stop>
-                        <SSwitch v-if="source.capabilities.includes('tool')" :model-value="source.tool_events" :disabled="toolEventsBusy[source.id] || source.builtin" :aria-label="`同步工具调用 ${source.name}`" @update:model-value="setToolEvents(source.id, $event)" />
+                        <SSwitch v-if="source.capabilities.includes('tool')" :model-value="source.tool_events" :disabled="toolEventsBusy[source.id] || source.builtin" :aria-label="`发送工具调用过程 ${source.name}`" @update:model-value="setToolEvents(source.id, $event)" />
                         <span v-else>—</span>
                       </td>
                     </tr>
@@ -432,10 +419,10 @@ function changeGroup(group: string) {
               </div>
               <SEmpty v-else label="暂无对话源" />
             </div>
-          </SCard>
+          </SSettingsGroup>
           <WakePromptEditor v-model="routing.source_change_template" kind="source_change" title="主会话源变更提醒">
             <template #controls>
-              <div class="settings-row"><label>启用</label><SSwitch v-model="routing.source_change_enabled" /></div>
+              <SFormItem label="启用" description="系统将会在会话源变更时提醒 Agent 重新判断安全边界。切换到指定为 降级目标 的会话源时不会发送"><SSwitch v-model="routing.source_change_enabled" /></SFormItem>
               <SFormItem label="插入模式">
                 <SSelect v-model="routing.source_change_mode" :disabled="!routing.source_change_enabled">
                   <option value="context">上下文</option><option value="temporary">临时</option>
@@ -446,33 +433,31 @@ function changeGroup(group: string) {
           <WakePromptEditor v-model="routing.untrusted_source_template" kind="source_risk" title="不可信来源风险警告" />
         </section>
         <section v-show="activeGroup === 'compression'" class="settings-group" data-settings-group="compression">
-          <SCard title="上下文压缩">
+          <SSettingsGroup title="上下文压缩">
             <div class="form-body">
               <ContextUsage />
-              <SFormItem label="上下文字符预算" for="context-budget">
+              <SFormItem icon="memory" label="默认最大上下文" description="模型未设置上下文窗口且无法自动识别时，使用此 Token 数计算压缩阈值" for="context-budget">
                 <SInput
                   id="context-budget"
                   v-model.number="values.context_chars"
                   type="number"
                   min="8000"
-                  max="200000"
                   required
                 />
               </SFormItem>
-              <div class="settings-row">
-                <label id="compression-label">自动压缩</label>
+              <SFormItem label-id="compression-label" icon="activity" label="自动压缩" description="关闭时，仅在上下文超出模型窗口时，按轮次从最早的对话开始截断，保留当前任务">
                 <SSwitch
                   v-model="values.compression_enabled"
                   aria-labelledby="compression-label"
                 />
-              </div>
-              <SFormItem label="压缩模式" for="compression-mode">
+              </SFormItem>
+              <SFormItem icon="settings" label="压缩模式" for="compression-mode">
                 <SSelect id="compression-mode" v-model="values.compression_mode">
                   <option value="llm_summary">LLM 摘要</option>
                   <option value="truncate">直接截断</option>
                 </SSelect>
               </SFormItem>
-              <SFormItem label="常规压缩触发比例 (%)" for="compression-threshold">
+              <SFormItem icon="activity" label="常规压缩触发比例 (%)" description="活跃时，上下文超过该值将触发自动压缩" for="compression-threshold">
                 <SInput
                   id="compression-threshold"
                   v-model.number="values.threshold"
@@ -484,22 +469,23 @@ function changeGroup(group: string) {
                   :disabled="!values.compression_enabled"
                 />
               </SFormItem>
-              <SFormItem label="闲时压缩触发比例 (%)" for="idle-compression-threshold">
+              <SFormItem icon="clock" label="闲时压缩触发比例 (%)" description="空闲时，上下文超过该值将触发自动压缩" for="idle-compression-threshold">
                 <SInput id="idle-compression-threshold" v-model.number="values.idle_threshold"
                   type="number" min="10" max="95" step="1" required :disabled="!values.compression_enabled" />
               </SFormItem>
-              <div class="form-row">
-                <SFormItem label="最短闲时（分钟）" for="idle-compression-min">
+
+              <SFormItem icon="clock" label="闲时随机范围（分钟）" description="Agent 连续一段时间未唤醒时，将会进入空闲状态" for="idle-compression-min">
+                <div class="setting-range">
                   <SInput id="idle-compression-min" v-model.number="values.compression_idle_min_minutes"
-                    type="number" min="1" max="1440" step="any" required :disabled="!values.compression_enabled" />
-                </SFormItem>
-                <SFormItem label="最长闲时（分钟）" for="idle-compression-max">
+                    aria-label="最短闲时（分钟）" type="number" min="1" max="1440" step="any" required :disabled="!values.compression_enabled" />
+                  <span aria-hidden="true">至</span>
                   <SInput id="idle-compression-max" v-model.number="values.compression_idle_max_minutes"
-                    type="number" min="1" max="1440" step="any" required :disabled="!values.compression_enabled" />
-                </SFormItem>
-              </div>
+                    aria-label="最长闲时（分钟）" type="number" min="1" max="1440" step="any" required :disabled="!values.compression_enabled" />
+                </div>
+              </SFormItem>
+
             </div>
-          </SCard>
+          </SSettingsGroup>
         </section>
       </SForm>
       <KeepAlive>
@@ -507,50 +493,39 @@ function changeGroup(group: string) {
         <MemorySettings v-else-if="activeGroup === 'memory'" />
       </KeepAlive>
       <section v-show="activeGroup === 'theme'" class="settings-group" data-settings-group="theme">
-        <SCard>
+        <SSettingsGroup>
           <div class="form-body">
-            <div class="theme-control">
-              <span class="theme-row-label">外观模式</span>
+            <SFormItem label="外观模式" icon="sun">
               <ThemeSwitcher labeled />
-            </div>
-            <ThemePalettePicker />
+            </SFormItem>
+            <SFormItem label="配色"><ThemePalettePicker /></SFormItem>
           </div>
-        </SCard>
+        </SSettingsGroup>
       </section>
       <section v-show="activeGroup === 'security'" class="settings-group" data-settings-group="security">
-        <SCard v-if="activeGroup === 'security'">
+        <SSettingsGroup title="时间">
+          <div class="form-body">
+            <SFormItem icon="clock" label="时区" for="system-timezone">
+              <SSelect id="system-timezone" v-model="values.timezone" filterable :disabled="!zoneNames.length">
+                <option v-for="zone in zoneNames.length ? zoneNames : [values.timezone]" :key="zone" :value="zone">{{ zone }}</option>
+              </SSelect>
+            </SFormItem>
+          </div>
+        </SSettingsGroup>
+        <SSettingsGroup v-if="activeGroup === 'security'">
           <div class="form-body">
             <RestartSystemAction />
+            <AdminTokenAction />
           </div>
-        </SCard>
-        <ReinstallPlugins v-if="activeGroup === 'security'" />
-        <SCard title="管理令牌">
-          <SForm class="form-body security-form" :disabled="tokenBusy" @submit="saveNow">
-            <SFormItem label="新令牌" for="new-admin-token" required>
-              <SecretInput
-                id="new-admin-token"
-                v-model="token.value"
-                required
-                :maxlength="256"
-                pattern="[!-~]+"
-              />
-            </SFormItem>
-            <SFormItem label="确认令牌" for="confirm-admin-token" :error="tokenError" required>
-              <SecretInput
-                id="confirm-admin-token"
-                v-model="token.confirmation"
-                required
-                :maxlength="256"
-                pattern="[!-~]+"
-              />
-            </SFormItem>
-          </SForm>
-        </SCard>
-        <SCard id="danger" title="危险操作" class="danger-zone">
+        </SSettingsGroup>
+        <SSettingsGroup id="danger" title="危险操作" class="danger-zone">
           <div class="form-body">
-            <SButton type="button" variant="danger" @click="openClearDialog">清除主对话上下文</SButton>
+            <SFormItem icon="trash" label="清除主对话上下文"
+              description="你的 Agent 将会忘记最近与你的交流，如果完成了 长期记忆 设置，长期记忆将会保留">
+              <SButton type="button" variant="danger" @click="openClearDialog">清除</SButton>
+            </SFormItem>
           </div>
-        </SCard>
+        </SSettingsGroup>
       </section>
     </STabs>
     <Teleport to="body">
@@ -600,28 +575,16 @@ function changeGroup(group: string) {
 }
 .endpoint-address code { overflow-wrap: anywhere; user-select: all; font-size: 12px; }
 .conversation-arrangement { margin-bottom: 12px; }
-.settings-group :deep(.form-body) {
-  display: grid;
-  gap: 16px;
-  padding: 18px 22px;
-}
 .settings-group :deep(.form-body > .s-button) { justify-self: start; }
 .settings-group :deep(.form-row) { margin: 0; }
 .step-limit { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; }
-.retry-count { grid-column: -2 / -1; }
+
 .settings-table {
   min-width: 0;
   overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: var(--s-control-radius);
 }
-.theme-control {
-  display: grid;
-  grid-template-columns: 9em minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-.theme-row-label { font-weight: 600; }
 .danger-zone { border-color: var(--negative-border); }
 .save-status {
   align-self: center;
@@ -629,8 +592,4 @@ function changeGroup(group: string) {
   font-size: 12px;
 }
 .save-error { color: var(--negative); }
-@media (max-width: 700px) {
-  .settings-group :deep(.form-body) { padding: 16px; }
-  .settings-group :deep(.form-row), .theme-control { grid-template-columns: minmax(0, 1fr); }
-}
 </style>

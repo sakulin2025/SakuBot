@@ -116,7 +116,7 @@ def change_source(runtime, key, invocation, *, explicit=False, restoring=False, 
             runtime.current_run['wake_source'] = 'conversation:' + key
     settings = runtime.config.settings.conversation
     notice = None
-    if announce and key != previous and settings.source_change_enabled:
+    if announce and key != previous and settings.source_change_enabled and not conversation.is_fallback(key):
         catalog = {item['id']: item for item in conversation.catalog()['items']}
         def descriptor(identifier):
             item = catalog.get(identifier, {})

@@ -115,6 +115,15 @@ class Plugin:
         self.jobs = []
         self.id = getattr(type(self), "_runtime_id", self.name)
 
+    def system_task(self, title, *, retry=None):
+        if retry is not None and not callable(retry):
+            raise ValueError('重试操作必须是异步函数')
+        tasks = self.runtime.system_tasks
+        task = tasks.start(self.id, title)
+        if retry is not None:
+            tasks.retries[task.id] = (self, retry)
+        return task
+
     def availability(self):
         return {"available": True, "reason": ""}
 
@@ -757,6 +766,8 @@ class Registry:
                     raise RuntimeError('系统基础能力加载失败：' + name) from exc
 
     def remove_entries(self, identifier, *, preserve_leases=False):
+        if hasattr(self.runtime, 'system_tasks'):
+            self.runtime.system_tasks.interrupt_owner(identifier)
         self.runtime.apis.catalog.remove_owner(identifier)
         self.runtime.workspaces.remove_owner(identifier)
         if hasattr(self.runtime, "mcp"):

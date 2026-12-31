@@ -9,7 +9,7 @@ functions:
 通过 `skill_tool(skill="timers.schedules",func="schedule_manage",args={...})` 调用，具体参数以 functions 为准，返回结构见 references/operations.json。
 
 - action=list/get/status 查询事件源、整数version、next_at、completed、直接绑定bindings和覆盖来源的wildcard_bindings。编辑或删除必须提供id与当前expected_version。
-- action=save，definition只存名称、启停、时间规则。timing为once/interval/daily；once填含时区ISO8601的at；interval填interval_seconds（30～31536000，默认300）；daily填daily_time（HH:MM）和timezone（默认Asia/Shanghai）。每次选择一种规则；修改绑定、名称或启停不会重置已抽取的下次时间。暂停期间过期的重复任务恢复后最多补一次。
+- action=save，definition只存名称、启停、时间规则。timing为once/interval/daily；once填含时区ISO8601的at；interval填interval_seconds（30～31536000，默认300）；daily填daily_time（HH:MM）和timezone（默认系统时区）。每次选择一种规则；修改绑定、名称或启停不会重置已抽取的下次时间。暂停期间过期的重复任务恢复后最多补一次。
 - bindings可与definition一起提交，先校验全部变更再同事务保存。每项action=save/delete（默认save）；新增省略绑定id，编辑、解绑需绑定id和该绑定的字符串expected_version。未提及的绑定保留，不要把通配绑定放入当前源的变更列表。
 - 唤醒绑定只需target_kind="wake"、prompt；脚本绑定只需target_kind="script"、真实script_id、params。name可省略自动命名。高级字段包括enabled、on_failure、failure_threshold、cooldown_seconds、send_result_to_source、wake_details。保存不产生触发、不执行动作。
 - 新建时不需拼接事件名称或分两次调用；返回event_source为timers.triggered.<实际ID>，泛事件为timers.triggered.*。只创建源而不配置bindings也允许，未绑定不会唤醒或运行脚本。

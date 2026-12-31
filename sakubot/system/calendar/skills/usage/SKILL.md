@@ -18,7 +18,7 @@ functions: {"calendar_data": {"backend": "calendar_data", "timeout": 120}, "cale
 
 每次开发或修改脚本先重新查阅当前插件文档，不凭历史经验猜字段。工具函数就是脚本暴露的方法，`main(ctx,event,tools)` 各参数均为字典。
 
-先 `calendar_manage(action="list")`、`calendar_subscription(action="providers")`，使用真实日历和提供者 ID。时间默认北京时间；其他地区显式设置 IANA 时区。全天日程的 end 是不含的结束日。重复系列使用 repeat；单次例外先查实例 ID，再用 `calendar_schedule(action="override")`，不要改订阅导入的源正文。
+先 `calendar_manage(action="list")`、`calendar_subscription(action="providers")`，使用真实日历和提供者 ID。时间默认使用系统时区；其他地区显式设置 IANA 时区。全天日程的 end 是不含的结束日。重复系列使用 repeat；单次例外先查实例 ID，再用 `calendar_schedule(action="override")`，不要改订阅导入的源正文。
 
 日程不会自行通知或唤醒。需要提醒时设置 reminders（分钟），再用事件与脚本绑定 `calendar.occurrence.starting.<calendar_id>.<schedule_id>`、`started` 或 `ended`。同一事件可绑定多个脚本/wake，动作各自去重。不要同时用定时任务重复建立同一个提醒。
 

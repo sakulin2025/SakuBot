@@ -7,7 +7,7 @@ DEFINITION = object_schema({
     'timing': {'type': 'string', 'enum': ['once', 'interval', 'daily'], 'description': '时间规则，默认interval，每次只选一种'},
     'at': text('once的含时区ISO8601时间'),
     'interval_seconds': {'type': 'integer', 'minimum': 30, 'maximum': 31536000, 'description': 'interval的间隔秒数，默认300'},
-    'daily_time': text('daily的HH:MM时间'), 'timezone': text('IANA时区，默认Asia/Shanghai'),
+    'daily_time': text('daily的HH:MM时间'), 'timezone': text('IANA时区，默认系统时区'),
 })
 MANAGE = object_schema({
     'action': {'type': 'string', 'enum': ['list', 'get', 'save', 'delete', 'status', 'history']},

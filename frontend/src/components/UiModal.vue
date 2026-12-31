@@ -163,6 +163,10 @@ html:has(dialog[open]) {
 .modal-footer {
   background: var(--accent-soft);
 }
+[data-theme='dark'] .modal-header,
+[data-theme='dark'] .modal-footer {
+  background: var(--surface-alt);
+}
 .plugin-document .modal {
   max-height: 94vh;
 }

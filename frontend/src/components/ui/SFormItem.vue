@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue'
+import UiIcon from '../UiIcon.vue'
 import { formKey } from './form'
 const props = defineProps<{
   label?: string
+  description?: string
+  icon?: string
+  labelId?: string
   for?: string
   prop?: string
   error?: string
@@ -13,11 +17,15 @@ const error = computed(() => props.error || (props.prop ? form?.errors[props.pro
 </script>
 <template>
   <div class="field s-form-item" :class="{ 'has-error': !!error }">
-    <label v-if="label || $slots.label" :for="props.for">
-      <slot name="label">{{ label }}</slot>
-      <span v-if="required" class="s-required">*</span>
-    </label>
-    <slot />
+    <UiIcon v-if="icon" class="setting-icon" :name="icon" :size="18" />
+    <div class="setting-copy">
+      <label :id="labelId" :for="props.for">
+        <slot name="label">{{ label }}</slot>
+        <span v-if="required" class="s-required">*</span>
+      </label>
+      <small v-if="description || $slots.description"><slot name="description">{{ description }}</slot></small>
+    </div>
+    <div class="setting-control"><slot /></div>
     <Transition name="s-error">
       <span v-if="error" class="form-error" role="alert">{{ error }}</span>
     </Transition>
@@ -25,6 +33,7 @@ const error = computed(() => props.error || (props.prop ? form?.errors[props.pro
 </template>
 
 <style>
+@import './settings.css';
 .field {
   display: flex;
   flex-direction: column;

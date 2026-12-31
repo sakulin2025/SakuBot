@@ -122,7 +122,7 @@ const icons = {
   shield: ShieldCheck,
   more: Ellipsis,
 }
-const icon = computed(() => icons[props.name as keyof typeof icons] || Circle)
+const icon = computed(() => Object.prototype.hasOwnProperty.call(icons, props.name) ? icons[props.name as keyof typeof icons] : Circle)
 </script>
 <template><component :is="icon" :size="size" :stroke-width="strokeWidth" aria-hidden="true" /></template>
 

@@ -1,3 +1,4 @@
+from sakubot.local_time import local_zone
 from datetime import date
 from sakubot.calendar.holidays import day_info
 
@@ -9,7 +10,7 @@ class CalendarTools:
         Args:
             action(string): list/get/save/delete/record_list/record_save。save创建或全量替换日历；record_save创建或全量替换通用记录。
             id(string): get/delete/编辑提供对象ID；新增可省略。ID仅字母数字下划线冒号连字符。删除日历前须清空所属对象。
-            data(object): save为{title,timezone,enabled}，默认timezone=Asia/Shanghai；record_save为{calendar_id,data:{任意业务字段}}。保留未知字段。数据源刷新不会改附加资料。
+            data(object): save为{title,timezone,enabled}，默认使用系统时区；record_save为{calendar_id,data:{任意业务字段}}。保留未知字段。数据源刷新不会改附加资料。
             expected_version(integer): 可选乐观锁，0表示只允许新建；使用get返回的version防止覆盖其他Agent的修改。
         """
         service=self.calendars
@@ -29,7 +30,7 @@ class CalendarTools:
             action(string): list/get/save/delete/override。override只影响某一次实例，不改系列。
             id(string): 日程ID；override为实例ID（schedule_id@YYYY-MM-DD），实例ID来自calendar_query，不猜测。
             calendar_id(string): 所属日历ID，默认personal。编辑时应与原日历一致。
-            data(object): save全量内容：title(string)、description(string)、start/end(ISO日期时间或全天YYYY-MM-DD)、timezone(IANA，默认Asia/Shanghai)、all_day(bool)、category(string)、repeat:{freq:none/daily/weekly/monthly/yearly,interval:正整数,count:可选正整数,until:可选YYYY-MM-DD,weekdays:可选0周一至6周日数组,exclude:日期数组}、reminders:提前分钟整数数组、cancelled(bool)。结束时间不早于开始；全天end为不含的结束日；不设置repeat表示一次性。月/年不存在日期跳过；count含排除日期。override内容为title/start/end/cancelled等覆盖字典。
+            data(object): save全量内容：title(string)、description(string)、start/end(ISO日期时间或全天YYYY-MM-DD)、timezone(IANA，默认系统时区)、all_day(bool)、category(string)、repeat:{freq:none/daily/weekly/monthly/yearly,interval:正整数,count:可选正整数,until:可选YYYY-MM-DD,weekdays:可选0周一至6周日数组,exclude:日期数组}、reminders:提前分钟整数数组、cancelled(bool)。结束时间不早于开始；全天end为不含的结束日；不设置repeat表示一次性。月/年不存在日期跳过；count含排除日期。override内容为title/start/end/cancelled等覆盖字典。
             expected_version(integer): 编辑对象或实例覆盖资料的可选版本号。
         """
         s=self.calendars
@@ -95,8 +96,7 @@ class CalendarTools:
             date_value(string): 可替代start/end只查询一天。
         """
         from datetime import datetime,timedelta
-        from zoneinfo import ZoneInfo
-        begin=date_value or start or datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat();finish=date_value or end or begin
+        begin=date_value or start or datetime.now(local_zone()).date().isoformat();finish=date_value or end or begin
         occurrences=self.calendars.occurrences(begin,finish,calendar_id or None)
         first=date.fromisoformat(begin);last=date.fromisoformat(finish)
         return {'start':begin,'end':finish,'occurrences':occurrences,'holidays':[day_info(first+timedelta(days=i)) for i in range((last-first).days+1)],'subscriptions':self.calendars.list('subscription',calendar_id or None)}

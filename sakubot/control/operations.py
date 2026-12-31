@@ -4,6 +4,7 @@ import time
 import uuid
 
 from ..store import encode
+from .tasks import RETRY_ACTIONS, SystemTasks
 
 
 def _redact_url(value):
@@ -30,8 +31,8 @@ def redact(value):
     return value
 
 
-class Operations:
-    def __init__(self, store, boot_id):
+class Operations(SystemTasks):
+    def __init__(self, store, boot_id, state=None):
         self.store, self.boot_id = store, boot_id
         store.db.executescript('''CREATE TABLE IF NOT EXISTS system_operations (
             id TEXT PRIMARY KEY, action TEXT NOT NULL, status TEXT NOT NULL,
@@ -41,13 +42,18 @@ class Operations:
             CREATE INDEX IF NOT EXISTS system_operations_queue ON system_operations(status,created);''')
         if 'context' not in {row['name'] for row in store.rows('PRAGMA table_info(system_operations)')}:
             store.execute("ALTER TABLE system_operations ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
+        super().__init__(store, state)
         store.execute("UPDATE system_operations SET status='interrupted',updated=?,error='进程中断；未自动重放，先检查实际状态' WHERE status='running'", (time.time(),))
+
+        self.publish()
 
     def create(self, action, payload, run_id='', requester='console', context=None):
         identifier = uuid.uuid4().hex
         now = time.time()
-        self.store.execute('INSERT INTO system_operations(id,action,status,created,updated,boot_id,run_id,requester,payload,context) VALUES(?,?,\'queued\',?,?,?,?,?,?,?)',
-            (identifier, action, now, now, self.boot_id, run_id, requester, encode(payload), encode(context or {})))
+        self.store.execute('INSERT INTO system_operations(id,action,status,created,updated,boot_id,run_id,requester,payload,context,title,acknowledged) VALUES(?,?,\'queued\',?,?,?,?,?,?,?,?,0)',
+            (identifier, action, now, now, self.boot_id, run_id, requester, encode(payload), encode(context or {}),
+             str(payload.get('package_id') or payload.get('id') or '')[:160]))
+        self.publish()
         return self.get(identifier)
 
     def get(self, identifier, private=False):
@@ -61,10 +67,27 @@ class Operations:
         return [self.get(row['id']) for row in self.store.rows('SELECT id FROM system_operations ORDER BY created DESC LIMIT ?', (limit,))]
 
     def update(self, identifier, status, *, result=None, error='', context=None):
-        self.store.execute('''UPDATE system_operations
-            SET status=?,updated=?,result=?,error=?,context=coalesce(?,context) WHERE id=?''',
+        message = str(result.get('message', ''))[:300] if isinstance(result, dict) else ''
+        if isinstance(result, dict) and result.get('restart_recommended'):
+            message = '依赖声明已变化，建议重启系统'
+        changed = self.store.execute('''UPDATE system_operations
+            SET status=?,updated=?,result=?,error=?,context=coalesce(?,context),
+            progress=CASE WHEN ?='done' THEN 100 ELSE progress END,
+            stage=CASE WHEN ? IN ('done','warning') THEN ? ELSE stage END
+            WHERE id=? AND (action='system.restart' OR status IN ('queued','running','restarting'))''',
             (status, time.time(), encode(result or {}), error[:1000],
-             encode(context) if context is not None else None, identifier))
+             encode(context) if context is not None else None, status, status,
+             message, identifier))
+        if not changed.rowcount:
+            return
+        if status == 'done' and self.state is not None:
+            if self.store.one('SELECT action FROM system_operations WHERE id=?', (identifier,))['action'] in RETRY_ACTIONS:
+                self.state.set('pluginTaskRevision', identifier)
+        if status != 'failed':
+            self.retries.pop(identifier, None)
+        self.publish()
+        if status in ('warning', 'done', 'failed', 'cancelled', 'interrupted'):
+            self.history_changed()
 
     def log(self, identifier, message):
         self.store.execute('UPDATE system_operations SET logs=substr(logs || ?,-30000),updated=? WHERE id=?',
@@ -73,4 +96,6 @@ class Operations:
     def cancel(self, identifier):
         if not self.store.execute("UPDATE system_operations SET status='cancelled',updated=? WHERE id=? AND status='queued'", (time.time(), identifier)).rowcount:
             raise ValueError('仅可取消尚未执行的管理操作')
+        self.publish()
+        self.history_changed()
         return self.get(identifier)

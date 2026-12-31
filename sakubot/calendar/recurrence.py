@@ -1,4 +1,5 @@
 """Date-local recurrence expansion; stored objects remain ordinary dictionaries."""
+from sakubot.local_time import local_zone
 from calendar import monthrange
 from datetime import date,datetime,timedelta,time
 from zoneinfo import ZoneInfo
@@ -11,7 +12,7 @@ def dt(value,zone):
 
 def validate(data):
     if 'visible' in data and type(data['visible']) is not bool:raise ValueError('visible须为布尔值')
-    zone=ZoneInfo(data.get('timezone','Asia/Shanghai'))
+    zone=ZoneInfo(data.get('timezone',local_zone().key))
     start=dt(data['start'],zone)
     end=dt(data.get('end',data['start']),zone)
     if end<start:raise ValueError('结束时间不能早于开始时间')

@@ -138,27 +138,23 @@ async function test(kind: SpeechKind) {
         <span v-if="status('tts').at" class="field-state">{{ formatDate(status('tts').at) }}</span>
       </header>
       <span v-if="!results.tts && ['disabled', 'failed', 'needs_configuration'].includes(status('tts').state)" class="field-state">{{ status('tts').message }}</span>
-      <div v-if="!managedId" class="form-row">
-        <div class="field">
-          <label for="speech-voice">音色</label>
+      <template v-if="!managedId">
+        <SFormItem for="speech-voice" label="音色">
           <SInput id="speech-voice" v-model="settings.voice" placeholder="alloy" maxlength="100" />
-        </div>
-        <div class="field">
-          <label for="speech-format">输出格式</label>
+        </SFormItem>
+        <SFormItem for="speech-format" label="输出格式">
           <SSelect id="speech-format" v-model="settings.format">
             <option value="wav">WAV</option>
             <option value="mp3">MP3</option>
           </SSelect>
-        </div>
-      </div>
-      <div v-if="!managedId" class="field">
-        <label for="speech-instruction">朗读风格 <span class="field-state">选填</span></label>
+        </SFormItem>
+      </template>
+      <SFormItem v-if="!managedId" for="speech-instruction"><template #label>朗读风格 <span class="field-state">选填</span></template>
         <SInput id="speech-instruction" v-model="settings.instruction" placeholder="例如：自然、轻快地朗读" maxlength="2000" />
-      </div>
-      <div class="field">
-        <label for="speech-test-text">试听文本</label>
+      </SFormItem>
+      <SFormItem for="speech-test-text" label="试听文本">
         <SInput id="speech-test-text" v-model="sampleText" maxlength="4000" />
-      </div>
+      </SFormItem>
       <div class="speech-actions">
         <SButton class="button" type="button" :disabled="!!blocked || !!running || !sampleText.trim()" @click="test('tts')">
           <UiIcon :name="running === 'tts' ? 'loading' : 'play'" :class="{ spinning: running === 'tts' }" :size="15" />
@@ -178,14 +174,12 @@ async function test(kind: SpeechKind) {
         <span v-if="status('asr').at" class="field-state">{{ formatDate(status('asr').at) }}</span>
       </header>
       <span v-if="!results.asr && ['disabled', 'failed', 'needs_configuration'].includes(status('asr').state)" class="field-state">{{ status('asr').message }}</span>
-      <div v-if="!managedId" class="field">
-        <label for="speech-language">识别语言</label>
+      <SFormItem v-if="!managedId" for="speech-language" label="识别语言">
         <SInput id="speech-language" v-model="openAiLanguage" placeholder="自动检测，或填写 zh / en" maxlength="2" pattern="[A-Za-z]{2}" />
-      </div>
-      <div class="field">
-        <label for="speech-test-file">测试音频 <span class="field-state">WAV、MP3</span></label>
+      </SFormItem>
+      <SFormItem for="speech-test-file"><template #label>测试音频 <span class="field-state">WAV、MP3</span></template>
         <SInput id="speech-test-file" type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" @change="sampleFile = ($event.target as HTMLInputElement).files?.[0] || null" />
-      </div>
+      </SFormItem>
       <div class="speech-actions">
         <SButton class="button" type="button" :disabled="!!blocked || !!running || !sampleFile" @click="test('asr')">
           <UiIcon :name="running === 'asr' ? 'loading' : 'file'" :class="{ spinning: running === 'asr' }" :size="15" />

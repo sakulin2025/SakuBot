@@ -2,7 +2,7 @@
 import time
 from datetime import datetime, timedelta
 
-from .wake_content import ZONE
+from .local_time import local_zone
 
 LIFETIMES = ('wake', '30m', '1h', '2h', 'today')
 DURATIONS = {'30m': 1800, '1h': 3600, '2h': 7200}
@@ -10,7 +10,7 @@ DURATIONS = {'30m': 1800, '1h': 3600, '2h': 7200}
 
 def lifetime_schema():
     return {'type': 'string', 'enum': list(LIFETIMES), 'default': 'wake',
-            'description': '工具定义呈现期限：wake 当前完整唤醒轮结束；30m/1h/2h 从加载成功计时；today 到下一次北京时间零点。重复加载覆盖，不因使用续期；不限制已知工具按当前权限执行。'}
+            'description': '工具定义呈现期限：wake 当前完整唤醒轮结束；30m/1h/2h 从加载成功计时；today 到下一次系统时区的当地时间零点。重复加载覆盖，不因使用续期；不限制已知工具按当前权限执行。'}
 
 
 class ToolLeases:
@@ -56,7 +56,7 @@ class ToolLeases:
         if lifetime in DURATIONS:
             expires = now + DURATIONS[lifetime]
         elif lifetime == 'today':
-            expires = (datetime.fromtimestamp(now, ZONE).replace(hour=0, minute=0, second=0, microsecond=0)
+            expires = (datetime.fromtimestamp(now, local_zone()).replace(hour=0, minute=0, second=0, microsecond=0)
                        + timedelta(days=1)).timestamp()
         row = {'type': kind, 'id': identifier, 'names': list(names), 'lifetime': lifetime,
                'loaded_at': now, 'expires_at': expires}
@@ -70,8 +70,8 @@ class ToolLeases:
             records[key] = row
         self._save(invocation.agent_id, records)
         return {'lifetime': lifetime, 'loaded_at': now, 'expires_at': expires,
-                'expires_at_iso': datetime.fromtimestamp(expires, ZONE).isoformat() if expires is not None else None,
-                'timezone': ZONE.key}
+                'expires_at_iso': datetime.fromtimestamp(expires, local_zone()).isoformat() if expires is not None else None,
+                'timezone': local_zone().key}
 
     def names(self, invocation, eligible):
         names = set()

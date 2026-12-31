@@ -72,6 +72,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         return BUILTIN_WEB_SOURCE
 
     def enable_fallback(self, *identifiers):
+        self.settings.conversation_source_trust.update(dict.fromkeys(identifiers, True))
         self.settings.conversation_source_fallback = {
             **self.settings.conversation_source_fallback,
             **{identifier: True for identifier in identifiers},
@@ -79,6 +80,8 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
 
     def declare_extra(self, name, *, fallback=False, availability=None):
         identifier = 'chat.' + name
+        if fallback:
+            self.settings.conversation_source_trust[identifier] = True
 
         async def receive(packet):
             if identifier in self.fail_sources or (identifier, packet['type']) in self.fail_parts:
@@ -907,6 +910,10 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         handlers = {'text': lambda packet: None}
         self.conversation.declare('chat', 'charlie', 'Charlie', handlers,
             availability=lambda: {'available': False, 'reason': '离线'}, fallback=True)
+        self.assertFalse(self.conversation.is_fallback('chat.charlie'))
+        with self.assertRaisesRegex(ValueError, '信任'):
+            self.conversation.set_fallback('chat.charlie', True)
+        self.conversation.set_trust('chat.charlie', True)
         catalog = {item['id']: item for item in self.conversation.catalog()['items']}
         self.assertTrue(catalog['chat.charlie']['fallback'])
         self.assertFalse(catalog['chat.charlie']['available'])
@@ -922,11 +929,14 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.conversation.is_fallback('chat.charlie'))
         self.conversation.declare('chat', 'delta', 'Delta', handlers)
         self.assertFalse(self.conversation.is_fallback('chat.delta'))
+        self.conversation.set_trust('chat.delta', True)
         self.conversation.declare('chat', 'delta', 'Delta', handlers, fallback=True)
         self.assertTrue(self.conversation.is_fallback('chat.delta'))
         catalog = {item['id']: item for item in self.conversation.catalog()['items']}
         self.assertTrue(catalog['chat.charlie']['fallback'])
         self.assertTrue(catalog['chat.delta']['fallback'])
+        self.conversation.set_trust('chat.charlie', False)
+        self.assertNotIn('chat.charlie', self.conversation.fallback_candidates(set()))
         with self.assertRaises(ValueError):
             self.conversation.set_fallback('chat.missing', True)
         with self.assertRaises(ValueError):
@@ -992,6 +1002,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         source_a = plugin.source_id('a' * 26)
         source_b = plugin.source_id('b' * 26)
         source_c = plugin.source_id('c' * 26)
+        self.settings.conversation_source_trust.update({'mattermost.' + source_a: True, 'mattermost.' + source_b: True})
         self.assertTrue(conversation.is_fallback('mattermost.' + source_a))
         self.assertFalse(conversation.is_fallback('mattermost.' + source_b))
         self.assertNotIn('mattermost.' + source_c, conversation.sources)
@@ -1042,12 +1053,14 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
 
         plugin = Dummy(self.runtime)
         plugin.sync_main_sources()
+        self.settings.conversation_source_trust.update({'qq.private_123': True, 'qq.group_456': True})
         self.assertTrue(conversation.is_fallback('qq.private_123'))
         self.assertFalse(conversation.is_fallback('qq.group_456'))
         self.settings.conversation_source_fallback = {'qq.group_456': True}
         self.assertTrue(conversation.is_fallback('qq.group_456'))
 
     async def test_fallback_api_updates_catalog_and_persists_managed_setting(self):
+        self.settings.conversation_source_trust['chat.bravo'] = True
         import httpx
         from fastapi import FastAPI
         from sakubot.chat import register_chat_api

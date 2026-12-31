@@ -15,10 +15,7 @@ function changeScript(id: unknown) {
     <SFormItem label="执行器"><SSelect v-model="value.target_kind" :disabled="disabled"><option value="wake">唤醒主智能体</option><option value="script">运行脚本</option></SSelect></SFormItem>
     <template v-if="value.target_kind === 'wake'">
       <SFormItem label="任务正文"><STextarea v-model="value.prompt" :disabled="disabled" :rows="4" required maxlength="50000" /></SFormItem>
-      <label class="wake-delivery">
-        <SSwitch v-model="value.send_result_to_source" :disabled="disabled" label="打扰主人" />
-        打扰主人
-      </label>
+      <SFormItem label="打扰主人"><SSwitch v-model="value.send_result_to_source" :disabled="disabled" label="打扰主人" /></SFormItem>
     </template>
     <template v-else>
       <SFormItem label="脚本"><SSelect :model-value="value.script_id || ''" :disabled="disabled" required @update:model-value="changeScript"><option value="">选择脚本</option><option v-if="value.script_id && !script" :value="value.script_id">{{ value.script_id }} · 不可用</option><option v-for="row in scripts" :key="row.id" :value="row.id">{{ row.name }}{{ row.enabled ? '' : ' · 已停用' }}</option></SSelect></SFormItem>

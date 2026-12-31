@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue'
+import { setSystemZone } from '../timezone'
 import { defineStore } from 'pinia'
 import { api, ApiError } from '../api'
 import { clearToken, rememberedToken, rememberToken, sessionToken, setSessionToken } from '../credentials'
@@ -37,6 +38,7 @@ export const useChatStore = defineStore('chat', () => {
   const running = ref<RunningRun | null>(null)
 
   const status = ref<ChatStatus | null>(null)
+  watch(() => status.value?.timezone, setSystemZone, { flush: 'sync' })
   const mainAgent = ref<AgentSummary | null>(null)
 
   const canSend = computed(

@@ -89,36 +89,6 @@ def occupied(config, name):
     return any(p.exists() or p.is_symlink() for p in (path, path.with_suffix('.py')))
 
 
-def missing(config):
-    bundles = repository_manifest()
-    rows = []
-    for name in bundle_ids():
-        if occupied(config, name):
-            continue
-        try:
-            metadata = json.loads((PACKAGES / name / 'plugin.json').read_text())
-            label = metadata.get('label') if isinstance(metadata, dict) else None
-        except (OSError, ValueError):
-            label = None
-        rows.append({'id': name, 'label': label or name,
-                     'installable': not PACKAGES.is_dir() or bool((bundles.get(name) or {}).get('package_id') or git_source(bundles.get(name)))})
-    return rows
-
-
-def reinstall_source(config, name):
-    if name not in bundle_ids():
-        raise ValueError('不属于预装插件')
-    if occupied(config, name):
-        raise ValueError('同名插件已存在')
-    bundle = repository_manifest().get(name)
-    if (not bundle and not PACKAGES.is_dir()) or (bundle or {}).get('package_id'):
-        return market_binding(name)
-    source = git_source(bundle)
-    if not source:
-        raise ValueError('预装插件缺少有效的 Git 来源，无法安装')
-    return source
-
-
 def matches_bundle(program, directory):
     # The old importer reformatted plugin.json. Repository ignore rules and
     # SDK-generated assets do not identify the plugin source revision.

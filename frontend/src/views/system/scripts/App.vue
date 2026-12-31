@@ -525,109 +525,83 @@ onUnmounted(() => { mounted = false; clearInterval(timer) });
     >
     <UiModal :open="editing" title="脚本" @close="!busy && (editing = false)"
       ><form id="script-editor" class="form-stack" @submit.prevent="saveScript()">
-        <div class="field">
-          <label>名称</label
-          ><SInput
+        <SFormItem label="名称"><SInput
             v-model="script.name"
             maxlength="100"
             required
             placeholder="脚本名称"
           />
-        </div>
-        <div class="field">
-          <label>描述</label
-          ><SInput
+        </SFormItem>
+        <SFormItem label="描述"><SInput
             v-model="script.description"
             placeholder="脚本用途"
             maxlength="4000"
           />
-        </div>
-        <div class="form-row">
-          <div class="field"><label>事件来源</label><STextarea v-model="script.event_sources_text" rows="3" placeholder="每行一个事件 ID，例如 ha_control.entity_turned_on.*" /></div>
-          <div class="field"><label>工具插件</label><STextarea v-model="script.tool_plugins_text" rows="3" placeholder="每行一个插件 ID；留空包含全部可用工具" /></div>
-        </div>
-        <div v-if="versions.length" class="field">
-          <label>历史版本</label
-          ><SSelect model-value="" @update:model-value="version(String($event))"
+        </SFormItem>
+          <SFormItem label="事件来源"><STextarea v-model="script.event_sources_text" rows="3" placeholder="每行一个事件 ID，例如 ha_control.entity_turned_on.*" /></SFormItem>
+          <SFormItem label="工具插件"><STextarea v-model="script.tool_plugins_text" rows="3" placeholder="每行一个插件 ID；留空包含全部可用工具" /></SFormItem>
+        <SFormItem v-if="versions.length" label="历史版本"><SSelect model-value="" @update:model-value="version(String($event))"
             ><option value="">当前版本</option>
             <option v-for="v in versions" :key="v.version" :value="v.version">
               {{ v.version.slice(0, 8) }} · {{ formatDate(v.at) }}
             </option></SSelect
           >
-        </div>
-        <div class="field">
-          <label>Python</label
-          ><STextarea
+        </SFormItem>
+        <SFormItem label="Python"><STextarea
             v-model="script.code"
             class="code-editor"
             rows="15"
             spellcheck="false"
             required
           />
-        </div>
-        <div class="field">
-          <label>参数 Schema</label
-          ><STextarea
+        </SFormItem>
+        <SFormItem label="参数 Schema"><STextarea
             v-model="script.parameters"
             class="code-editor"
             rows="5"
             spellcheck="false"
           />
-        </div>
-        <div class="form-row">
-          <div class="field">
-            <label>超时 · 秒</label
-            ><SInput
+        </SFormItem>
+          <SFormItem label="超时 · 秒"><SInput
               v-model.number="script.timeout"
               type="number"
               min="1"
               max="86400"
               required
             />
-          </div>
-          <div class="field">
-            <label>忙碌时</label
-            ><SSelect v-model="script.concurrency"
+          </SFormItem>
+          <SFormItem label="忙碌时"><SSelect v-model="script.concurrency"
               ><option value="merge">合并为最新事件</option>
               <option value="queue">加入队列</option>
               <option value="skip">跳过</option></SSelect
             >
-          </div>
-        </div>
-        <div class="field">
-          <label>失败处理</label
-          ><SSelect v-model="script.on_failure"
+          </SFormItem>
+        <SFormItem label="失败处理"><SSelect v-model="script.on_failure"
             ><option value="none">仅记录</option>
             <option value="wake">唤醒主智能体</option>
             <option value="notify">直接通知</option></SSelect
           >
-        </div>
-        <div v-if="script.on_failure !== 'none'" class="form-row">
-          <div class="field">
-            <label>连续失败次数</label
-            ><SInput
+        </SFormItem>
+        <template v-if="script.on_failure !== 'none'">
+          <SFormItem label="连续失败次数"><SInput
               v-model.number="script.failure_threshold"
               type="number"
               min="1"
               max="100"
             />
-          </div>
-          <div class="field">
-            <label>冷却 · 秒</label
-            ><SInput
+          </SFormItem>
+          <SFormItem label="冷却 · 秒"><SInput
               v-model.number="script.cooldown_seconds"
               type="number"
               min="30"
             />
-          </div>
-        </div>
-        <label v-if="script.on_failure !== 'none'" class="checkbox-field"
-          ><SCheckbox
+          </SFormItem>
+        </template>
+        <SFormItem v-if="script.on_failure !== 'none'" label="发送到主对话源"
+          ><SCheckbox aria-label="发送到主对话源"
             v-model="script.send_result_to_source"
-          />发送到主对话源</label
-        ><label class="checkbox-field"
-          ><SCheckbox v-model="script.enabled" />启用触发</label
-        ><span v-if="error" class="form-error">{{ error }}</span>
+          /></SFormItem><SFormItem label="启用触发"
+          ><SCheckbox aria-label="启用触发" v-model="script.enabled" /></SFormItem><span v-if="error" class="form-error">{{ error }}</span>
         <div v-if="diagnostics.length" class="table-scroll"><STable><thead><tr><th>级别</th><th>位置</th><th>诊断</th></tr></thead><tbody><tr v-for="(d, index) in diagnostics" :key="index"><td><STag :label="d.severity === 'error' ? '错误' : '警告'" :status="d.severity === 'error' ? 'failed' : 'idle'" /></td><td>{{ d.line }}:{{ d.column }}</td><td>{{ d.message }}</td></tr></tbody></STable></div>
       </form>
       <template #footer
@@ -652,29 +626,23 @@ onUnmounted(() => { mounted = false; clearInterval(timer) });
         @submit.prevent="saveBinding"
       >
         <ExecutorFields :value="binding" :scripts="catalog.scripts" :disabled="busy" />
-        <div class="field">
-          <label>触发源</label
-          ><SSelect
+        <SFormItem label="触发源"><SSelect
             :model-value="binding.source"
             @update:model-value="changeSource"
             ><option v-for="s in catalog.sources" :key="s.id" :value="s.id">
               {{ s.name }} · {{ s.plugin_id }}
             </option></SSelect
           >
-        </div>
-        <div class="field">
-          <label>来源 ID</label
-          ><SInput
+        </SFormItem>
+        <SFormItem label="来源 ID"><SInput
             v-model="binding.source"
             placeholder="例如 mattermost@sakulin2025.slash.*"
             required
             @change="loadOptions"
           />
-        </div>
-        <div v-if="!source" class="field">
-          <label>来源参数 · JSON</label
-          ><STextarea v-model="sourceParamsText" rows="3" />
-        </div>
+        </SFormItem>
+        <SFormItem v-if="!source" label="来源参数 · JSON"><STextarea v-model="sourceParamsText" rows="3" />
+        </SFormItem>
         <SourceDocumentation v-if="source" :source="source" />
         <Parameters
           :schema="source?.parameters"
@@ -701,7 +669,7 @@ onUnmounted(() => { mounted = false; clearInterval(timer) });
         <Parameters
           :schema="manualScript?.parameters"
           v-model="manual.params"
-        /><div class="field"><label>事件样本</label><STextarea v-model="manualEvent" rows="6" placeholder='{"id":"manual-1","source":"插件.事件.对象","at":0,"data":{}}' /></div><span v-if="error" class="form-error">{{ error }}</span>
+        /><SFormItem label="事件样本"><STextarea v-model="manualEvent" rows="6" placeholder='{"id":"manual-1","source":"插件.事件.对象","at":0,"data":{}}' /></SFormItem><span v-if="error" class="form-error">{{ error }}</span>
       </form>
       <template #footer
         ><SButton :disabled="busy" @click="runOpen = false">取消</SButton
@@ -738,8 +706,7 @@ onUnmounted(() => { mounted = false; clearInterval(timer) });
           <pre>{{ tool.arguments }}</pre>
           <pre>{{ tool.error || tool.output }}</pre>
         </details>
-        <div class="field">
-          <label>返回结果</label>
+        <div class="field"><label>返回结果</label>
           <pre>{{ JSON.stringify(detail.output, null, 2) }}</pre>
         </div>
       </div></UiModal

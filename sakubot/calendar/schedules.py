@@ -1,4 +1,5 @@
 """Page schedule definitions by their first matching occurrence."""
+from sakubot.local_time import local_zone
 from collections import defaultdict
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
@@ -12,7 +13,7 @@ def schedule_page(service, *, page=1, page_size=20, calendar_id=None, query='',
         raise ValueError('分页参数无效')
     if bool(start) != bool(end):
         raise ValueError('请选择开始和结束时间')
-    zone = ZoneInfo('Asia/Shanghai')
+    zone = local_zone()
     lower, upper = (dt(start, zone), dt(end, zone)) if start else (datetime.now(UTC), None)
     if upper is not None and upper < lower:
         raise ValueError('结束时间不能早于开始时间')
@@ -46,7 +47,7 @@ def schedule_page(service, *, page=1, page_size=20, calendar_id=None, query='',
 
 
 def first_match(row, lower, upper, overrides, include_cancelled):
-    zone = ZoneInfo(row['data'].get('timezone', 'Asia/Shanghai'))
+    zone = ZoneInfo(row['data'].get('timezone', local_zone().key))
     begin = lower.astimezone(zone).date()
     finish = upper.astimezone(zone).date() if upper is not None else date.max
     lower = lower.astimezone(UTC)

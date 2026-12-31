@@ -29,7 +29,7 @@ class Extension(Plugin):
                   object_schema({'query': {**text('插件、设备、服务名或用途，可留空'), 'maxLength': 2000},
                     'type': {'type': 'string', 'enum': ['plugin', 'mcp']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 30}}),
                   self.tool_search, audience='main', exposure='core', display=ToolDisplay('搜索工具组'))
-        self.tool('tool_load', '按插件或 MCP 服务器将当前授权工具的定义整组提供给后续模型请求，用于按需了解参数并缩小上下文。type、id 使用 tool_search 返回值，不接受单个函数名。lifetime 默认 wake，支持30m、1h、2h、today（下一次北京时间零点），定时呈现状态跨轮保存，不因使用续期。加载与到期只影响定义注入；已知名称和参数的已注册工具可直接调用，无需先加载，执行权限仍实时复核。技能函数直接 skill_tool。',
+        self.tool('tool_load', '按插件或 MCP 服务器将当前授权工具的定义整组提供给后续模型请求，用于按需了解参数并缩小上下文。type、id 使用 tool_search 返回值，不接受单个函数名。lifetime 默认 wake，支持30m、1h、2h、today（下一次系统时区的当地时间零点），定时呈现状态跨轮保存，不因使用续期。加载与到期只影响定义注入；已知名称和参数的已注册工具可直接调用，无需先加载，执行权限仍实时复核。技能函数直接 skill_tool。',
                   object_schema({'type': {'type': 'string', 'enum': ['plugin', 'mcp']}, 'id': text('实际插件 ID 或 MCP server_id'), 'lifetime': lifetime_schema()}, ('type', 'id')),
                   self.tool_load, audience='main', exposure='core',
                   display=ToolDisplay('加载工具组', icon='package', matched=self.load_label))

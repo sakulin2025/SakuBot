@@ -1,5 +1,5 @@
+from sakubot.local_time import local_zone
 from datetime import datetime
-from zoneinfo import ZoneInfo
 from sakubot.plugin import Plugin
 from .tools import CalendarTools
 from .triggers import register
@@ -36,7 +36,7 @@ class Extension(CalendarTools,Plugin):
         return [{k:v for k,v in row.items() if k not in ('generate','evaluate')} for row in self.calendars.providers.values()]
 
     async def page_state(self,request):
-        now=datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()
+        now=datetime.now(local_zone()).date().isoformat()
         begin=request.query_params.get('start',now);end=request.query_params.get('end',begin)
         calendar_id=request.query_params.get('calendar_id') or None
         return {'objects':self.calendars.list(),'providers':self.providers(),'occurrences':[row for row in self.calendars.occurrences(begin,end,calendar_id) if row.get('visible',True)],'documents':self.calendars.documents(),'today':now}

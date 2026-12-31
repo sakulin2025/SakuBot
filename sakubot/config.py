@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
+from .local_time import detect_zone, set_zone, validate_zone
 from .wake_prompt import DEFAULT as DEFAULT_WAKE_PROMPT, CHANGE_DEFAULT, RISK_DEFAULT, LEGACY_CHANGE_DEFAULT, validate_template, validate_change_template
 
 
@@ -211,11 +212,18 @@ class ArrangementScheduleSettings(BaseModel):
     @classmethod
     def schedule_rules(cls, value):
         from .system.arrangements.rules import validate
-        return validate(value, config=True)
+        return validate(value, config=True, legacy=True)
 
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    timezone: str = Field(default_factory=detect_zone)
+
+    @field_validator('timezone')
+    @classmethod
+    def valid_timezone(cls, value):
+        return validate_zone(value)
+
     _managed_models: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
     enabled: bool = False
     providers: list[ProviderConfig] = Field(default_factory=list)
@@ -226,7 +234,7 @@ class Settings(BaseModel):
     main_persona_id: str = "default"
     max_steps: int = Field(16, ge=1, le=64)
     unlimited_steps: bool = False
-    context_chars: int = Field(48000, ge=8000, le=200000)
+    context_chars: int = Field(1_048_576, ge=8000)
     plugins: list[str] = Field(default_factory=list)
 
     @field_validator('plugins')
@@ -347,7 +355,14 @@ class Config:
         self.path = self.root / "config.json"
         raw = json.loads(self.path.read_text()) if self.path.exists() else {}
         legacy_processing = raw.pop("message_processing", None)
-        migrated = False
+        migrated = 'timezone' not in raw
+        schedule = raw.get('arrangement_schedule') or {}
+        schedule_data = schedule.get('data', {})
+        if 'timezone' in schedule_data:
+            raw.setdefault('timezone', schedule_data.pop('timezone'))
+            migrated = True
+        if 'timezone' not in raw:
+            raw['timezone'] = self._legacy_zone() or detect_zone()
         if isinstance(legacy_processing, dict):
             legacy_path = self.root / 'plugin_data' / 'legacy_message_processing.json'
             if not legacy_path.exists():
@@ -358,6 +373,7 @@ class Config:
         current = dict(raw)
         self.legacy_notices = extract_legacy_notices(current)
         self.settings = Settings.model_validate(current)
+        set_zone(self.settings.timezone)
         if 'plugins' in raw and raw['plugins'] != self.settings.plugins:
             raw['plugins'] = self.settings.plugins
             migrated = True
@@ -371,6 +387,19 @@ class Config:
         self.token = token_path.read_text().strip()
         if not self.token:
             raise RuntimeError("admin_token 为空，请修复文件")
+
+    def _legacy_zone(self):
+        # Before managed settings, the arrangement clock lived only in SQLite.
+        from contextlib import closing
+        import sqlite3
+        path = self.root / 'sakubot.sqlite3'
+        if path.is_file():
+            with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='arrangement_settings'").fetchone():
+                    row = db.execute('SELECT data FROM arrangement_settings WHERE id=1').fetchone()
+                    if row:
+                        return json.loads(row[0]).get('timezone')
+        return None
 
     def migrate_builtin_settings(self, store):
         updates = {}
@@ -423,6 +452,7 @@ class Config:
             raise ValueError("启用前请选择已启用的主模型")
         self.atomic(self.path, settings.model_dump_json(indent=2) + "\n")
         self.settings = settings
+        set_zone(settings.timezone)
 
     def public(self):
         data = self.settings.model_dump()
@@ -438,7 +468,7 @@ class Config:
         data.pop('conversation_source_tool_events')
         data.pop('conversation_source_fallback')
         schedule = data['arrangement_schedule']
-        data['arrangement_schedule'] = schedule['data'] if schedule else None
+        data['arrangement_schedule'] = {**schedule['data'], 'timezone': self.settings.timezone} if schedule else None
         data['web_search'] = self.settings.web_search.public()
         data['memory'] = {**self.settings.memory.public(), 'model_id': self.settings.memory_model_id()}
         return data

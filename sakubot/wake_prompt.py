@@ -3,7 +3,7 @@ import json
 from datetime import datetime
 from functools import lru_cache
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
+from .local_time import local_zone
 
 from .main_message_tools import rename_delivery_tools
 from .wake_content import friendly_time
@@ -191,11 +191,11 @@ def context(runtime, inv):
     target_ids = list(dict.fromkeys(key for key in runtime.conversation.targets() if key))
     run = runtime.current_run or {}
     started_at = run.get('started') if run.get('id') == getattr(inv, 'run_id', None) else None
-    now = datetime.fromtimestamp(started_at, ZoneInfo('Asia/Shanghai')) if started_at else datetime.now(ZoneInfo('Asia/Shanghai'))
+    now = datetime.fromtimestamp(started_at, local_zone()) if started_at else datetime.now(local_zone())
     started = inv.metadata.setdefault('_wake_started_at', friendly_time(now.timestamp()))
     return {
         'source': source,
-        'time': {'now': started, 'timezone': 'Asia/Shanghai'},
+        'time': {'now': started, 'timezone': local_zone().key},
         'wake': {'id': event.get('id', ''), 'source': text(event.get('source', '')), 'target': text(event.get('target', ''))},
         'sender': sender, 'channel': channel,
         'conversation': {'mode': '跟随消息来源',

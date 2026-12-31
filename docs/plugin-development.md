@@ -1,10 +1,10 @@
 # SakuBot 插件开发文档
 
-适用版本：1.4.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
+适用版本：1.5.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
 
 ## 技能函数与工具组
 
-业务功能优先通过独立技能函数提供：`skill_search → skill_read → skill_tool(skill,func,args)`。技能函数直接调用后端，不要求 tool_load，也不分别暴露给模型。需要了解当前工具参数时，由 tool_search 搜索插件或 MCP 服务器，再用 tool_load(type,id,lifetime='wake') 按组提供后续请求的定义。lifetime 支持 wake、30m、1h、2h、today（下一次北京时间零点），仅控制定义注入的期限；已知已注册工具的名称和参数时可直接调用，不因未加载、未出现在当前请求或呈现到期而拒绝。调用始终受当前注册、参数、权限与可用状态约束。
+业务功能优先通过独立技能函数提供：`skill_search → skill_read → skill_tool(skill,func,args)`。技能函数直接调用后端，不要求 tool_load，也不分别暴露给模型。需要了解当前工具参数时，由 tool_search 搜索插件或 MCP 服务器，再用 tool_load(type,id,lifetime='wake') 按组提供后续请求的定义。lifetime 支持 wake、30m、1h、2h、today（下一次系统当地时间零点），仅控制定义注入的期限；已知已注册工具的名称和参数时可直接调用，不因未加载、未出现在当前请求或呈现到期而拒绝。调用始终受当前注册、参数、权限与可用状态约束。
 
 新插件推荐 `self.skill_function(handler, skill='技能目录', name='函数名', tool_exposure=None)`，在 SKILL.md 的 functions 中声明 backend。显式 Schema 使用 `self.skill_handler(...)`。显式 tool_exposure='internal' 可保留旧自动化程序兼容方法；需要同时提供模型工具时设 deferred，按插件整组加载。少量基础入口可用 core。
 
@@ -322,7 +322,7 @@ agent.on("tool_round", lambda event: event["invocation"].inject_temporary("判�
 
 ### 唤醒正文与尾随分类
 
-`goal` 或 `emit("wake", content)` 是消息正文。每条持久唤醒在正文后显示事件 ID 与北京时间，包含星期和时段。直接运行的 Agent 显示时间且使用真实可查的资料，无需制造事件 ID。
+`goal` 或 `emit("wake", content)` 是消息正文。每条持久唤醒在正文后显示事件 ID 与系统当地时间，包含星期和时段。直接运行的 Agent 显示时间且使用真实可查的资料，无需制造事件 ID。
 
 `message_tail` 可选，使用[消息尾随分类](message-tail.md)的分类和字段列表。框架自动提供 `<info>` 时间；会话、发送者等资料放入 `<source>`，按同一 Agent 紧邻上一条业务消息的完整快照逐字段比较。未变化字段或整类省略；缺失直接省略、再次出现发送。事件 ID 保留在内部记录和查询中，不写入尾随正文。`wake_details` 保留为 `source.details` 单一自然语言字段，不解析文本结构。外部原始资源、观测载荷、内部定位 ID 等保存在 `metadata` 中，主智能体可通过 `wake_event_info` 查询本轮事件和已吸收消息。上下文和工具使用要求仍可通过 `temporary_context` 显式传递。
 
@@ -662,7 +662,7 @@ class Extension(Plugin):
 
 `conversation.catalog()` / `message_sources` 的每个源返回 `last_used_at`（Unix 秒，无记录时为 `null`），表示该源最近一次被选为响应源、激活主唤醒或实际投递最终内容块的时间，持久化在 `conversation.source_last_used`。旧数据从最近一次已激活主唤醒及成功投递推断；Mattermost 与 QQ 源 ID 迁移时同步映射该时间，管理端来源表显示该值。
 
-`conversation.catalog()` / `message_sources` 的每个源还返回 `available`、`reason` 和 `fallback`：`available=false` 表示源当前不可用；`fallback=true` 表示该源可作为本轮首次投递失败后的自动降级目标。降级目标设置优先级为管理端显式设置（`conversation_source_fallback`，持久化且不出现在公开配置）> 插件声明默认值 `conversation_source(..., fallback=...)` > `false`。QQ 仅 `private` 主会话源默认启用降级，Mattermost 仅 `mode="manual"` 主会话源默认启用，其余默认关闭。管理端来源表显示可用性、最近使用和降级目标开关。
+`conversation.catalog()` / `message_sources` 的每个源还返回 `available`、`reason` 和 `fallback`：`available=false` 表示源当前不可用；`fallback=true` 表示该源可作为本轮首次投递失败后的自动降级目标。只有可信来源可作为降级目标。取消信任会暂停降级资格，重新信任后恢复原偏好。切换到有效降级目标时跳过会话源变更提醒。降级目标设置优先级为管理端显式设置（`conversation_source_fallback`，持久化且不出现在公开配置）> 插件声明默认值 `conversation_source(..., fallback=...)` > `false`。QQ 仅 `private` 主会话源默认启用降级，Mattermost 仅 `mode="manual"` 主会话源默认启用，其余默认关闭。管理端来源表显示可用性、最近使用和降级目标开关。
 
 运行设置 → 主对话：
 
@@ -839,7 +839,7 @@ class Extension(Plugin):
 
 ```json
 {"settings":{"fields":[
-  {"key":"base_url","label":"服务地址","type":"string","required":true,"format":"http-url","placeholder":"例如 http://192.168.1.10:8080"},
+  {"key":"base_url","label":"服务地址","description":"填写服务的根地址","icon":"globe","type":"string","required":true,"format":"http-url","placeholder":"例如 http://192.168.1.10:8080"},
   {"key":"token","label":"Token","type":"secret","required":true,"placeholder":"粘贴访问令牌"}
 ],"connection":{"path":"/api/status","token_field":"token"}}}
 ```
@@ -848,7 +848,7 @@ class Extension(Plugin):
 
 运行时可用 `self.settings_form(fields, validate=callback, on_saved=callback)` 声明或扩展设置。先通过 `self.configure(defaults, secrets=(...))` 创建配置。自定义 `validate` 接收合并后的候选配置，可以异步执行，失败时抛出 `ValueError`。`on_saved` 按当前设置刷新插件缓存或连接，应支持重复执行。它抛出异常时，框架会尝试恢复旧设置并再次调用它，让旧设置重新生效。停用时只执行清单中可声明的验证，代码回调在启用后生效。清单字段与运行时字段按 key 合并。已有 `management()` 的 config 表单自动接入该入口，管理页面不重复显示配置标签。
 
-前后端校验字段类型、必填项、整数范围、select 选项与动态引用、长度和 pattern；HTTP 地址拒绝内嵌凭据、查询参数与片段。secret 不回传原值，留空保留已有值。保存成功更新内存配置与插件状态，不重载插件。表单字段支持 placeholder，解释文字不单独占用页面空间。
+前后端校验字段类型、必填项、整数范围、select 选项与动态引用、长度和 pattern；HTTP 地址拒绝内嵌凭据、查询参数与片段。secret 不回传原值，留空保留已有值。保存成功更新内存配置与插件状态，不重载插件。表单字段支持输入占位符 `placeholder`，另有两个可选字符串字段。 `description` 是标题下方的纯文本说明，`icon` 是控制台 UiIcon 名称（例如 `globe`、`key`、`clock`、`settings`，未知名称显示圆形）。同组图标列自动对齐，全部省略时不占空间。两者适用于清单和运行时声明，不写入配置值。
 # 主 Agent 单轮结果投递
 
 插件唤醒主 Agent 时可传入 `send_result_to_source=False`，该轮的过程和最终响应仍在网页主对话中可见，但不会自动投递到响应目标。每轮提供 `message_enable_delivery` 和 `message_disable_delivery` 临时函数，分别开启和取消本轮后续过程及最终结果的投递，不撤回已发送内容。默认值为 `True`，每轮独立；QQ 外部消息回应和网页主对话发起的唤醒默认关闭投递。
@@ -1045,3 +1045,20 @@ MCP 是框架内置客户端，通过插件页的 MCP 标签页管理，不依�
 在 `plugin.json` 的 `settings.fields` 中使用 `required: true` 和清晰的 `label`。可选的 `help` 用于向 Agent 说明该字段的获取入口、权限和填写步骤，只写公开说明，禁止包含实际密钥。未启用时框架可读取静态技能元数据，无需执行插件代码。
 
 `skill_search`、`skill_list`、`skill_read` 和 `tool_search` 可返回 `available: false`、`state`、`reason` 和 `remediation`。缺少配置时还会返回 `missing_fields`。已移除的能力依赖本机保存的目录摘要，不能加载或执行。人格可见性仍然生效。
+
+### 系统任务
+
+插件可在框架事件循环内用 `self.system_task(title)` 创建运行中的任务。任务立即持久化，返回的句柄提供 `id`、`progress(percent, message='')`、`success(message='')` 和 `error(message)`。进度为 0–100 的整数，达到 100 仍需结束任务。任务记录跟踪已有执行流程，后台协程仍由插件生命周期管理。
+
+```python
+with self.system_task('重建索引') as task:
+    task.progress(10, '读取条目')
+    entries = await self.read_entries()
+    task.progress(50, '写入索引')
+    await self.write_index(entries)
+    task.success(f'已处理 {len(entries)} 条')
+```
+
+正常退出自动成功，异常自动失败并继续向外抛出，协程取消标记为已取消。也可手动结束，首次终态生效。插件卸载或进程重启后，未完成的插件任务标记为中断，不自动重放。标题、进度、结果和异常摘要会在活动中心显示，请勿包含密钥或敏感内容。
+
+可调用 `task.warning('部分条目已跳过')` 以警告状态结束任务。需要支持侧栏重试时，通过 `self.system_task('重建索引', retry=self.rebuild)` 注册异步方法 `async def rebuild(self, task)`。用户点击重试后框架创建新任务，在插件后台调用该方法并自动处理终态。回调仅在当前插件实例存活期间有效，已读、插件卸载或服务重启后释放。只为可以安全重新执行的任务提供回调。

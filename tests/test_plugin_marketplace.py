@@ -828,7 +828,7 @@ class Extension(Plugin):
         with self.assertRaisesRegex(ValueError, '已不在'):
             await control.plugins.check_git('weather@alice')
 
-    async def test_preinstalled_reinstall_and_development_round_trip(self):
+    async def test_preinstalled_marketplace_install_and_development_round_trip(self):
         from sakubot import preinstalled
         root = Path(self.tmp.name) / 'market'
         root.mkdir()
@@ -840,10 +840,10 @@ class Extension(Plugin):
         self.enterContext(patch('sakubot.plugin_marketplace.LOCAL_MARKET', dist))
         self.enterContext(patch('sakubot.marketplace_package.LOCAL_MARKET', dist))
         self.enterContext(patch.object(preinstalled, 'PACKAGES', root / 'absent'))
-        self.runtime.marketplace = PluginMarketplace(self.runtime)
+        market = self.runtime.marketplace = PluginMarketplace(self.runtime)
         control = self.runtime.control
         self.store.kv_set('qq@sakulin2025:settings', 'kept')
-        receipt = control.submit('plugin.reinstall', {'id': 'qq@sakulin2025'})
+        receipt = await market.install('official', 'qq@sakulin2025')
         result = await control.execute(control.operations.get(receipt['operation_id']))
         self.assertFalse(result['enabled'])
         self.assertEqual(result['source']['marketplace']['package_id'], 'qq@sakulin2025')

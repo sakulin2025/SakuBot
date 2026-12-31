@@ -459,30 +459,21 @@ onMounted(async () => {
       @tested="loadSpeechStatus"
     />
     <form v-else ref="modelForm" id="model-form" class="form-stack" @submit.prevent="save">
-      <div class="form-row">
-        <div class="field">
-          <label for="model-provider">供应商</label>
+        <SFormItem for="model-provider" label="供应商">
           <SSelect id="model-provider" :model-value="draft.provider_id" required @update:model-value="selectProvider">
             <option v-for="provider in providers" :key="provider.id" :value="provider.id">
               {{ provider.name }}
             </option>
           </SSelect>
-        </div>
-        <div class="field">
-          <label for="model-name">名称</label>
+        </SFormItem>
+        <SFormItem for="model-name" label="名称">
           <SInput id="model-name" v-model="draft.name" maxlength="100" />
-        </div>
-      </div>
-      <div class="field">
-        <label for="model-id">模型 ID</label>
+        </SFormItem>
+      <SFormItem for="model-id" label="模型 ID">
         <SInput id="model-id" v-model="draft.model_id" class="mono" required maxlength="300" />
-      </div>
-      <label class="checkbox-field">
-        <SCheckbox v-model="draft.enabled" />
-        启用模型
-      </label>
-      <div class="field">
-        <label>模型能力</label>
+      </SFormItem>
+      <SFormItem label="启用模型"><SCheckbox aria-label="启用模型" v-model="draft.enabled" /></SFormItem>
+      <SFormItem label="模型能力">
         <div class="capability-options">
           <label
             v-for="cap in capabilities"
@@ -495,7 +486,7 @@ onMounted(async () => {
             <UiIcon v-if="draft.capabilities[cap.key]" name="check" :size="15" />
           </label>
         </div>
-      </div>
+      </SFormItem>
       <SpeechModelSettings
         v-if="editing && voiceCapable"
         v-model="draft.speech"
@@ -511,11 +502,8 @@ onMounted(async () => {
         @tested="loadSpeechStatus"
       />
       <div v-if="original?.capabilities.embedding && original.embedding_dimensions" class="field-state">向量维度：{{ original.embedding_dimensions }}</div>
-      <div v-if="draft.capabilities.text || !voiceCapable" class="field">
-        <label for="context-window">
-          模型上下文窗口 · Token
-          <span v-if="draft.context_window === 0" class="field-state">自动</span>
-        </label>
+      <SFormItem v-if="draft.capabilities.text || !voiceCapable" for="context-window"><template #label>模型上下文窗口 · Token
+          <span v-if="draft.context_window === 0" class="field-state">自动</span></template>
         <SInput
           id="context-window"
           v-model.number="draft.context_window"
@@ -528,7 +516,7 @@ onMounted(async () => {
           <span class="metadata-tag">元数据</span>
           <span class="mono">{{ formatWindow(original?.metadata.context_window || 0) }}</span>
         </div>
-      </div>
+      </SFormItem>
       <div class="parameters-section">
         <div class="parameters-heading">
           <label>自定义请求体参数</label>
@@ -633,10 +621,7 @@ onMounted(async () => {
     <div v-if="fetching" class="loading-state"><UiIcon name="loading" class="spinning" :size="24" /></div>
     <div v-else-if="discoveryVisible.length" class="discovery-list">
       <div class="discovery-list-heading">
-        <label class="checkbox-field">
-          <SCheckbox :checked="allSelected" @change="selectAll" />
-          全选
-        </label>
+        <label class="check-label"><SCheckbox :checked="allSelected" @change="selectAll" />全选</label>
         <span>{{ discoveryVisible.length }} 模型</span>
       </div>
       <label v-for="model in discoveryVisible" :key="model.model_id" class="discovery-item">

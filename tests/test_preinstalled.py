@@ -44,8 +44,6 @@ class PreinstalledTests(unittest.TestCase):
         self.assertNotIn('minecraft_status', self.store.kv_get(preinstalled.KEY)['ids'])
         self.assertEqual((program / '__init__.py').read_text(), '# keep')
         self.assertIn('minecraft_status', plugin_git.load_sources(self.store))
-        with self.assertRaisesRegex(ValueError, '不属于预装插件'):
-            preinstalled.reinstall_source(self.config, 'minecraft_status')
 
     def test_fresh_and_deleted(self):
         self.config.fresh_install = True

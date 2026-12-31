@@ -81,6 +81,7 @@ export interface RunningRun extends ChatPersona {
 }
 
 export interface ChatStatus {
+  timezone: string
   version: string
   enabled: boolean
   configured: boolean

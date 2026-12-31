@@ -15,14 +15,13 @@ const value = computed({ get: () => props.modelValue, set: (v) => emit('update:m
 const locked = computed(() => props.field.readonly || (props.field.immutable && props.editing))
 </script>
 <template>
-  <div
-    class="wb-field"
-    :class="{ 'wb-field-wide': field.type === 'text', 'wb-field-toggle': field.type === 'boolean' }"
+  <SFormItem
+    :for="id"
+    :label="field.label"
+    :required="field.required"
+    :description="typeof field.description === 'string' ? field.description : undefined"
+    :icon="typeof field.icon === 'string' ? field.icon.trim() : undefined"
   >
-    <label :for="id">
-      {{ field.label }}
-      <span v-if="field.required" class="wb-required">*</span>
-    </label>
     <SSwitch
       v-if="field.type === 'boolean'"
       :id="id"
@@ -80,37 +79,9 @@ const locked = computed(() => props.field.readonly || (props.field.immutable && 
         <UiIcon :name="reveal ? 'hidden' : 'eye'" :size="16" />
       </button>
     </div>
-  </div>
+  </SFormItem>
 </template>
 <style scoped>
-.wb-field {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  min-width: 0;
-}
-.wb-field > label {
-  font-size: 13px;
-  font-weight: 550;
-  color: var(--ink);
-}
-.wb-required {
-  color: var(--negative);
-  margin-left: 5px;
-}
-.wb-field-wide {
-  grid-column: 1/-1;
-}
-.wb-field-toggle {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 60px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--canvas);
-}
 .wb-input-wrap {
   position: relative;
 }

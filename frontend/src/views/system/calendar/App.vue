@@ -1,12 +1,13 @@
 <script setup lang="ts">
+import { systemZone } from '../../../timezone'
 import { useSystemPanel } from '../panel-api'
 import { ref, reactive, computed, watch, onMounted, onUnmounted, UiIcon, UiModal, formatDate } from '../panel-ui'
 import ProviderParameters from './ProviderParameters.vue'
 const panel = useSystemPanel('calendar')
 const props = defineProps<{ tab: string; openSubscriptions?: boolean }>()
 const emit = defineEmits<{ subscriptionsClosed: [] }>()
-const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
-const scheduleTime = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium' })
+const today = new Date().toLocaleDateString('sv-SE', { timeZone: systemZone.value })
+const scheduleTime = computed(() => new Intl.DateTimeFormat('sv-SE', { timeZone: systemZone.value, dateStyle: 'short', timeStyle: 'medium' }))
 const month=ref(today.slice(0,7)), selected=ref(''), selectedDay=ref('')
 const state=ref<any>({objects:[],occurrences:[],documents:[],today:''}), busy=ref(false), error=ref(''), deleting=ref<any>(null)
 const editor=ref(''), draft=reactive<any>({}), json=ref('{}'), weekdays=ref<number[]>([]), file=ref<HTMLInputElement>()
@@ -170,7 +171,7 @@ async function edit(kind:string,row?:any){
  }
  editor.value=kind;Object.keys(draft).forEach(k=>delete draft[k]);const d=row?.data||{}
  const calendar = kind === 'subscription' ? subscriptionCalendar.value : selected.value
- Object.assign(draft,{id:row?.id||'',version:row?.version||0,calendar_id:row?.calendar_id||calendar||'personal',title:d.title||'',timezone:d.timezone||'Asia/Shanghai',enabled:d.enabled??true,start:d.start||((selectedDay.value||month.value+'-01')+'T09:00'),end:d.end||((selectedDay.value||month.value+'-01')+'T10:00'),all_day:d.all_day||false,visible:d.visible!==false,description:d.description||'',category:d.category||'',freq:d.repeat?.freq||'none',interval:d.repeat?.interval||1,count:d.repeat?.count||'',until:d.repeat?.until||'',reminders:(d.reminders||[]).join(','),provider:d.provider||providers.value[0]?.id||'',refresh_seconds:d.refresh_seconds||21600,ref:row?.ref||'',namespace:row?.namespace||'notes',key:row?.key||'memo',base:d})
+ Object.assign(draft,{id:row?.id||'',version:row?.version||0,calendar_id:row?.calendar_id||calendar||'personal',title:d.title||'',timezone:d.timezone||systemZone.value,enabled:d.enabled??true,start:d.start||((selectedDay.value||month.value+'-01')+'T09:00'),end:d.end||((selectedDay.value||month.value+'-01')+'T10:00'),all_day:d.all_day||false,visible:d.visible!==false,description:d.description||'',category:d.category||'',freq:d.repeat?.freq||'none',interval:d.repeat?.interval||1,count:d.repeat?.count||'',until:d.repeat?.until||'',reminders:(d.reminders||[]).join(','),provider:d.provider||providers.value[0]?.id||'',refresh_seconds:d.refresh_seconds||21600,ref:row?.ref||'',namespace:row?.namespace||'notes',key:row?.key||'memo',base:d})
  weekdays.value=d.repeat?.weekdays||[]
  json.value=JSON.stringify(kind==='document'?row?.value??{}:kind==='state'?(d.values||{}):(d.params||{}),null,2)
  if(kind==='subscription'&&!row)defaults()
@@ -250,8 +251,8 @@ function add(){void edit(props.tab==='calendars'?'calendar':props.tab==='data'?'
  </template>
  <section v-else-if="tab === 'schedules'" class="schedule-list">
    <div v-if="filters.range === 'custom'" class="toolbar schedule-range">
-     <SFormItem label="开始时间（北京时间）" for="schedule-range-start"><SInput id="schedule-range-start" v-model="filters.start" type="datetime-local" step="1" /></SFormItem>
-     <SFormItem label="结束时间（北京时间）" for="schedule-range-end"><SInput id="schedule-range-end" v-model="filters.end" type="datetime-local" step="1" /></SFormItem>
+     <SFormItem label="开始时间（系统时区）" for="schedule-range-start"><SInput id="schedule-range-start" v-model="filters.start" type="datetime-local" step="1" /></SFormItem>
+     <SFormItem label="结束时间（系统时区）" for="schedule-range-end"><SInput id="schedule-range-end" v-model="filters.end" type="datetime-local" step="1" /></SFormItem>
    </div>
    <div class="table-scroll" :aria-busy="busy"><STable>
      <thead><tr><th>日程</th><th>开始</th><th>重复</th><th>日历</th><th>操作</th></tr></thead>
@@ -324,9 +325,9 @@ function add(){void edit(props.tab==='calendars'?'calendar':props.tab==='data'?'
  <template v-if="editor==='document'"><SFormItem label="对象"><SInput v-model="draft.ref"/></SFormItem><SFormItem label="命名空间"><SInput v-model="draft.namespace"/></SFormItem><SFormItem label="键"><SInput v-model="draft.key"/></SFormItem><SFormItem label="内容"><STextarea v-model="json" :rows="12"/></SFormItem></template>
  <template v-else><SFormItem label="名称"><SInput v-model="draft.title"/></SFormItem><SFormItem v-if="editor!=='calendar'" label="日历"><SSelect v-model="draft.calendar_id" :disabled="!!draft.id"><option v-for="row in calendars" :key="row.id" :value="row.id">{{row.data.title}}</option></SSelect></SFormItem>
  <SFormItem v-if="editor!=='subscription'" label="时区"><SInput v-model="draft.timezone"/></SFormItem>
- <template v-if="editor==='schedule'"><SFormItem label="开始"><SInput v-model="draft.start"/></SFormItem><SFormItem label="结束"><SInput v-model="draft.end"/></SFormItem><SCheckbox v-model="draft.all_day">全天</SCheckbox><SCheckbox v-model="draft.visible">前端可见</SCheckbox><SFormItem label="描述"><STextarea v-model="draft.description"/></SFormItem><SFormItem label="分类"><SInput v-model="draft.category"/></SFormItem><SFormItem label="重复"><SSelect v-model="draft.freq"><option value="none">一次</option><option value="daily">每日</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="yearly">每年</option></SSelect></SFormItem><template v-if="draft.freq!=='none'"><SFormItem label="间隔"><SInput v-model="draft.interval" type="number" min="1"/></SFormItem><div v-if="draft.freq==='weekly'" class="weekdays"><SButton v-for="(name,i) in ['一','二','三','四','五','六','日']" :key="i" :class="{chosen:weekdays.includes(i)}" @click="weekdays=weekdays.includes(i)?weekdays.filter(d=>d!==i):[...weekdays,i]">{{name}}</SButton></div><SFormItem label="次数"><SInput v-model="draft.count" type="number" min="1"/></SFormItem><SFormItem label="截止"><SInput v-model="draft.until" type="date"/></SFormItem></template><SFormItem label="提前提醒 · 分钟"><SInput v-model="draft.reminders" placeholder="5,30"/></SFormItem></template>
+ <template v-if="editor==='schedule'"><SFormItem label="开始"><SInput v-model="draft.start"/></SFormItem><SFormItem label="结束"><SInput v-model="draft.end"/></SFormItem><SFormItem label="全天"><SSwitch v-model="draft.all_day" label="全天" /></SFormItem><SFormItem label="前端可见"><SSwitch v-model="draft.visible" label="前端可见" /></SFormItem><SFormItem label="描述"><STextarea v-model="draft.description"/></SFormItem><SFormItem label="分类"><SInput v-model="draft.category"/></SFormItem><SFormItem label="重复"><SSelect v-model="draft.freq"><option value="none">一次</option><option value="daily">每日</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="yearly">每年</option></SSelect></SFormItem><template v-if="draft.freq!=='none'"><SFormItem label="间隔"><SInput v-model="draft.interval" type="number" min="1"/></SFormItem><div v-if="draft.freq==='weekly'" class="weekdays"><SButton v-for="(name,i) in ['一','二','三','四','五','六','日']" :key="i" :class="{chosen:weekdays.includes(i)}" @click="weekdays=weekdays.includes(i)?weekdays.filter(d=>d!==i):[...weekdays,i]">{{name}}</SButton></div><SFormItem label="次数"><SInput v-model="draft.count" type="number" min="1"/></SFormItem><SFormItem label="截止"><SInput v-model="draft.until" type="date"/></SFormItem></template><SFormItem label="提前提醒 · 分钟"><SInput v-model="draft.reminders" placeholder="5,30"/></SFormItem></template>
  <template v-if="editor==='subscription'"><SFormItem label="来源"><SSelect v-model="draft.provider" @change="onProvider"><option v-for="p in providers" :key="p.id" :value="p.id">{{p.name}}</option></SSelect></SFormItem><ProviderParameters :schema="provider?.parameters" v-model="parameters"/><SFormItem label="更新间隔 · 秒"><SInput v-model="draft.refresh_seconds" type="number" min="300"/></SFormItem></template>
- <SCheckbox v-if="editor!=='schedule'" v-model="draft.enabled">启用</SCheckbox></template>
+ <SFormItem v-if="editor!=='schedule'" label="启用"><SSwitch v-model="draft.enabled" label="启用" /></SFormItem></template>
  <div v-if="actionError" class="error" role="alert">{{ actionError }}</div></div>
  <template #footer><SButton :disabled="actionBusy" @click="editor = ''; actionError = ''">取消</SButton><SButton variant="primary" :loading="actionBusy" @click="save">保存</SButton></template>
  </UiModal>

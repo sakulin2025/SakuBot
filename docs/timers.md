@@ -4,7 +4,7 @@
 
 ## 时间和持久化
 
-规则为一次性once（含时区ISO8601的at）、固定间隔interval（interval_seconds，30～31536000秒）或每日daily（daily_time为HH:MM、timezone默认为Asia/Shanghai）。新建默认interval、300秒。一次只使用一种规则，非当前规则字段清空。一次性时间统一保存为UTC瞬间，页面用选择的IANA时区编辑，避免仅编辑动作就改变触发瞬间。
+规则为一次性once（含时区ISO8601的at）、固定间隔interval（interval_seconds，30～31536000秒）或每日daily（daily_time为HH:MM、timezone默认使用系统时区）。新建默认interval、300秒。一次只使用一种规则，非当前规则字段清空。一次性时间统一保存为UTC瞬间，页面用选择的IANA时区编辑，避免仅编辑动作就改变触发瞬间。
 
 每个源有独立的稳定id、配置version、next_at和completed。未绑定也可产生事件；增加绑定不会创建额外时钟。修改名称、执行器或启停保留next_at；修改时间规则重新计算next_at并清除完成状态。暂停保留调度状态，恢复时若过期，重复任务最多补一次；一次性完成后next_at=null、completed=true，编辑动作不会重放，须修改at重新安排。每日计算保留夏令时规则，跳过不存在的本地时间。
 

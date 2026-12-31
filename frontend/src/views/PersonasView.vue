@@ -204,8 +204,7 @@ async function remove() {
   <UiEmpty v-if="!items.length" />
   <UiModal :open="editing" :title="form.id ? '编辑人格' : '新增人格'" wide @close="editing = false">
     <form id="persona-form" class="form-body" @submit.prevent="save">
-      <div class="field">
-        <label>头像</label>
+      <SFormItem label="头像">
         <div class="persona-avatar-field">
           <span class="persona-avatar-preview">
             <PersonaAvatar :src="form.avatar" alt="人格头像预览" :size="28" />
@@ -227,13 +226,11 @@ async function remove() {
             <span class="persona-avatar-hint">PNG、JPG 或 WebP，自动裁剪压缩为正方形。</span>
           </div>
         </div>
-      </div>
-      <div class="field">
-        <label for="persona-name">名称</label>
+      </SFormItem>
+      <SFormItem for="persona-name" label="名称">
         <SInput id="persona-name" v-model="form.name" required maxlength="100" />
-      </div>
-      <div class="field">
-        <label for="persona-prompt">系统提示词</label>
+      </SFormItem>
+      <SFormItem for="persona-prompt" label="系统提示词">
         <STextarea
           id="persona-prompt"
           v-model="form.prompt"
@@ -243,18 +240,13 @@ async function remove() {
           spellcheck="false"
         ></STextarea>
         <span class="character-count">{{ form.prompt.length }}</span>
-      </div>
-      <div v-for="[key, label] in noticeFields" :key="key" class="field">
-        <label :for="key">{{ label }}</label>
+      </SFormItem>
+      <SFormItem v-for="[key, label] in noticeFields" :key="key" :for="key"><template #label>{{ label }}</template>
         <STextarea :id="key" v-model="form[key]" rows="2" maxlength="2000" />
-      </div>
-      <div class="field">
+      </SFormItem>
+      <SFormItem label="可见插件">
         <div class="persona-plugin-heading">
-          <label>可见插件</label>
-          <label class="check-label">
-            <SCheckbox :checked="form.visible_plugins === null" @change="toggleAll" />
-            全部插件
-          </label>
+          <label class="check-label"><SCheckbox :checked="form.visible_plugins === null" @change="toggleAll" />全部插件</label>
         </div>
         <div class="persona-plugin-list">
           <label v-for="plugin in pluginChoices" :key="plugin.id" class="persona-plugin-option">
@@ -268,7 +260,7 @@ async function remove() {
             />
           </label>
         </div>
-      </div>
+      </SFormItem>
     </form>
     <template #footer>
       <SButton class="button" @click="editing = false">取消</SButton>

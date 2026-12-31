@@ -40,6 +40,7 @@ class Arrangements:
         legacy = self.store.one('SELECT data,version FROM arrangement_settings WHERE id=1')
         if saved is None:
             data = json.loads(legacy['data']) if legacy else {}
+            data.pop('timezone', None)
             version = legacy['version'] if legacy else 1
             saved = ArrangementScheduleSettings(data=data, version=version, clock_version=version)
             self.runtime.control.configuration.save_managed(arrangement_schedule=saved)
@@ -73,7 +74,7 @@ class Arrangements:
             next_at = saved.clock_deadline
             self.store.execute('UPDATE arrangement_settings SET version=?,next_at=? WHERE id=1',
                                (saved.clock_version, next_at))
-        return {'id': row['id'], 'data': copy.deepcopy(saved.data), 'version': saved.version, 'next_at': next_at,
+        return {'id': row['id'], 'data': {**copy.deepcopy(saved.data), 'timezone': self.runtime.config.settings.timezone}, 'version': saved.version, 'next_at': next_at,
                 'last_result': json.loads(row['last_result'])}
 
     @staticmethod
@@ -85,10 +86,14 @@ class Arrangements:
         previous = self.config()
         if type(expected_version) is not int or expected_version != previous['version']:
             raise RuntimeError('安排调度配置已更新，请重新查询后编辑')
-        data = validate(patch, previous['data'], config=True)
-        if data == previous['data']:
-            return previous
         saved = self.runtime.config.settings.arrangement_schedule
+        if isinstance(patch, dict) and 'timezone' in patch:
+            if patch['timezone'] != self.runtime.config.settings.timezone:
+                raise ValueError('请在系统维护中修改全局时区')
+            patch = {k: v for k, v in patch.items() if k != 'timezone'}
+        data = validate(patch, saved.data, config=True)
+        if data == saved.data:
+            return previous
         version = saved.version + 1
         updates = {'data': data, 'version': version}
         clock_changed = data['enabled'] != saved.data['enabled'] or (
