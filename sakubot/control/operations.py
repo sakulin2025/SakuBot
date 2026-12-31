@@ -4,7 +4,7 @@ import time
 import uuid
 
 from ..store import encode
-from .tasks import RETRY_ACTIONS, SystemTasks
+from .tasks import SystemTasks
 
 
 def _redact_url(value):
@@ -42,6 +42,8 @@ class Operations(SystemTasks):
             CREATE INDEX IF NOT EXISTS system_operations_queue ON system_operations(status,created);''')
         if 'context' not in {row['name'] for row in store.rows('PRAGMA table_info(system_operations)')}:
             store.execute("ALTER TABLE system_operations ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
+        store.execute("""CREATE INDEX IF NOT EXISTS system_operations_notify
+            ON system_operations(created) WHERE json_extract(context,'$.notify')=1""")
         super().__init__(store, state)
         store.execute("UPDATE system_operations SET status='interrupted',updated=?,error='进程中断；未自动重放，先检查实际状态' WHERE status='running'", (time.time(),))
 
@@ -81,7 +83,7 @@ class Operations(SystemTasks):
         if not changed.rowcount:
             return
         if status == 'done' and self.state is not None:
-            if self.store.one('SELECT action FROM system_operations WHERE id=?', (identifier,))['action'] in RETRY_ACTIONS:
+            if self.store.one('SELECT action FROM system_operations WHERE id=?', (identifier,))['action'].startswith('plugin.'):
                 self.state.set('pluginTaskRevision', identifier)
         if status != 'failed':
             self.retries.pop(identifier, None)

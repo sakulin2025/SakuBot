@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from sakubot.marketplace_package import distribution_metadata, stage_release
-from sakubot.plugin_git import validate_package
+from sakubot.plugin_build import validate_package
 from sakubot.plugin_marketplace import default_source, parse_index_payload
 
 
@@ -25,7 +25,7 @@ async def export(root, output, names):
         item = releases[key]
         artifact = item['artifact']
         metadata = distribution_metadata(item)
-        release = {'url': artifact['url'], 'ref': item['version'], 'commit': artifact['sha256'],
+        release = {'url': artifact['url'], 'version': item['version'], 'sha256': artifact['sha256'],
                    'local_market': local, 'marketplace': metadata}
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp)

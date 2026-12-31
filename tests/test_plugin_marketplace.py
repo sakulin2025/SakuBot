@@ -19,10 +19,10 @@ from sakubot import __version__
 from sakubot.auth import require_admin
 from sakubot.config import Config
 from sakubot.console_api import register_console_api
-from sakubot.control.git_sources import describe as describe_git_source
+from sakubot.plugin_build import describe
 from sakubot.control.service import Control
 from sakubot.marketplace_api import register_marketplace_api
-from sakubot.plugin_git import load_sources, save_sources
+from sakubot.plugin_build import load_sources, save_sources
 from sakubot.plugin_marketplace import (
     CONFIG_KEY,
     FAILURE_TTL,
@@ -184,7 +184,7 @@ class FakeRegistry:
                 'state': 'enabled' if name in self.loaded_ids else 'disabled',
             }
             if name in sources:
-                row['source'] = describe_git_source(name, sources[name], runtime=self.runtime)
+                row['source'] = describe(sources[name])
             rows.append(row)
         return rows
 
@@ -429,6 +429,11 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.registry = FakeRegistry(self.runtime)
         self.runtime.control = Control(self.runtime)
         self.clock = Clock()
+
+    async def operation(self, action, name='weather@alice', **kwargs):
+        control = self.runtime.control
+        receipt = control.submit('plugin.' + action, {'id':name, **kwargs})
+        return await control.execute(control.operations.get(receipt['operation_id'], private=True))
 
     def test_url_and_mirror_helpers_enforce_token_host_isolation(self):
         gh_source = {
@@ -687,7 +692,7 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(builder, 'compile_page', side_effect=build_page))
         self.enterContext(patch('sakubot.plugin_marketplace.LOCAL_MARKET', out))
         self.enterContext(patch('sakubot.marketplace_package.LOCAL_MARKET', out))
-        self.enterContext(patch('sakubot.plugin_git.build_page', side_effect=AssertionError('unexpected local build')))
+        self.enterContext(patch('sakubot.plugin_build.build_page', side_effect=AssertionError('unexpected local build')))
         market = self.runtime.marketplace = PluginMarketplace(self.runtime)
         control = self.runtime.control
         builder.build(root, out)
@@ -700,17 +705,13 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(builder.SDK, generation=2):
             builder.build(root, out)
         self.assertTrue((await market.snapshot())['items'][0]['update_available'])
-        check = await control.plugins.check_git('weather@alice')
-        self.assertEqual(check['relation'], 'ahead')
-        self.assertFalse(check['sdk_changed'])
-        result = await control.plugins.update_git('weather@alice', check_token=check['check_token'])
+        result = await self.operation('marketplace_update')
         self.assertEqual(result['source']['marketplace']['revision'], 2)
         self.assertEqual((web / 'dist/index.html').read_text(), 'compiled-2')
         self.assertFalse((await market.snapshot())['items'][0]['update_available'])
         shutil.copy(root / 'index.json', out)
-        check = await control.plugins.check_git('weather@alice')
-        self.assertEqual(check['relation'], 'behind')
-        self.assertTrue(check['warnings'])
+        with self.assertRaises(ValueError):
+            await self.operation('marketplace_update')
 
     async def test_two_publishers_isolate_runtime_and_state(self):
         from sakubot.runtime import Runtime
@@ -808,25 +809,24 @@ class Extension(Plugin):
         self.assertTrue((self.data_root / 'plugins/weather@bob/plugin.json').is_file())
         write_plugin(package, 'weather', '1.1.0')
         index = builder.build(root, dist)
-        check = await control.plugins.check_git('weather@alice')
-        self.assertTrue(check['update_available'])
+        self.assertTrue((await market.snapshot())['items'][0]['update_available'])
         archive = next(dist.glob('alice.*1.1.0-r1.zip'))
         good = archive.read_bytes()
         archive.write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'SHA-256'):
-            await control.plugins.update_git('weather@alice', check_token=check['check_token'])
-        self.assertEqual(load_sources(self.store)['weather@alice']['ref'], '1.0.0')
+            await self.operation('marketplace_update')
+        self.assertEqual(load_sources(self.store)['weather@alice']['marketplace']['version'], '1.0.0')
         archive.write_bytes(good)
-        await control.plugins.update_git('weather@alice', check_token=check['check_token'])
-        self.assertFalse((await control.plugins.check_git('weather@alice'))['update_available'])
+        await self.operation('marketplace_update')
+        self.assertFalse((await market.snapshot())['items'][0]['update_available'])
         index['plugins'][0]['artifact']['sha256'] = 'f' * 64
         (dist / 'index.json').write_text(json.dumps(index))
         with self.assertRaisesRegex(ValueError, '摘要'):
-            await control.plugins.check_git('weather@alice')
+            await self.operation('marketplace_update')
         index['plugins'].pop(0)
         (dist / 'index.json').write_text(json.dumps(index))
         with self.assertRaisesRegex(ValueError, '已不在'):
-            await control.plugins.check_git('weather@alice')
+            await self.operation('marketplace_update')
 
     async def test_preinstalled_marketplace_install_and_development_round_trip(self):
         from sakubot import preinstalled
@@ -847,18 +847,26 @@ class Extension(Plugin):
         result = await control.execute(control.operations.get(receipt['operation_id']))
         self.assertFalse(result['enabled'])
         self.assertEqual(result['source']['marketplace']['package_id'], 'qq@sakulin2025')
-        dev = init_repo(root / 'dev')
+        dev = self.data_root / 'workspace/dev'
         write_plugin(dev, 'qq', '1.3.0')
-        commit_all(dev)
-        await control.plugins.set_dev('qq@sakulin2025', {'url': dev.as_uri(), 'ref': 'main'})
-        for mode in ['dev', 'official']:
-            target = {'mode': mode}
-            check = await control.plugins.check_git('qq@sakulin2025', target)
-            result = await control.plugins.update_git('qq@sakulin2025', target=target, check_token=check['check_token'], confirm=True)
-            self.assertEqual(result['source']['active'], 'dev' if mode == 'dev' else 'marketplace')
-            self.assertEqual(result['source']['dev']['url'], dev.as_uri())
+        name = 'qq@sakulin2025'
+        await self.operation('dev_enable', name)
+        await self.operation('dev_bind', name, path=str(dev))
+        manifest = self.data_root / 'plugins' / name / 'plugin.json'
+        self.assertEqual(json.loads(manifest.read_text())['version'], '1.2.0')
+        await self.operation('dev_apply', name)
+        self.assertEqual(json.loads(manifest.read_text())['version'], '1.3.0')
+        for args in ({}, {'confirm':True}, {'confirm':False,'clear_data':False}):
+            with self.assertRaises(ValueError):
+                await self.operation('dev_exit', name, **args)
+        with patch('sakubot.control.development.stage_release', side_effect=ValueError('offline')):
+            with self.assertRaisesRegex(ValueError,'offline'):
+                await self.operation('dev_exit', name, confirm=True, clear_data=True)
+        self.assertEqual(json.loads(manifest.read_text())['version'], '1.3.0')
+        await self.operation('dev_exit', name, confirm=True, clear_data=False)
+        self.assertEqual(json.loads(manifest.read_text())['version'], '1.2.0')
         self.assertEqual(self.store.kv_get('qq@sakulin2025:settings'), 'kept')
-        self.assertEqual(load_sources(self.store)['qq@sakulin2025']['ref'], '1.2.0')
+        self.assertEqual(load_sources(self.store)['qq@sakulin2025']['marketplace']['version'], '1.2.0')
 
     async def test_legacy_preinstalled_migration_without_bundles(self):
         from sakubot import preinstalled
@@ -874,8 +882,8 @@ class Extension(Plugin):
         sources = load_sources(self.store)
         self.assertEqual(sources['qq@sakulin2025']['marketplace']['package_id'], 'qq@sakulin2025')
         self.assertEqual(sources['qq@sakulin2025']['program_hash'], 'keep')
-        self.assertEqual(sources['mattermost@sakulin2025']['active'], 'dev')
-        self.assertEqual(sources['mattermost@sakulin2025']['ref'], 'feature')
+        self.assertEqual(sources['mattermost@sakulin2025']['development'], True)
+        self.assertNotIn('ref', sources['mattermost@sakulin2025'])
         preinstalled.bootstrap(self.config, self.store)
         self.assertEqual(sources, load_sources(self.store))
 
@@ -936,16 +944,57 @@ class Extension(Plugin):
             self.assertEqual(op['payload']['sha256'], sha)
             self.assertTrue(op['payload']['use_mirror'])
 
-            # Unbind marketplace endpoint requires confirm=True
-            unbind_ok = await client.post(
-                '/api/plugins/api_demo/git-unbind-marketplace',
-                headers=headers,
-                json={'confirm': True},
-            )
-            self.assertEqual(unbind_ok.status_code, 200)
-            unbind_op = self.runtime.control.operations.get(unbind_ok.json()['operation_id'], private=True)
-            self.assertEqual(unbind_op['action'], 'plugin.git_unbind_marketplace')
-            self.assertEqual(unbind_op['payload'], {'id': 'api_demo', 'confirm': True})
+            resp = await client.post('/api/plugins/api_demo/development/dev_enable', headers=headers, json={})
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(self.runtime.control.operations.get(resp.json()['operation_id'])['action'], 'plugin.dev_enable')
+
+    async def test_conversion_and_activation_rollback(self):
+        from sakubot.control.development import candidates
+        root = Path(self.tmp.name) / 'market'
+        root.mkdir()
+        shutil.copy(TEMPLATE_ROOT / 'registry.json', root)
+        for name in ('weather','cloud','sun'):
+            write_plugin(root / 'plugins/alice' / name, name)
+            write_plugin(self.data_root / 'plugins' / name, name, '2.0.0')
+        dist = root / 'dist'
+        builder.build(root, dist)
+        self.enterContext(patch('sakubot.plugin_marketplace.LOCAL_MARKET', dist))
+        self.enterContext(patch('sakubot.marketplace_package.LOCAL_MARKET', dist))
+        self.runtime.marketplace = PluginMarketplace(self.runtime)
+        self.assertEqual((await candidates(self.runtime, 'weather'))[0]['package_id'], 'weather@alice')
+        for name, opt in [('weather',False), ('cloud',True), ('sun',None)]:
+            target = name+'@alice'
+            args = dict(source_id='official', package_id=target)
+            if opt is None:
+                await self.operation('dev_enable',name)
+                src = self.data_root / 'workspace/sun'
+                write_plugin(src,name)
+                await self.operation('dev_bind',name,path=str(src))
+            else:
+                args['enter_development'] = opt
+            self.runtime.registry.loaded_ids.add(name)
+            self.config.settings.plugins = [name]
+            self.store.kv_set(name+':k', 'saved')
+            data = self.data_root / 'plugin_data' / name
+            data.mkdir()
+            (data/'config.json').write_text('{}')
+            self.store.kv_set('personas',{'one':{'visible_plugins':[name]}})
+            with patch.object(self.runtime.registry, 'enable', side_effect=[ValueError('bad load'),None]):
+                with self.assertRaisesRegex(ValueError, 'bad load'):
+                    await self.operation('convert_marketplace',name,**args)
+            self.assertTrue((data/'config.json').exists())
+            self.assertEqual(self.store.kv_get('personas')['one']['visible_plugins'],[name])
+            self.assertEqual(self.store.kv_get(name+':k'),'saved')
+            self.assertEqual(self.config.settings.plugins,[name])
+            self.runtime.registry.loaded_ids.add(name)
+            result = await self.operation('convert_marketplace',name,**args)
+            self.assertEqual(self.store.kv_get(target+':k'),'saved')
+            self.assertEqual(self.config.settings.plugins,[target])
+            self.assertEqual(bool(result['source'].get('development')), opt is not False)
+            manifest = self.data_root / 'plugins' / target / 'plugin.json'
+            self.assertEqual(json.loads(manifest.read_text())['version'], '2.0.0' if opt is None else '1.0.0')
+            if opt is None:
+                self.assertEqual(result['source']['path'],str(src))
 
 
 if __name__ == '__main__':

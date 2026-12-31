@@ -90,3 +90,35 @@ class ToolRoundLimitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, '部分完成')
         self.runtime.registry.call.assert_awaited_once()
         self.assertNotIn('tool_calls', self.messages[-1])
+
+    async def test_correlated_wakes_wait_for_complete_tool_batch(self):
+        runtime = self.runtime
+        runtime.config.settings.max_steps = 3
+        runtime.registry.runtime = runtime
+        runtime.recall_for_wake = AsyncMock()
+        self.inv.instance = runtime.agents.get('main')
+        await runtime.emit('wake','workspace','original',merge='correlated',group='origin',insertion='boundary')
+        first = runtime.store.claim()
+        self.inv.metadata.update(wake_events=[first],_main_event_id=first['id'])
+        runtime.current_run = {'id':self.inv.run_id}
+        during = []
+
+        async def tool(name, arguments, invocation, **kwargs):
+            await runtime.emit('wake','workspace','receipt-' + invocation.call_id,
+                               merge='correlated',group='origin',insertion='boundary')
+            during.append(len(invocation.metadata['wake_events']))
+            return {'ok':True}
+
+        runtime.registry.call.side_effect = tool
+        self.responses = [self.batch('a','b'), {'content':'完成'}]
+        await runtime.agent_loop(self.messages,self.inv)
+        self.assertEqual(during,[1,1])
+        self.assertEqual(len(self.inv.metadata['wake_events']),3)
+        self.assertEqual(len(self.requests),2)
+        rows = self.requests[-1]['messages']
+        tools = [i for i,row in enumerate(rows) if row['role']=='tool']
+        self.assertEqual(len(tools),2)
+        self.assertEqual(tools[1],tools[0]+1)
+        for key in ('receipt-a','receipt-b'):
+            self.assertNotIn(key,str(rows[:tools[-1]+1]))
+            self.assertEqual(str(rows[tools[-1]+1:]).count(key),1)

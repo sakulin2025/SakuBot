@@ -255,13 +255,6 @@ export interface Delivery {
   at: number
 }
 
-export type GitMode = 'custom' | 'official' | 'dev' | 'marketplace'
-export interface GitLocation {
-  url: string
-  ref: string
-  ref_kind: string
-  subdir: string
-}
 export interface MarketplaceWeb {
   build: 'sdk' | 'prebuilt' | 'none'
   sdk_version?: string
@@ -280,22 +273,14 @@ export interface PluginMarketplaceBinding {
   package_id: string
 }
 export interface PluginSource {
-  active: GitMode
-  official?: GitLocation | null
-  dev?: GitLocation | null
+  development?: boolean
   marketplace?: PluginMarketplaceBinding | null
-  type: 'git'
-  url: string
-  ref: string
-  ref_kind: 'branch' | 'tag' | 'commit' | string
-  subdir: string
-  commit: string
-  installed_at: number
-  updated_at: number
-  page?: {
-    mode: 'source' | 'prebuilt' | 'none' | string
-    sdk_version?: string
-  }
+  path?: string
+  changed?: boolean
+  unavailable?: boolean
+  fingerprint?: string
+  applied_at?: number
+  page?: { mode: string; sdk_version?: string }
 }
 export interface PluginInfo {
   preinstalled?: boolean
@@ -314,31 +299,6 @@ export interface PluginInfo {
   icon_url?: string
   version?: string
   source?: PluginSource
-}
-export interface PluginGitCheck {
-  target: GitLocation & { mode: GitMode }
-  check_token: string
-  relation: 'ahead' | 'same' | 'behind' | 'diverged' | 'unrelated' | 'unknown'
-  ahead: number | null
-  behind: number | null
-  warnings: string[]
-  name: string
-  source: PluginSource
-  url: string
-  ref: string
-  ref_kind: string
-  subdir: string
-  commit: string
-  remote_commit: string
-  update_available: boolean
-  sdk_changed: boolean
-  page_rebuild_required: boolean
-  page_mode: string
-  sdk_version: string
-  current_sdk_version: string
-  local_modified: boolean
-  checked_at: number
-  marketplace?: PluginMarketplaceBinding | null
 }
 export interface MarketplaceCategory {
   id: string

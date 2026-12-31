@@ -5,13 +5,19 @@ import json
 import re
 
 from .components import PACKAGE_ID
-from .plugin_git import SOURCES_KEY, git_identity, load_sources
+from .plugin_build import SOURCES_KEY, load_sources
 from .store import encode
 
 
-def _scripts(root, db, ref, owners, states):
+def _scripts(root, db, ref, owners, states, undo):
     from .automation.repository import atomic
     from .automation.bindings import version
+
+    def write(path, value):
+        previous = path.read_text() if path.exists() else None
+        undo.append(lambda: atomic(path, previous) if previous is not None else path.unlink(missing_ok=True))
+        atomic(path, value)
+
     for key, raw in db.execute('SELECT id,data FROM automation_bindings').fetchall():
         row = json.loads(raw)
         source = ref(row['source'])
@@ -50,27 +56,30 @@ def _scripts(root, db, ref, owners, states):
         ast.parse(code)
         digest = hashlib.sha256((code + encode(changed)).encode()).hexdigest()[:32]
         changed['version'] = digest
-        atomic(folder / 'revisions' / (digest + '.py'), code)
-        atomic(folder / 'revisions' / (digest + '.json'), encode(changed))
-        atomic(folder / 'main.py', code)
-        atomic(folder / 'script.json', encode(changed))
+        write(folder / 'revisions' / (digest + '.py'), code)
+        write(folder / 'revisions' / (digest + '.json'), encode(changed))
+        write(folder / 'main.py', code)
+        write(folder / 'script.json', encode(changed))
         db.execute('UPDATE automation_scripts SET data=? WHERE id=?', (encode(changed), key))
 
 
-def migrate(config, store):
-    sources = load_sources(store)
+def migrate(config, store, sources=None, *, conversion=None, undo=None):
+    if sources is None:
+        sources = load_sources(store)
+    if undo is None:
+        undo = []
     owners = {}
     for name, record in list(sources.items()):
-        if '@' in name or not isinstance(record, dict):
+        if not isinstance(record, dict) or (name != conversion if conversion else '@' in name):
             continue
         binding = record.get('marketplace') or {}
         package = binding.get('package_id', '')
-        if not binding and record.get('active') != 'dev':
-            package = git_identity(name, record.get('url') or '')
         if '/' in package:
             publisher, _, short = package.partition('/')
             package = short + '@' + publisher
-        if not re.fullmatch(PACKAGE_ID, package) or package.partition('@')[0] != name:
+        if not re.fullmatch(PACKAGE_ID, package) or package.partition('@')[0] != name.partition('@')[0]:
+            continue
+        if package == name:
             continue
         if package in sources:
             raise ValueError('已有同名插件来源：' + package)
@@ -115,12 +124,28 @@ def migrate(config, store):
             raise ValueError('插件目录迁移冲突：' + dst.name)
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     def put(key, value):
-        db.execute('INSERT OR REPLACE INTO kv(key,value) VALUES (?,?)', (key, encode(value)))
+        db.execute('INSERT INTO kv(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, encode(value)))
 
     with db:
         put(SOURCES_KEY, sources)
         hooks = store.kv_get('plugins:legacy-hooks', {})
-        put('plugins:legacy-hooks', {**hooks, **owners})
+        put('plugins:legacy-hooks', {**{k: owners.get(v,v) for k,v in hooks.items()}, **owners})
+        for key, raw in db.execute("SELECT key,value FROM kv WHERE key LIKE 'tool-group-leases:%'").fetchall():
+            leases = json.loads(raw)
+            for old, new in owners.items():
+                if 'plugin:' + old in leases:
+                    if 'plugin:' + new in leases:
+                        raise ValueError('目标插件工具授权冲突')
+                    leases['plugin:' + new] = {**leases.pop('plugin:' + old), 'id': new}
+                    put(key, leases)
+        history = store.kv_get('discovery:history', {})
+        for old, new in owners.items():
+            if old in history:
+                item = history.pop(old)
+                item['skills'] = {ref(k): {**v, 'id': ref(k), 'plugin_id': new}
+                                  for k,v in item.get('skills', {}).items()}
+                history[new] = item
+                put('discovery:history', history)
         state = store.kv_get('preinstalled:state')
         if state:
             for field in ('ids', 'repository_ids'):
@@ -138,7 +163,7 @@ def migrate(config, store):
             value = store.kv_get(key)
             if value:
                 put(key, ref(value))
-        for key in ('conversation.source_trust', 'conversation.source_last_used', 'control:plugin_inventory'):
+        for key in ('conversation.source_trust', 'conversation.source_last_used', 'conversation.source_fallback', 'control:plugin_inventory'):
             value = store.kv_get(key)
             if value:
                 put(key, mapped(value, (lambda k: owners.get(k, k)) if key.startswith('control:') else ref))
@@ -165,7 +190,7 @@ def migrate(config, store):
             for state in states:
                 if ref(state) != state:
                     db.execute("UPDATE system_state_outbox SET data=json_set(data,'$.id',id) WHERE id=?", (ref(state),))
-        for table in ('arrangement_settings', 'arrangements'):
+        for table in ('arrangement_settings', 'arrangements', 'timer_sources'):
             if table in tables:
                 for key, raw in db.execute(f'SELECT id,data FROM {table}').fetchall():
                     row = json.loads(raw)
@@ -182,7 +207,7 @@ def migrate(config, store):
                 if row != json.loads(raw):
                     db.execute('UPDATE api_endpoints SET data=? WHERE id=?', (encode(row), key))
         if 'automation_scripts' in tables:
-            _scripts(root, db, ref, owners, states)
+            _scripts(root, db, ref, owners, states, undo)
         if hasattr(config, 'settings'):
             settings = config.settings.model_copy(deep=True)
             settings.plugins = [owners.get(v, v) for v in settings.plugins]
@@ -195,3 +220,65 @@ def migrate(config, store):
         for src, dst in moves:
             if src.exists():
                 src.rename(dst)
+                undo.append(lambda src=src, dst=dst: dst.rename(src))
+
+
+def refresh_endpoints(runtime):
+    if hasattr(runtime, 'apis'):
+        catalog = runtime.apis.catalog
+        catalog.manual = {row['id']:json.loads(row['data']) for row in runtime.store.rows('SELECT * FROM api_endpoints')}
+        catalog.reindex()
+
+
+def convert(runtime, sources, name, rollback):
+    """Record only rows touched by synchronous migration, never restore a whole live DB."""
+    config, db = runtime.config, runtime.store.db
+    previous = config.settings
+    undo = []
+    tables = {'kv', 'system_states', 'system_state_history', 'system_state_outbox',
+              'api_requests', 'skill_vectors', 'deliveries', 'arrangement_settings',
+              'arrangements', 'timer_sources', 'api_endpoints', 'automation_scripts', 'automation_bindings'}
+    tables.intersection_update(row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+    changes = []
+
+    def remember(table, rowid, *values):
+        changes.append((table, rowid, values))
+
+    def restore():
+        with db:
+            for table, rowid, values in reversed(changes):
+                if values:
+                    placeholders = ','.join('?' for _ in values)
+                    db.execute(f'INSERT OR REPLACE INTO {table}(rowid,{columns[table]}) VALUES (?,{placeholders})',
+                               (rowid, *values))
+                else:
+                    db.execute('DELETE FROM kv WHERE rowid=?', (rowid,))
+        config.save(previous, require_ready=False)
+        runtime.model.settings = previous
+        refresh_endpoints(runtime)
+
+    columns = {}
+    db.create_function('record_migration', -1, remember)
+    try:
+        for table in tables:
+            fields = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
+            columns[table] = ','.join(f'"{f}"' for f in fields)
+            values = ','.join(f'old."{f}"' for f in fields)
+            db.execute(f"""CREATE TEMP TRIGGER journal_{table} BEFORE UPDATE ON {table}
+                           BEGIN SELECT record_migration('{table}',old.rowid,{values}); END""")
+        db.execute("""CREATE TEMP TRIGGER journal_insert AFTER INSERT ON kv
+                      BEGIN SELECT record_migration('kv',new.rowid); END""")
+        try:
+            migrate(config, runtime.store, sources, conversion=name, undo=undo)
+        except BaseException:
+            config.save(previous, require_ready=False)
+            raise
+        rollback.callback(restore)
+        runtime.model.settings = config.settings
+        refresh_endpoints(runtime)
+    finally:
+        for fn in undo:
+            rollback.callback(fn)
+        for table in tables | {'insert'}:
+            db.execute(f'DROP TRIGGER IF EXISTS temp.journal_{table}')
+        db.create_function('record_migration', -1, None)

@@ -103,7 +103,12 @@ class Runtime:
         self.metrics.seed()
         try:
             from . import plugin_dependencies, preinstalled
+            from .control.development import recover_exit
+            from .plugin_migration import refresh_endpoints
+            recover_exit(self.config.root, self.store)
             preinstalled.bootstrap(self.config, self.store)
+            self.model.settings = self.config.settings
+            refresh_endpoints(self)
             await plugin_dependencies.restore(self.config.root, self.store, preinstalled.bundle_ids())
             self.registry.tool_sources[self.mcp.id] = "MCP"
             await self.registry.load(self)
@@ -241,7 +246,7 @@ class Runtime:
         return target
 
     async def emit(self, kind, source, content, *, actor="", label="", target="", meta=None,
-                   uid=None, priority=20, expires=0, include_context=False, temporary_context="", send_result_to_source=True, insertion='queue', wake_details=None, message_tail=None):
+                   uid=None, priority=20, expires=0, include_context=False, temporary_context="", send_result_to_source=True, insertion='queue', merge=None, group='', wake_details=None, message_tail=None):
         if kind not in ("context", "wake", "notify"):
             raise ValueError("事件类型仅支持 context / wake / notify")
         if not isinstance(content, str) or len(content) > 200000:
@@ -250,7 +255,7 @@ class Runtime:
         self.validate_target(target)
         if not isinstance(send_result_to_source, bool) or (kind == 'context' and not send_result_to_source):
             raise ValueError('结果投递设置仅支持 wake / notify 布尔值')
-        if insertion not in ('queue', 'next_boundary', 'same_source_boundary') or (kind != 'wake' and insertion != 'queue'):
+        if (kind != 'wake' or target != 'main') and (insertion != 'queue' or merge is not None or group):
             raise ValueError('唤醒插入模式无效')
         if wake_details is not None and kind != 'wake':
             raise ValueError('附加资料仅用于 wake')
@@ -290,10 +295,11 @@ class Runtime:
             meta = {**(meta or {}), 'temporary_context': temporary_context}
         if kind == 'wake':
             meta = {**(meta or {}), 'send_result_to_source': send_result_to_source}
-            for key in ('source_risk_warning', 'source_change_notice', 'insertion_run_id', 'absorbed_run_id', 'absorbed_at', 'insertion_mode', 'wake_submitted', 'wake_request_id', 'wake_run_id'):
+            for key in ('source_risk_warning', 'source_change_notice', 'wake_merge', 'wake_group', 'insertion_run_id', 'absorbed_run_id', 'absorbed_at', 'insertion_mode', 'wake_submitted', 'wake_request_id', 'wake_run_id'):
                 meta.pop(key, None)
-            from .wake_routing import insertion_metadata
-            meta.update(insertion_metadata(self, source, target, meta, insertion))
+            if target == 'main':
+                from .wake_scheduler import admission
+                meta.update(admission(insertion, merge, group))
         row = self.store.event(kind, source, content, actor=actor, label=label, target=target,
             meta=meta, uid=uid, priority=priority, expires=expires)
         if kind == 'wake' and target == 'main':
@@ -467,23 +473,19 @@ class Runtime:
         summary = [working_summary(memo["text"])] if memo["text"] else []
         active = self.wake_messages(event)
         inv.metadata['_wake_unprepared'] = [event]
-        return [header_message(inv.metadata["_prompt_header"]),
-            *summary, *candidates, *pending, *active]
+        messages = [header_message(inv.metadata["_prompt_header"]), *summary, *candidates, *pending, *active]
+        self.absorb_wakes(messages, inv, startup=True)
+        return messages
 
-    def absorb_wakes(self, messages, inv):
+    def absorb_wakes(self, messages, inv, *, startup=False):
         # Leave fresh work queued while the current run can only produce a final answer.
         if inv.metadata.get('_remaining_tool_rounds') == 0:
             return 0
         if inv.agent_id == 'main':
-            from .wake_routing import absorbable_wakes, activate
-            rows = absorbable_wakes(self, inv)
-            absorbed = 0
+            from .wake_routing import activate
+            from .wake_scheduler import claim_batch
+            rows = claim_batch(self, inv, startup=startup)
             for row in rows:
-                changed = self.store.execute("UPDATE events SET status='running',meta=json_set(meta,'$.absorbed_run_id',?,'$.wake_run_id',?,'$.absorbed_at',?) WHERE id=? AND status='pending'", (inv.run_id, inv.run_id, time.time(), row['id'])).rowcount
-                if not changed:
-                    continue
-                inv.metadata.setdefault('absorbed_events', []).append(row['id'])
-                row = self.store.one('SELECT * FROM events WHERE id=?', (row['id'],))
                 inv.metadata.setdefault('wake_events', []).append(copy.deepcopy(row))
                 row = activate(self, row, inv)
                 inv.metadata['wake_events'][-1] = copy.deepcopy(row)
@@ -491,8 +493,7 @@ class Runtime:
                 inv.metadata.setdefault('_wake_unprepared', []).append(row)
                 self.chat.event(row)
                 self.store.log('info', row['source'], 'event.absorbed', run_id=inv.run_id, data={'event_id': row['id']})
-                absorbed += 1
-            return absorbed
+            return len(rows)
         rows = self.store.rows("SELECT * FROM agent_wake_insertions WHERE agent_id=? AND run_id=? AND status='pending' ORDER BY created,id LIMIT 100", (inv.agent_id, inv.run_id))
         for row in rows:
             if not self.store.execute("UPDATE agent_wake_insertions SET status='running' WHERE id=? AND status='pending'", (row['id'],)).rowcount:
@@ -802,6 +803,7 @@ class Runtime:
             started_at = self.current_run['started']
             status, error = 'failed', ''
             self.main_activity.begin(run_id, started_at)
+            self._active_wake = event
             self.conversation.endpoint.bind(run_id, event_meta)
             try:
                 await inv.instance.dispatch("started", {"run_id": run_id, "started_at": started_at, "invocation": inv})
@@ -846,7 +848,7 @@ class Runtime:
                     # Messages absorbed but not submitted are still independent
                     # work. The primary wake was attempted and gets its own error.
                     if row and event_id != event['id'] and not metadata.get('wake_submitted'):
-                        self.store.execute("UPDATE events SET status='pending',error='',meta=json_remove(meta,'$.absorbed_run_id') WHERE id=? AND status='running'", (event_id,))
+                        self.store.execute("UPDATE events SET status='pending',error='',meta=json_remove(meta,'$.absorbed_run_id','$.absorbed_at','$.wake_run_id') WHERE id=? AND status='running'", (event_id,))
                     else:
                         self.store.execute("UPDATE events SET status=?,error=? WHERE id=? AND status='running'", ('interrupted' if interrupted else 'failed', error, event_id))
                     self.chat.event(self.store.one('SELECT * FROM events WHERE id=?', (event_id,)))
@@ -863,6 +865,7 @@ class Runtime:
                 self.store.execute('UPDATE runs SET finished=? WHERE id=?', (finished_at, run_id))
                 from .wake_routing import restore_temporary
                 restore_temporary(self, inv)
+                self._active_wake = None
                 self.current_run = None
                 self.main_activity.finish(run_id, status, finished_at)
                 await self.conversation.endpoint.finish(run_id, status, [event['id'], *inv.metadata.get('absorbed_events', [])])

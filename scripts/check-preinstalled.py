@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from sakubot import __version__, plugin_dependencies, plugin_git, preinstalled
+from sakubot import __version__, plugin_dependencies, plugin_build, preinstalled
 from sakubot.config import Config
 from sakubot.plugin_packages import check_requirements
 from sakubot.store import Store
@@ -19,7 +19,7 @@ def verify(version):
     expected = {preinstalled.package_id(name) for name in preinstalled.IDS}
     bundles = preinstalled.repository_manifest()
     preinstalled.bootstrap(config, store)
-    sources = plugin_git.load_sources(store)
+    sources = plugin_build.load_sources(store)
     if set(bundles) != expected or set(sources) != expected or expected.intersection(config.settings.plugins):
         raise RuntimeError('Unexpected preinstalled plugins or enablement')
     asyncio.run(plugin_dependencies.restore(config.root, store, expected))
@@ -28,7 +28,7 @@ def verify(version):
     for name in sorted(expected):
         package = config.root / 'plugins' / name
         record, bundle = sources[name], bundles[name]
-        if (record['commit'] != bundle['sha256'] or record['marketplace']['package_id'] != name
+        if (record['sha256'] != bundle['sha256'] or record['marketplace']['package_id'] != name
                 or record['marketplace']['revision'] != bundle['revision']
                 or not preinstalled.matches_bundle(package, preinstalled.PACKAGES / name)):
             raise RuntimeError(f'Incorrect installation: {name}')

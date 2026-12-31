@@ -185,7 +185,7 @@ def swap(current, stage, previous, replaced):
 
 
 @asynccontextmanager
-async def change(root, name='', replacement=None, *, online=True, before_swap=None, only=None):
+async def change(root, name='', replacement=None, *, online=True, before_swap=None, only=None, validate_only=False):
     """Caller holds the control lock. Revert the prefix before reloading an old plugin."""
     specs = collect(root / 'plugins', name, replacement, only=only)
     legacy = root / 'plugin_dependencies'
@@ -222,6 +222,9 @@ async def change(root, name='', replacement=None, *, online=True, before_swap=No
                 await job
                 raise
             (stage / 'signature').write_text(signature)
+        if validate_only:
+            yield
+            return
         replaced = await asyncio.to_thread(replaced_modules, current, stage)
         if before_swap:
             await before_swap()

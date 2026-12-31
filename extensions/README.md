@@ -22,7 +22,7 @@
 
 ## 预装仓库
 
-预装插件独立维护在主仓库同级的 `sakubot-plugins/sbp-<插件 ID>`。每个目录都是独立 Git 仓库。构建镜像时使用 GitHub 的 main 分支，开发机未推送的改动不会进入镜像。下方本地批量构建命令只覆盖本目录保留的扩展。
+预装插件独立维护在主仓库同级的 `sakubot-plugins/sbp-<插件 ID>`。每个目录都是独立 Git 仓库。发行镜像使用市场发行包，开发机未推送的改动不会进入镜像。下方本地批量构建命令只覆盖本目录保留的扩展。
 
 - [qq](https://github.com/sakulin2025/sbp-qq)
 - [mattermost](https://github.com/sakulin2025/sbp-mattermost)
@@ -33,7 +33,7 @@
 - [ha_control](https://github.com/sakulin2025/sbp-ha_control)
 - [mimo_audio](https://github.com/sakulin2025/sbp-mimo_audio)
 
-[Minecraft 服务器状态](https://github.com/sakulin2025/sbp-minecraft_status) 可通过 Git 单独安装，已有安装与数据保留。
+[Minecraft 服务器状态](https://github.com/sakulin2025/sbp-minecraft_status) 可通过 ZIP 单独导入，已有安装与数据保留。
 
 ## 发布
 

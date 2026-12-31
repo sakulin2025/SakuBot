@@ -5,7 +5,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import plugin_git
+from . import plugin_build
 from .plugin_packages import add_tree, import_package, program_path, tree_version
 
 FORMER_BUILTINS = ('qq', 'mattermost')
@@ -38,7 +38,7 @@ def market_binding(name, version=''):
 
 
 def migrate_sources(config, store):
-    sources = plugin_git.load_sources(store)
+    sources = plugin_build.load_sources(store)
     ids = set((store.kv_get(KEY) or {}).get('ids', []))
     changed = False
     for name, record in sources.items():
@@ -70,18 +70,7 @@ def migrate_sources(config, store):
                                  'source_id': old.get('source_id', 'official')}
         changed = True
     if changed:
-        plugin_git.save_sources(store, sources)
-
-
-def git_source(record):
-    if not isinstance(record, dict):
-        return None
-    try:
-        return (plugin_git.validate_url(record.get('url')),
-                plugin_git.validate_ref(record.get('ref')),
-                plugin_git.validate_subdir(record.get('subdir')))
-    except ValueError:
-        return None
+        plugin_build.save_sources(store, sources)
 
 
 def occupied(config, name):
@@ -93,7 +82,7 @@ def matches_bundle(program, directory):
     # The old importer reformatted plugin.json. Repository ignore rules and
     # SDK-generated assets do not identify the plugin source revision.
     def files(root):
-        return {path for path in plugin_git.scan_tree(root)
+        return {path for path in plugin_build.scan_tree(root)
                 if path.parts[:2] != ('web', 'dist') and path.name != '.gitignore'}
     paths = files(directory)
     if not program.is_dir() or files(program) != paths:
@@ -112,12 +101,12 @@ def bind_repositories(config, store, names):
     bundles = repository_manifest()
     if not bundles:
         return False
-    sources = plugin_git.load_sources(store)
-    sdk = plugin_git.sdk_version()
+    sources = plugin_build.load_sources(store)
+    sdk = plugin_build.sdk_version()
     for name in names:
         bundle_record = bundles.get(name, {})
         market = bundle_record.get('package_id') == package_id(name)
-        if name in sources or not (market or git_source(bundle_record) and bundle_record.get('commit')):
+        if name in sources or not market:
             continue
         try:
             program = program_path(config.root, name)
@@ -137,16 +126,15 @@ def bind_repositories(config, store, names):
             binding = market_binding(name, release)
             if matched:
                 binding.update(revision=record['revision'], web=record['web'])
-            record = {'url': '', 'ref': release, 'ref_kind': 'release', 'subdir': '',
-                      'commit': record['sha256'], 'marketplace': binding}
+            record = {'marketplace': binding, 'sha256': record['sha256'] if matched else ''}
         now = time.time()
         sources[name] = {
-            **record, 'commit': record['commit'] if matched else '',
+            **record,
             'program_hash': version if matched else '', 'installed_at': now, 'updated_at': now,
             'page': {'mode': mode, 'sdk_version': sdk if mode == 'source' and matched else '',
-                     'source_hash': plugin_git.hash_web(web, mode)},
+                     'source_hash': plugin_build.hash_web(web, mode)},
         }
-    plugin_git.save_sources(store, sources)
+    plugin_build.save_sources(store, sources)
     return True
 
 
@@ -154,6 +142,7 @@ def bootstrap(config, store):
     from .plugin_migration import migrate
     migrate_sources(config, store)
     migrate(config, store)
+    plugin_build.migrate_records(store)
     if not PACKAGES.is_dir():
         return
     state = store.kv_get(KEY)

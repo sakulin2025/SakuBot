@@ -69,11 +69,10 @@ class Chat:
     def row(self, row, profiles=None, avatars=None):
         metadata = json.loads(row['meta'])
         role = 'assistant' if metadata.get('role') == 'assistant' else 'user' if metadata.get('role') == 'user' or row['source'] == 'web-chat' else 'event'
-        insertion = metadata.get('insertion_mode') == 'next_boundary' or 'insertion_run_id' in metadata
-        if metadata.get('insertion_mode') == 'same_source_boundary':
-            from .wake_routing import identity
-            active = self.runtime.current_run or {}
-            insertion = metadata.get('insertion_run_id') == active.get('id') and identity(row) == active.get('wake_source')
+        insertion = False
+        if row['kind'] == 'wake' and row['status'] == 'pending':
+            from .wake_scheduler import waiting
+            insertion = waiting(self.runtime, row, metadata)
         stage = ('submitted' if metadata.get('wake_submitted') else 'merged') if row['status'] == 'running' else ('waiting' if insertion else 'queued') if row['status'] == 'pending' else row['status']
         result = {key: row[key] for key in ('id', 'uid', 'at', 'source', 'actor', 'label', 'target', 'text', 'status', 'kind')} | {'role': role, 'meta': metadata, 'wake_stage': stage if row['kind'] == 'wake' else ''}
         client_id = metadata.get('client_id')

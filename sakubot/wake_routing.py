@@ -1,6 +1,5 @@
-"""Main-wake source identity, contiguous insertion and source-change notices."""
+"""Main-wake source identity, batch selection and source-change notices."""
 import json
-import time
 
 from .context_rows import context_row
 from .conversation import is_builtin_web_source
@@ -31,67 +30,9 @@ def resume_source(event, data):
     return None
 
 
-def insertion_metadata(runtime, source, target, data, insertion):
-    if target != 'main' or insertion == 'queue':
-        return {}
-    active = runtime.current_run
-    active = active if active and active.get('kind') != 'compression' else None
-    if insertion == 'same_source_boundary':
-        if not active:
-            return {}
-        # Different-source requests remain pending. A deliberate source switch
-        # can make them eligible at the next boundary of this same run.
-    result = {'insertion_mode': insertion}
-    if active:
-        result['insertion_run_id'] = active['id']
-    return result
-
-
-def absorbable_wakes(runtime, invocation):
-    current = runtime.current_run
-    if ((isinstance(current, dict) and current.get('_temporary_wake') is True)
-            or isinstance(invocation.metadata.get('_temporary_wake'), dict)):
-        return []
-    now = time.time()
-    rows = runtime.store.rows("SELECT * FROM events WHERE kind='wake' AND status='pending' AND (expires=0 OR expires>?) ORDER BY id", (now,))
-    active_events = invocation.metadata.get('wake_events', [])
-    active_source = (runtime.current_run or {}).get('wake_source') or (identity(active_events[-1]) if active_events else '')
-    # Never absorb another socket's work after disconnect/reconnect.
-    owner = next((metadata(e).get('endpoint_channel') for e in active_events
-                  if metadata(e).get('endpoint_channel')), None)
-    def compatible(row):
-        channel = metadata(row).get('endpoint_channel')
-        return not channel or owner is None or channel == owner
-
-    settings = runtime.config.settings.conversation
-    if settings.wake_insertion == 'same_source_boundary' and settings.same_source_priority and active_source:
-        # Only requests explicitly eligible for this active run may bypass other
-        # sources. Ordinary queued requests and stale run insertions stay queued.
-        return [row for row in rows if row['target'] == 'main'
-            and not metadata(row).get('retry_from_run')
-            and metadata(row).get('temporary_wake') is not True
-            and metadata(row).get('insertion_mode') == 'same_source_boundary'
-            and metadata(row).get('insertion_run_id') == invocation.run_id
-            and identity(row) == active_source and compatible(row)]
-    batch_source = None
-    result = []
-    for row in rows:
-        data = metadata(row)
-        if not compatible(row):
-            break
-        owner = owner or data.get('endpoint_channel')
-        mode = data.get('insertion_mode')
-        if (row['target'] != 'main' or data.get('retry_from_run') or data.get('temporary_wake') is True
-                or (mode not in ('next_boundary', 'same_source_boundary') and not data.get('insertion_run_id'))):
-            break
-        source = identity(row)
-        if mode == 'same_source_boundary' and (source != active_source or data.get('insertion_run_id') != invocation.run_id):
-            break
-        if batch_source is not None and source != batch_source:
-            break
-        batch_source = source
-        result.append(row)
-    return result
+def absorbable_wakes(runtime, invocation, *, startup=False):
+    from .wake_scheduler import absorbable_wakes as select
+    return select(runtime, invocation, startup=startup)
 
 
 def change_source(runtime, key, invocation, *, explicit=False, restoring=False, announce=True, event_id=None):

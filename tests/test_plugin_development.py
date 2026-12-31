@@ -1,0 +1,203 @@
+import importlib.metadata
+import sys
+import zipfile
+from sakubot import plugin_dependencies as deps
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from sakubot.config import Config
+from sakubot.runtime import Runtime
+from sakubot.store import Store
+
+
+class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        env = patch.dict(os.environ, SAKUBOT_DATA=directory.name)
+        env.start()
+        self.addCleanup(env.stop)
+        self.root = Path(directory.name)
+        self.store = Store(self.root)
+        self.addCleanup(self.store.db.close)
+        self.runtime = Runtime(Config(), self.store)
+        self.runtime.model = SimpleNamespace(settings=self.runtime.config.settings)
+        self.runtime.registry.runtime = self.runtime
+        await self.runtime.registry.enable('system_control')
+
+    async def test_system_plugins_actions_schema_docs_and_dispatch(self):
+        actions = ['list', 'scan', 'enable', 'disable', 'reload', 'delete',
+                   'import', 'export', 'dev_status','dev_enable','dev_bind','dev_unbind','dev_apply','dev_exit',
+                   'marketplace_candidates','convert_marketplace','marketplace_update']
+        tool = self.runtime.registry.tools['system_plugins']
+        self.assertNotIn('plugin_project', self.runtime.registry.tools)
+        self.assertEqual(tool.exposure, 'internal')
+        self.assertEqual(tool.audience, 'main')
+        self.assertEqual(tool.parameters['properties']['action']['enum'], actions)
+        for name in ('path','clear_data','package_id','source_id','include_data','enter_development', 'force', 'confirm', 'purge'):
+            self.assertIn(name, tool.parameters['properties'])
+
+        record = self.runtime.skills.read('system_control.system-control')
+        self.assertEqual(record['functions']['system_plugins']['parameters'], tool.parameters)
+        self.assertIn('dev_apply', record['body'])
+        self.assertIn('dev_exit', record['body'])
+        self.assertIn('include_data', record['body'])
+        skill_doc = json.loads(self.runtime.skills.read_file(
+            'system_control.system-control', 'references/operations.json', limit=500)['content'])
+        tool_doc = json.loads((Path(__file__).resolve().parents[1] / 'sakubot/system/system_control/'
+                               'tool_documentation.json').read_text(encoding='utf-8'))
+        self.assertEqual(skill_doc['system_plugins'], tool_doc['system_plugins'])
+        self.assertEqual(list(skill_doc['system_plugins']['actions']), actions)
+
+    def test_source_boundaries(self):
+        from sakubot.control.development import source_path
+        source = self.root/'workspace/demo'
+        source.mkdir(parents=True, exist_ok=True)
+        (source/'__init__.py').touch()
+        (source/'plugin.json').write_text('{}')
+        link = source.parent/'escape'
+        link.symlink_to(self.root)
+        for path in ('demo',source/'../demo',link,self.root/'plugins',self.root/'plugin_data'):
+            with self.assertRaises(ValueError):
+                source_path(self.root,path)
+        self.assertEqual(source_path(self.root,source),source)
+        (source/'bad').symlink_to(self.root)
+        with self.assertRaises(ValueError):
+            source_path(self.root,source)
+
+    async def test_apply_status_build_and_local_exit(self):
+        from sakubot.control.development import status
+        from sakubot.plugin_build import load_sources
+        control = self.runtime.control
+
+        async def run(action, **payload):
+            op = control.submit('plugin.' + action, {'id':'demo', **payload})
+            return await control.execute(control.operations.get(op['operation_id'], private=True))
+
+        source = self.root / 'workspace/demo'
+        dest = self.root / 'plugins/demo'
+        for folder in (dest,source):
+            folder.mkdir(parents=True)
+            (folder / '__init__.py').write_text('from sakubot.plugin import Plugin\nclass Extension(Plugin):\n    name="demo"\n    def setup(self): pass\n')
+            (folder / 'plugin.json').write_text('{"name":"demo"}')
+        await self.runtime.registry.enable('demo')
+        await run('dev_enable')
+        await run('dev_bind', path=str(source))
+        (source/'web').mkdir()
+        (source/'web/index.html').write_text('test')
+        (source/'plugin.json').write_text('{"name":"demo","web":{"build":"sdk"}}')
+        self.assertTrue((await status(self.runtime,'demo'))['changed'])
+        with patch('sakubot.plugin_build.build_page', side_effect=ValueError('build failed')):
+            with self.assertRaisesRegex(ValueError,'build failed'):
+                await run('dev_apply')
+        self.assertFalse((dest/'web').exists())
+
+        async def build(path,log):
+            (path/'dist').mkdir()
+            (path/'dist/index.html').write_text('ready')
+        with patch('sakubot.plugin_build.build_page', side_effect=build):
+            await run('dev_apply')
+            self.assertFalse((await status(self.runtime,'demo'))['changed'])
+            self.assertTrue(self.runtime.registry.loaded('demo'))
+            (source/'__init__.py').write_text('raise ValueError("activation failed")')
+            before = load_sources(self.store)
+            with self.assertRaisesRegex(ValueError,'activation failed'):
+                await run('dev_apply')
+            self.assertEqual(before,load_sources(self.store))
+            self.assertTrue(self.runtime.registry.loaded('demo'))
+        await run('dev_exit',confirm=True,clear_data=False)
+        self.assertEqual((dest/'web/dist/index.html').read_text(),'ready')
+        self.assertNotIn('path',load_sources(self.store)['demo'])
+        await self.runtime.registry.disable('demo')
+
+    def test_recover_interrupted_exit(self):
+        from sakubot.control.development import begin_exit, recover_exit
+        from sakubot.plugin_build import save_sources, load_sources
+        name = 'demo@alice'
+        program = self.root/'plugins'/name
+        program.mkdir(parents=True)
+        (program/'__init__.py').write_text('old')
+        data = self.root/'plugin_data'/name
+        data.mkdir(parents=True)
+        (data/'config.json').write_text('{}')
+        stage = self.root/'temp/development-example'
+        stage.mkdir(parents=True)
+        self.store.kv_set(name+':value',42)
+        save_sources(self.store,{name:{'development':True}})
+        begin_exit(self.root,self.store,name,stage,program,True)
+        program.rename(stage/'old')
+        data.rename(stage/'data')
+        self.store.execute("DELETE FROM kv WHERE key=?", (name+':value',))
+        recover_exit(self.root,self.store)
+        recover_exit(self.root,self.store)
+        self.assertEqual((program/'__init__.py').read_text(),'old')
+        self.assertTrue((data/'config.json').is_file())
+        self.assertTrue(load_sources(self.store)[name]['development'])
+        self.assertEqual(self.store.kv_get(name+':value'),42)
+
+    def test_migrate_unbound_legacy(self):
+        from sakubot import preinstalled
+        from sakubot.plugin_build import load_sources
+        old = 'control:plugin-git-sources'
+        self.store.kv_set(old, {'demo':{'url':'https://github.com/alice/sbp-demo.git','ref':'main'},
+                                 'other':{'active':'dev','url':'file:///other','dev':{'ref':'local'}}})
+        preinstalled.bootstrap(self.runtime.config,self.store)
+        self.assertEqual(load_sources(self.store),{'demo':{},'other':{'development':True}})
+        self.assertIsNone(self.store.kv_get(old))
+
+    def wheel(self, name, version='1', requires=''):
+        deps.BUNDLED.mkdir(exist_ok=True)
+        info = f'{name}-{version}.dist-info'
+        with zipfile.ZipFile(deps.BUNDLED / f'{name}-{version}-py3-none-any.whl', 'w') as bundle:
+            bundle.writestr(name + '.py', f'version = {version!r}')
+            bundle.writestr(info + '/WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
+            bundle.writestr(info + '/METADATA', f'Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n{requires}\n')
+            bundle.writestr(info + '/RECORD', ''.join(f'{file},,\n' for file in bundle.namelist()))
+
+
+    async def test_dependency_upgrade_rollback_and_cleanup(self):
+        self.enterContext(patch.dict(os.environ, PIP_NO_INDEX='1'))
+        self.enterContext(patch.object(deps,'BUNDLED',self.root/'wheels'))
+        for path in deps.paths(self.root):
+            self.addCleanup(lambda p=path: sys.path.remove(p) if p in sys.path else None)
+        self.wheel('saku_dep')
+        self.wheel('saku_dep','2')
+        self.addCleanup(sys.modules.pop,'saku_dep',None)
+        source = self.root/'workspace/dep_example'
+        running = self.root/'plugins/dep_example'
+        code = 'from sakubot.plugin import Plugin\nclass Extension(Plugin):\n    name="dep_example"\n    def setup(self): pass\n'
+        for folder in (source,running):
+            folder.mkdir(parents=True)
+            (folder/'plugin.json').write_text('{"name":"dep_example"}')
+            (folder/'__init__.py').write_text(code)
+        control = self.runtime.control
+
+        async def run(action, **kwargs):
+            receipt = control.submit('plugin.'+action,dict(id='dep_example',**kwargs))
+            return await control.execute(control.operations.get(receipt['operation_id'],private=True))
+
+        await self.runtime.registry.enable('dep_example')
+        await run('dev_enable')
+        await run('dev_bind',path=str(source))
+        requirements = source/'requirements.txt'
+        requirements.write_text('example @ https://example.invalid/pkg.whl')
+        with self.assertRaisesRegex(ValueError,'URL'):
+            await run('dev_apply')
+        requirements.write_text('saku-dep==1')
+        await run('dev_apply')
+        self.assertEqual(importlib.import_module('saku_dep').version,'1')
+        requirements.write_text('saku-dep==2')
+        (source/'__init__.py').write_text('raise ValueError("bad activation")')
+        with self.assertRaisesRegex(ValueError,'bad activation'):
+            await run('dev_apply')
+        self.assertEqual(importlib.metadata.version('saku-dep'),'1')
+        (source/'__init__.py').write_text(code)
+        await run('dev_apply')
+        self.assertEqual(importlib.import_module('saku_dep').version,'2')
+        await run('delete',confirm=True)
+        self.assertFalse((self.root/'plugin_dependencies/.managed').exists())

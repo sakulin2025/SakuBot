@@ -19,7 +19,7 @@ from .tool_display import ToolDisplay
 from .store import encode
 from .components import BUILTIN_ROOT, RETIRED, required, builtin, canonical, system_ids
 from .injections import injection
-from .plugin_git import load_sources
+from .plugin_build import load_sources
 from .plugin_icons import icon_url as plugin_icon_url, icon_version as plugin_icon_version, resolve_icon_file
 
 _ACTIVE_TOOL_CALL = ContextVar('active_tool_call', default=None)
@@ -889,7 +889,7 @@ class Registry:
     def installed_catalog(self, *, discovery=False):
         definitions = {}
         preinstalled = set(self.runtime.store.kv_get('preinstalled:state', {}).get('ids', []))
-        git_sources = load_sources(self.runtime.store)
+        records = load_sources(self.runtime.store)
         for root in (BUILTIN_ROOT, self.runtime.config.root / "plugins"):
             if not root.is_dir():
                 continue
@@ -922,11 +922,9 @@ class Registry:
                     "selected": name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
                 if discovery:
                     entry['summary'] = metadata.get('summary') or metadata.get('description') or ''
-                elif root != BUILTIN_ROOT and name in git_sources:
-                    from .control.git_sources import describe
-                    source = describe(name, git_sources[name], runtime=self.runtime)
-                    if source:
-                        entry['source'] = source
+                elif root != BUILTIN_ROOT:
+                    from .plugin_build import describe
+                    entry['source'] = describe(records.get(name, {}))
                 definitions[name] = entry
         from .plugin_settings import declaration, configuration, missing
         for item in definitions.values():

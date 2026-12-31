@@ -77,9 +77,12 @@ class Store:
         self.db.execute("PRAGMA user_version=5")
         # A crash may occur after an external action; do not replay uncertain work.
         # Safe-point messages not yet submitted to a model have not caused actions.
-        self.db.execute("""UPDATE events SET status='pending', error='', meta=json_remove(meta,'$.absorbed_run_id')
+        self.db.execute("""UPDATE events SET status='pending', error='', meta=json_remove(meta,'$.absorbed_run_id','$.wake_run_id','$.absorbed_at')
             WHERE kind='wake' AND target='main' AND status='running'
-              AND (json_extract(meta,'$.insertion_mode') IN ('next_boundary','same_source_boundary')
+              AND coalesce(json_extract(meta,'$.retry_from_run'),'')=''
+              AND coalesce(json_extract(meta,'$.temporary_wake'),0)=0
+              AND (json_extract(meta,'$.insertion_mode') IN ('next_boundary','same_source_boundary','boundary')
+                   OR json_extract(meta,'$.wake_merge') IN ('correlated','same_source','any')
                    OR json_extract(meta,'$.insertion_run_id') IS NOT NULL
                    OR json_extract(meta,'$.absorbed_run_id') IS NOT NULL)
               AND coalesce(json_extract(meta,'$.wake_submitted'),0)=0""")

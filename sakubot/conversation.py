@@ -330,7 +330,8 @@ class Conversation:
             event_meta['temporary_wake'] = True
         return await self.runtime.emit('wake', owner, content, target='main', actor=actor, label=label,
             uid=uid, priority=100, meta=event_meta, wake_details=wake_details, message_tail=message_tail,
-            insertion='queue' if temporary else self.runtime.config.settings.conversation.wake_insertion)
+            insertion='queue' if temporary else self.runtime.config.settings.conversation.wake_insertion,
+            merge='same_source' if not temporary and self.runtime.config.settings.conversation.wake_insertion == 'queue' else None)
 
     def publish(self, kind, *, response_id, run_id='', exclude=(), wait=False, **data):
         packet = {'type': kind, 'response_id': response_id, 'run_id': run_id, **data}

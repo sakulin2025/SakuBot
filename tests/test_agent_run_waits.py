@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 from sakubot.agent_instance import AgentInstance
 from sakubot.store import Store
+from sakubot.tool_access import ToolAccess
 
 
 class AgentRunWaitTests(unittest.IsolatedAsyncioTestCase):
@@ -24,6 +25,7 @@ class AgentRunWaitTests(unittest.IsolatedAsyncioTestCase):
                           agent_jobs={}, agent_slots=asyncio.Semaphore(1),
                           main_target=lambda: 'main', prepare_agent=prepare,
                           collect_wake_context=AsyncMock(), recall_for_wake=AsyncMock())
+        self.runtime.tool_access = ToolAccess(self.runtime)
         instance = AgentInstance(NS(runtime=self.runtime), 'plugin:worker')
         self.agent = instance.bind('plugin')
         self.agent_loop_entered = []

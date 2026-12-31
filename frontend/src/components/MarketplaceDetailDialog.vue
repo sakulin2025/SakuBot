@@ -14,7 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   install: [payload: { plugin: MarketplacePlugin; enable: boolean; useMirror: boolean }]
-  openGit: [pluginId: string]
+  openDevelopment: [pluginId: string]
 }>()
 
 const enableAfter = ref(false)
@@ -166,8 +166,8 @@ function submitInstall() {
       <SButton
         v-else-if="plugin?.installed"
         variant="primary"
-        icon="gitUpdate"
-        @click="emit('openGit', plugin.package_id)"
+        icon="refresh"
+        @click="emit('openDevelopment', plugin.package_id)"
       >
         检查更新
       </SButton>

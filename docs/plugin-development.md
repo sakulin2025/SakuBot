@@ -1,6 +1,6 @@
 # SakuBot 插件开发文档
 
-适用版本：1.5.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
+适用版本：1.6.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
 
 ## 技能函数与工具组
 
@@ -40,7 +40,7 @@ data/
 
 `plugins` 目录可以手动创建。文件放入后刷新插件管理页，在列表中启用；放入目录不会自行启用。插件启用状态保存到 `config.json`，重启后恢复选中的插件。
 
-Git 安装只接受包目录（不支持单文件插件），推荐仓库根目录即插件：
+绑定目录必须是插件根目录：
 
 ```text
 plugin-repo/
@@ -54,12 +54,10 @@ plugin-repo/
     └── dist/index.html      # 或仅提供预构建页面
 ```
 
-- `subdir` 为空时使用根目录包；根目录不是包但仓库只有一个合法子包时自动识别；多个子包必须指定 `subdir`。
-- `ref` 可为分支、标签或 commit；留空时安装时解析并固定默认分支名，后续检查/更新不重新解析远程 HEAD。普通插件可直接切换仓库或分支，预装插件使用独立开发源。
 - `plugin.json` 的 `name` 必须匹配 ID 规则且不与系统能力、内置、保留别名或已移除插件冲突；`version` 若提供须为 SemVer；可用 `requires.sakubot` 声明兼容版本范围（框架使用 `MAJOR.MINOR.PATCH`：MAJOR 为大版本或不兼容变更，MINOR 为功能更新或插件 API 更新，PATCH 为 bug 修复、前端更新及不影响 API 的更新；插件可按需声明如 `">=1.0.0"`）。
-- `requirements.txt` 仅允许 PyPI 包名与版本/环境条件，禁止 URL、VCS、本地路径和 `-e`；可用 extras（如 `httpx2[socks]`）。Git 安装/更新、ZIP 导入自动解析并安装 wheel。禁用保留依赖，删除插件后清理不再需要的托管包。详见[依赖管理](system-and-extensions.md#python-依赖管理)。
+- `requirements.txt` 仅允许 PyPI 包名与版本/环境条件，禁止 URL、VCS、本地路径和 `-e`；可用 extras（如 `httpx2[socks]`）。编译应用和市场更新、ZIP 导入自动解析并安装 wheel。禁用保留依赖，删除插件后清理不再需要的托管包。详见[依赖管理](system-and-extensions.md#python-依赖管理)。
 - 安装/更新忽略 `.git`、`node_modules`、`.venv`、`__pycache__`、`.env` 等，拒绝符号链接、越界子目录、超限体积/文件数，不运行 `setup.py`、仓库安装脚本或 `npm install`。
-- 更新只替换程序目录，保留 `plugin_data` 与 KV 业务数据；删除插件会清除 Git 来源绑定。仓库地址不能内嵌账号、密码、令牌、查询参数或片段，私有仓库沿用容器 SSH key 或 Git 凭据。
+- 更新只替换程序目录，保留 `plugin_data` 与 KV 业务数据。
 
 插件 ID 必须匹配 `[a-z][a-z0-9_]{0,40}`，例如 `notebook`。单文件名称或包目录名就是 ID，类中的 `name` 也应保持一致。不要同时放置同名文件和包，也不要与内置插件重名；内置实现优先加载。
 
@@ -254,7 +252,9 @@ self.remove_agent("writer")
 
 `wake()` 还支持 `persist=True`、`run_id`、`target`、`metadata`、`temporary_context=""`、`wake_details=""` 和 `message_tail=None`。框架将 `instructions` 作为靠近任务的本轮用户要求。固定的第一条系统消息由框架根据人格和职责组装。同一 Agent 或其正在等待的上级 Agent 可以排入后续唤醒，当前执行结束后才能等待结果。临时上下文只参与该次 wake 内的模型请求，留在本次追踪记录中，下一次 wake 的历史及压缩摘要不包含它。结果包含 `run_id`、`agent_id`、`instance_id`、`result`、`usage`、`data`。`metadata` 的副本成为 `invocation.metadata["data"]`，工具可更新它，结果通过 `data` 返回。
 
-`wake(..., insertion="queue")` 默认排队；主 Agent 使用 `insertion="next_boundary"` 时，待处理消息不再绑定某一次运行。空闲启动、每次模型请求前、压缩和请求回调后，以及最终答复前都会检查并按事件顺序批量吸收；旧运行结束后尚未投喂的消息继续由后续运行吸收。同一批没有附带上下文的普通消息会合并为一个 user 输入；有上下文的消息保留“注入内容、临时要求、正文”的角色及顺序，仍由同一次模型请求处理。整批工具调用执行完才到达模型安全位置，不会撤销或跳过已经返回的工具调用。
+主 Agent 的 `wake` 分开指定合并范围和插入时机。默认 `merge="isolated", insertion="queue"` 独立排队。`same_source` 允许同源合并，`any` 允许双方都同意时切换来源，`correlated` 还要求相同的事件来源、发起者和非空 `group`。每个任务保留独立事件标识，关联组可使用发起任务的运行 ID。例如 `await self.emit("wake", "任务结束", uid="task:"+task_id, merge="correlated", group=origin_run_id, insertion="boundary", meta={"task_id": task_id})`。
+
+`queue` 只在启动时参与合并，`boundary` 还允许在运行中的安全点加入，省略合并策略时默认同源。整批工具结果齐全后才能插入消息。已排队的兼容事件按到达顺序处理，无需等待固定时间。每条事件保留原始记录和上下文。固定回复目标、临时唤醒和失败重试独立运行，投递开关不一致的事件分开处理。
 
 每个吸收批次合并做一次 `recall_for_wake` 检索，首次包含启动消息和已排队消息，后续只检索新增消息。查询按事件顺序仅拼接原始正文，不加入消息包装、时间、会话资料、附加资料或注入上下文；独立唤醒的查询仅使用原始 `goal`。检索资料在本轮临时生效。准备期间到达的消息再次收集处理，之后构建模型请求。启动/完成生命周期、人格、模型、工具和报告设置仍属于整轮，不逐消息重建；主对话响应路由沿用原规则。
 
@@ -472,9 +472,9 @@ onMounted(async () => { rows.value = await host.api<string[]>('records') })
 
 ### 外部页面构建
 
-市场发布支持 `web.build` 为 `sdk`、`prebuilt` 或 `none`。标准页面由市场编译，自定义技术栈由作者提交 `web/dist`，无页面插件直接打包。WASM 等资源的提交要求见[市场指南](../marketplace-template/CONTRIBUTING.md)。市场安装与镜像预装使用相同的编译后 ZIP。以下本地编译行为适用于 Git 开发和手动构建。
+市场发布支持 `web.build` 为 `sdk`、`prebuilt` 或 `none`。标准页面由市场编译，自定义技术栈由作者提交 `web/dist`，无页面插件直接打包。WASM 等资源的提交要求见[市场指南](../marketplace-template/CONTRIBUTING.md)。市场安装与镜像预装使用相同的编译后 ZIP。以下本地编译行为适用于 源码开发和手动构建。
 
-`frontend/build-plugins.mjs` 默认扫描源码 `sakubot/plugins/*/web`；可指定目录，例如 `node frontend/build-plugins.mjs extensions`，不会自动扫描 volume。手动放置或 ZIP 导入的外部插件需自行构建并带上 `web/dist`；Git 安装的仓库可只提供 `web/index.html` 等页面源码，在暂存目录由运行镜像内置的 `/app/plugin-sdk/build-page.mjs` 构建，也可仅提供 `web/dist/index.html` 作为预构建页面（两者都有时从源码重建，标记 `source` 或 `prebuilt`）。服务端构建不执行 `npm install`，也不支持自定义 npm 依赖，只在安装或手动更新操作中于服务端暂存目录构建，不在后台自动重建。手动构建参考以下 Vite 配置，放到 `frontend/vite.external-plugin.config.ts`，仅作为开发示例：
+`frontend/build-plugins.mjs` 默认扫描源码 `sakubot/plugins/*/web`；可指定目录，例如 `node frontend/build-plugins.mjs extensions`，不会自动扫描 volume。手动放置或 ZIP 导入的外部插件需自行构建并带上 `web/dist`；开发目录可只提供 `web/index.html` 等页面源码，在暂存目录由运行镜像内置的 `/app/plugin-sdk/build-page.mjs` 构建，也可仅提供 `web/dist/index.html` 作为预构建页面（两者都有时从源码重建，标记 `source` 或 `prebuilt`）。服务端构建不执行 `npm install`，也不支持自定义 npm 依赖，只在安装或手动更新操作中于服务端暂存目录构建，不在后台自动重建。手动构建参考以下 Vite 配置，放到 `frontend/vite.external-plugin.config.ts`，仅作为开发示例：
 
 ```ts
 import { defineConfig } from 'vite'
@@ -508,9 +508,7 @@ export default defineConfig({
 | `GET /api/plugin-registry` | 发现内置及外部插件、已声明页面 |
 | `PATCH /api/plugins/{id}`，body `{"enabled": true}` | 启用，false 停用；立即生效并持久化 |
 | `POST /api/plugins/{id}/reload` | 重载已启用插件 |
-| `POST /api/plugin-git/install` | 排队从 Git 安装包目录插件，默认不启用 |
-| `GET /api/plugins/{id}/git-check` | 手动只读检查远程提交与 SDK 页面重建需求 |
-| `POST /api/plugins/{id}/git-update` | 排队按已记录 Git 来源更新，暂存构建后替换 |
+| `POST /api/plugins/{id}/development/{action}` | 排队执行开发或发行操作 |
 | `DELETE /api/plugins/{id}` | 停用并删除外部插件文件；内置插件不可删除 |
 | `GET /api/functions?agent_id=main` | 查看 Agent 的可用函数及来源 |
 | `GET /api/agents` | 查看动态 Agent 声明和有效配置 |
@@ -525,7 +523,7 @@ export default defineConfig({
 
 ## 12. 当前边界
 
-已实现的是外部 Python 插件发现与加载、公共插件 API、动态工具与 Agent、预构建及 Git 安装页面构建、即时启停、入口重载、外部插件删除、Git 来源安装/手动检查更新，以及基于源码 PR 和版本化 ZIP 的多源插件市场（详见 [插件市场](plugin-marketplace.md)）。
+已实现的是外部 Python 插件发现与加载、公共插件 API、动态工具与 Agent、预构建及 本地源码页面构建、即时启停、入口重载、外部插件删除、开发状态与市场转换，以及基于源码 PR 和版本化 ZIP 的多源插件市场（详见 [插件市场](plugin-marketplace.md)）。
 
 以下能力尚未实现：
 
@@ -864,18 +862,16 @@ class Extension(Plugin):
 
 公共 API `trigger_source`、`emit_trigger`、`publish_trigger` 供插件声明来源与发布业务事件。订阅随插件生命周期撤销，绑定与执行由框架持久保存。详见 [脚本与触发源开发文档](scripts.md)。
 
-## 使用 Git 开发插件
+## 插件开发状态
 
-1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装和市场插件通过 `source.marketplace.package_id` 绑定发行包，`source.dev` 是可选开发源。
-2. 使用 `workspace_shell` 在容器的 `/data/workspace/projects/<id>` 克隆或初始化独立仓库。通过文件工具或 Shell 编辑、检查、测试，核对 `git status` 和 `git diff`，按用户授权提交和推送。不要直接修改 `/data/plugins`。部署读取 Git 提交，未提交文件不会随更新生效。
-3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装和市场插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回绑定的市场版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
-4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。市场包按插件版本和构建修订 marketplace.revision 比较，remote_commit 为安装包 SHA-256，版本见 marketplace.version。
-5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。
-6. 变更排队，在本轮结束后执行。用 `system_operations` 查看结果。框架在暂存目录校验同名包、解析依赖并构建页面，失败时恢复原程序和来源。成功后保留启用状态、配置和业务数据，依赖变化时按提示重启。历史版本由 Git 管理，回退可切至明确的提交，无法撤销业务数据迁移或外部操作。
+1. 用 `system_plugins(action=list)` 查已安装的完整 ID 和发行绑定。仅第三方插件可开发。调用 `dev_enable` 开启开发状态，再调用 `dev_bind`，传入 `id` 和 `path`。目录必须是持久挂载的 `/share/...` 或 `/data/workspace/...` 下的绝对路径，直接包含 `plugin.json` 和 `__init__.py`。禁止路径穿越和符号链接。请勿直接编辑运行目录。
+2. 绑定不替换程序。用 `dev_status` 检查变化，显式调用 `dev_apply` 才从当前文件构建 SDK 页面、校验依赖并替换运行快照。用 `dev_unbind` 解除目录绑定。写操作排队，当前轮结束后通过 `system_operations` 查看结果。
+3. 退出前告知用户后果并取得确认。`dev_exit` 必须显式传 `confirm=true` 和布尔值 `clear_data`。本地插件保留快照，传 false。市场插件移除实例后重新下载绑定发行包，只有用户明确要求清除配置和数据时才传 true。普通市场更新用 `marketplace_update`。
+4. 转换前调用 `marketplace_candidates`，多个目标时请用户选择来源与发布者。`convert_marketplace` 传 `id`、`source_id`、`package_id`。普通插件必传 `enter_development`，false 立即迁移到发行版，true 安装发行版后进入未绑定开发状态。已开发插件省略此参数，保留运行快照和源码绑定。市场发布仍走独立的 PR 流程。
 
 ## 框架管理与开发发布
 
-可选内置插件“系统管理”提供主智能体管理工具；框架持久队列、增量配置、监督重启、Git 来源切换、Vue 构建 SDK 和更新失败恢复见 [系统管理](system-control.md)。
+可选内置插件“系统管理”提供主智能体管理工具；框架持久队列、增量配置、监督重启、开发状态、Vue 构建 SDK 和更新失败恢复见 [系统管理](system-control.md)。
 
 工具声明新增 `self.tool(name, description, parameters, handler, audience="main")`，仅主智能体模型调用可见并可执行。默认 `audience="all"` 保持现有行为。显式启用的主智能体工具可以越过普通人格插件列表，但权限仅覆盖标记的函数。该插件的其他工具和上下文仍按人格筛选。主智能体工具仍受插件可用性和 `with_tools(False)` 控制；协作智能体、脚本和页面 `call_tool()` 不能使用。
 
@@ -908,11 +904,11 @@ QQ 的 `main_sessions` 为 `{type: "group" | "private", number: "数字号码"}`
 
 主对话自动响应仅跟随当前源，不再支持广播。消息进入接收队列时不切换响应源；框架开始处理该唤醒或在安全点认领消息时，才激活其 `conversation_source`。网页、定时任务等没有声明对话源的唤醒保留当前响应源。来源被卸载时不自动切到其他源。
 
-运行设置支持 `queue`、`next_boundary`、`same_source_boundary`。最后一种只用于主智能体：新消息先留在当前运行的候选队列，安全点须与当时正在处理的会话源相同才可吸收，异源保持排队。吸收按待处理消息到达顺序取连续前缀，不跳过排队消息或异源边界去抽取后面的同源消息。不同 QQ 群/私聊、Mattermost 频道和网页分别视为不同源。`next_boundary` 仍可接受其他来源，但一次吸收批次只包含相邻的同源消息，消息正文也不跨源合并。临时唤醒事件始终排队，不会被普通运行吸收，临时运行也不吸收其他待处理唤醒。
+主会话设置 `queue` 允许启动时合并同源普通消息。`same_source_boundary` 还允许在运行中的安全点吸收当前来源的消息。`next_boundary` 可接受其他来源，每批只取相邻同源消息。不同 QQ 群、私聊、Mattermost 频道分别视为不同来源。网页和其他临时唤醒始终独立排队，临时运行也不吸收其他事件。
 
 `conversation.source_change_enabled` 控制源变更提醒，默认关闭；`source_change_mode` 为 `context`（默认）或 `temporary`；`source_change_template` 为 Jinja 模板。除本轮环境变量外，提供 `previous_source.id/name/available` 与 `current_source.id/name/available`。提醒以上一次实际主唤醒所在的会话源为基准，而不是当前持久化响应源：上次唤醒在 A，后台或副作用临时把响应源改到 B（未唤醒）后再由 A 唤醒，不提醒，但响应路由仍切回 A；随后由 B 唤醒则提醒，`previous_source` 为 A。即使实际路由此前已被改到 B，只要 B 与上次唤醒源不同，仍会生成提醒。显式 `message_select_source` 沿用同一提醒判断，但不更新「上一次唤醒源」；仅在实际主唤醒激活且来源有效时更新该状态，网页唤醒、后台事件和工具切源不更新。缺少该状态的旧数据从最近已激活的主唤醒推断，无法推断时回退当前响应源；Mattermost 与 QQ 旧源 ID 迁移时同步映射该状态。只在上次唤醒源与本次源不同时渲染，不另建 wake、不自动发送通知；上下文模式持久保留，临时模式仅本轮有效。提醒不会改变本轮 `send_result_to_source`。
 
-`conversation.same_source_priority` 默认关闭，仅在 `wake_insertion="same_source_boundary"` 时生效。开启后，可跳过异源队列项，吸收属于当前运行、同一会话源且已标记安全点插入的所有待处理消息，按到达顺序插入；异源事件保留原队列状态和顺序。普通显式排队消息及旧运行的插入请求不会被提升。关闭时仍只处理相邻同源前缀。
+`conversation.same_source_priority` 默认关闭，同源模式只取连续的兼容消息。启用后，在 `same_source_boundary` 模式下可以跳过异源项，按到达顺序吸收同源兼容消息。关联任务按组独立选择。跳过的事件保留原队列顺序。尚未提交给模型的候选消息可由后续运行接收。
 
 
 ### 主对话投递与主动切换

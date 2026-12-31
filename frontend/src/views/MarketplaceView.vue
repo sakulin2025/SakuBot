@@ -8,7 +8,7 @@ import UiIcon from '../components/UiIcon.vue'
 import PluginIcon from '../components/PluginIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
 import UiEmpty from '../components/UiEmpty.vue'
-import GitSourceDialog from '../components/GitSourceDialog.vue'
+import DevelopmentDialog from '../components/DevelopmentDialog.vue'
 import MarketplaceDetailDialog from '../components/MarketplaceDetailDialog.vue'
 import MarketplaceSourcesDialog from '../components/MarketplaceSourcesDialog.vue'
 import MarketplaceSubmitDialog from '../components/MarketplaceSubmitDialog.vue'
@@ -32,7 +32,7 @@ const tagFilter = ref('')
 const detailPlugin = ref<MarketplacePlugin | null>(null)
 const sourcesOpen = ref(false)
 const submitOpen = ref(false)
-const gitSourcePlugin = ref<PluginInfo | null>(null)
+const developmentPlugin = ref<PluginInfo | null>(null)
 
 const categoryMap = computed(() => {
   const map: Record<string, string> = {}
@@ -149,14 +149,14 @@ async function installPlugin(payload: { plugin: MarketplacePlugin; enable: boole
   }
 }
 
-function openGitUpdate(pluginId: string) {
+function openDevelopmentUpdate(pluginId: string) {
   const local = store.plugins.find((item) => item.name === pluginId)
   if (!local?.source) {
-    store.toast('该插件未绑定更新来源', true)
+    store.toast('该插件未绑定开发与发行', true)
     return
   }
   detailPlugin.value = null
-  gitSourcePlugin.value = local
+  developmentPlugin.value = local
 }
 
 function cardStatus(item: MarketplacePlugin): { status: string; label: string } {
@@ -306,10 +306,10 @@ watch(
             <SButton
               v-if="item.installed"
               class="plugin-action"
-              :icon="item.update_available ? 'gitUpdate' : 'git'"
-              :title="item.update_available ? '检查更新' : '更新来源'"
-              :aria-label="item.update_available ? '检查更新' : '更新来源'"
-              @click="openGitUpdate(item.package_id)"
+              :icon="item.update_available ? 'refresh' : 'code'"
+              :title="item.update_available ? '检查更新' : '开发与发行'"
+              :aria-label="item.update_available ? '检查更新' : '开发与发行'"
+              @click="openDevelopmentUpdate(item.package_id)"
             />
             <SButton
               v-else-if="!item.installed && !item.conflict"
@@ -332,7 +332,7 @@ watch(
     :category-label="detailPlugin ? (categoryMap[detailPlugin.category] || detailPlugin.category) : ''"
     @close="detailPlugin = null"
     @install="installPlugin"
-    @open-git="openGitUpdate"
+    @open-development="openDevelopmentUpdate"
   />
 
   <MarketplaceSourcesDialog
@@ -351,11 +351,11 @@ watch(
     @close="submitOpen = false"
   />
 
-  <GitSourceDialog
-    v-if="gitSourcePlugin?.source"
-    :name="gitSourcePlugin.name"
-    :initial="gitSourcePlugin.source"
-    @close="gitSourcePlugin = null; load(false)"
+  <DevelopmentDialog
+    v-if="developmentPlugin?.source"
+    :name="developmentPlugin.name"
+    :initial="developmentPlugin.source"
+    @close="developmentPlugin = null; load(false)"
   />
 </template>
 

@@ -116,6 +116,7 @@ class Extension(Plugin):
                     details.insert(0, {'key': 'task_description', 'label': '任务用途', 'value': job['description'][:200]})
                 try:
                     await self.emit('wake', '后台 Shell 任务已结束。用 wake_event_info 确认任务，再检查结果并向主人汇报。',
+                        merge='correlated', group=origin.get('run_id') or job['id'], insertion='boundary',
                         target='main', actor=origin.get('actor', ''), priority=40, uid='shell-result:' + job['id'],
                         message_tail=[{'name': 'source', 'source': self.id, 'fields': details}],
                         meta={'shell_job_id': job['id'], 'origin_agent': origin.get('agent_id', 'main'),

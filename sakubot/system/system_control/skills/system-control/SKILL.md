@@ -1,6 +1,6 @@
 ---
 name: system-control
-description: 管理 SakuBot、动态加载或重载插件、导入导出插件包、从 Git 安装或手动更新第三方插件、开发和发布第三方插件，以及安排重启后继续任务。
+description: 管理 SakuBot、动态加载或重载插件、导入导出插件包、绑定源码目录和编译应用、开发和发布第三方插件，以及安排重启后继续任务。
 # generated skill entries
 functions: {"system_config": {"backend": "system_config", "timeout": 120}, "system_operations": {"backend": "system_operations", "timeout": 120}, "system_plugins": {"backend": "system_plugins", "timeout": 120}, "system_restart": {"backend": "system_restart", "timeout": 120}, "system_startup_wake": {"backend": "system_startup_wake", "timeout": 120}, "system_status": {"backend": "system_status", "timeout": 120}}
 # end generated skill entries
@@ -20,25 +20,21 @@ functions: {"system_config": {"backend": "system_config", "timeout": 120}, "syst
 
 ## 操作与结果
 
-变更通过框架持久化队列执行，返回 operation_id 只代表已接收，不代表成功。主智能体提交的变更在本轮结束且记录保存后执行，不能在当前轮循环等待。操作结束后会自动唤醒主智能体回报操作 ID 与状态，再用 system_operations 查询结果和日志。停用系统管理会取消尚未执行的 Agent 管理请求，当前正在执行的操作仍会收尾。
+变更通过框架持久化队列执行，返回 operation_id 只代表已接收，不代表成功。主智能体提交的变更在本轮结束且记录保存后执行，不能在当前轮循环等待。同一轮提交且投递开关相同的待通知操作全部结束后，主智能体收到一条汇总唤醒。用 `wake_event_info` 查看 `management_operations` 中的操作 ID 和状态，再用 `system_operations` 查询各项结果与日志。停用系统管理会取消尚未执行的 Agent 管理请求，当前正在执行的操作仍会收尾。
 
-插件扫描只发现程序，不会执行；明确指定 enable 才启用。重载会清理插件的工具、页面、触发源和声明的智能体。默认等目标插件任务完成，force=true 会中断任务，须有明确理由。基础能力不能单独停用或重载，需要时安排系统重启。`list`、`scan` 和 `git_check` 是即时读取，不进入队列；其余动作会排队执行。
+插件扫描只发现程序，不会执行；明确指定 enable 才启用。重载会清理插件的工具、页面、触发源和声明的智能体。默认等目标插件任务完成，force=true 会中断任务，须有明确理由。基础能力不能单独停用或重载，需要时安排系统重启。`list`、`scan` 、`dev_status` 和 `marketplace_candidates` 是即时读取，不进入队列；其余动作会排队执行。
 
-## 插件包与 Git 安装/更新
+## 插件包
 
 - 导入使用 `action=import`，`path` 为 ZIP 插件包的容器内路径，例如上传文件路径或导出产物的 `/data/workspace/artifacts/...zip`；默认不启用也不导入配置数据，`include_data=true` 才恢复包内数据。同名插件存在时拒绝覆盖。
 - 导出使用 `action=export` 和 `id`，结果在 `/data/workspace/artifacts/plugin-<id>-<operation>.zip`；默认只含程序，`include_data=true` 才包含配置与业务数据，可能含密钥，只在用户要求时导出并按指定目标交付。
-- Git 安装使用 `action=git_install`，支持 `url`、`ref`、`subdir`、`enable`。默认不启用；`url` 不能内嵌账号或令牌；`ref` 留空时在安装时解析并固定默认分支，后续检查和更新不重新解析远程 HEAD；`subdir` 留空时使用根目录或自动识别唯一子包，多包必须指定。
-- Git 安装与更新只接受包含 `plugin.json` 和 `__init__.py` 的包目录，先在暂存目录克隆、校验语法/清单/依赖/`requires.sakubot` 兼容范围与符号链接，再发布程序或替换旧版。页面源码会在暂存目录用当前镜像内置 SDK 构建；自动安装声明的 Python wheel，不执行 `npm install` 或插件安装脚本。依赖冲突或构建失败时保持旧版。删除时清理不再使用的托管依赖，禁用时保留。
 
-## 使用 Git 开发插件
+## 插件开发状态
 
-1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装和市场插件通过 `source.marketplace.package_id` 绑定发行包，`source.dev` 是可选开发源。
-2. 使用 `workspace_shell` 在容器的 `/data/workspace/projects/<id>` 克隆或初始化独立仓库。通过文件工具或 Shell 编辑、检查、测试，核对 `git status` 和 `git diff`，按用户授权提交和推送。不要直接修改 `/data/plugins`。部署读取 Git 提交，未提交文件不会随更新生效。
-3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装和市场插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回绑定的市场版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
-4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。市场包按插件版本和构建修订 marketplace.revision 比较，remote_commit 为安装包 SHA-256，版本见 marketplace.version。
-5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。市场 ZIP 使用开发源切换，`git_unbind_marketplace` 仅适用于未迁移的旧 Git 绑定。
-6. 变更排队，在本轮结束后执行。用 `system_operations` 查看结果。框架在暂存目录校验同名包、解析依赖并构建页面，失败时恢复原程序和来源。成功后保留启用状态、配置和业务数据，依赖变化时按提示重启。历史版本由 Git 管理，回退可切至明确的提交，无法撤销业务数据迁移或外部操作。
+1. 用 `system_plugins(action=list)` 查已安装的完整 ID 和发行绑定。仅第三方插件可开发。调用 `dev_enable` 开启开发状态，再调用 `dev_bind`，传入 `id` 和 `path`。目录必须是持久挂载的 `/share/...` 或 `/data/workspace/...` 下的绝对路径，直接包含 `plugin.json` 和 `__init__.py`。禁止路径穿越和符号链接。请勿直接编辑运行目录。
+2. 绑定不替换程序。用 `dev_status` 检查变化，显式调用 `dev_apply` 才从当前文件构建 SDK 页面、校验依赖并替换运行快照。用 `dev_unbind` 解除目录绑定。写操作排队，当前轮结束后通过 `system_operations` 查看结果。
+3. 退出前告知用户后果并取得确认。`dev_exit` 必须显式传 `confirm=true` 和布尔值 `clear_data`。本地插件保留快照，传 false。市场插件移除实例后重新下载绑定发行包，只有用户明确要求清除配置和数据时才传 true。普通市场更新用 `marketplace_update`。
+4. 转换前调用 `marketplace_candidates`，多个目标时请用户选择来源与发布者。`convert_marketplace` 传 `id`、`source_id`、`package_id`。普通插件必传 `enter_development`，false 立即迁移到发行版，true 安装发行版后进入未绑定开发状态。已开发插件省略此参数，保留运行快照和源码绑定。市场发布仍走独立的 PR 流程。
 
 ## 重启
 

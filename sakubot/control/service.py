@@ -13,9 +13,9 @@ from .restart import Restart
 from .startup_wake import StartupWake
 
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
-           'plugin.marketplace_install','plugin.git_install','plugin.git_update',
-           'plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev',
-           'plugin.git_unbind_marketplace','config.patch','system.restart'}
+           'plugin.marketplace_install','plugin.marketplace_update','plugin.dev_enable',
+           'plugin.dev_bind','plugin.dev_unbind','plugin.dev_apply','plugin.dev_exit',
+           'plugin.convert_marketplace','config.patch','system.restart'}
 
 
 class Control:
@@ -85,31 +85,26 @@ class Control:
         boolean={'type':'boolean'}
         from ..components import PLUGIN_ID, PACKAGE_ID
         base={'id':{'type':'string','pattern':'^' + PLUGIN_ID + '$'}, 'force':boolean}
-        target={'mode':{'enum':['custom','official','dev']}, 'url':{'type':'string','minLength':1,'maxLength':2000},
-                'ref':{'type':'string','maxLength':200},'subdir':{'type':'string','maxLength':300}}
-        update={**base,'confirm':boolean,'check_token':{'type':'string','pattern':'^[0-9a-f]{64}$'}}
         fields={
             'plugin.toggle':({**base,'enabled':boolean},('id','enabled')),
             'plugin.reload':(base,('id',)),
             'plugin.delete':({**base,'purge':boolean,'confirm':{'const':True}},('id','confirm')),
             'plugin.import':({'path':{'type':'string','minLength':1},'include_data':boolean},('path',)),
             'plugin.export':({'id':base['id'],'include_data':boolean},('id',)),
-            'plugin.git_install':({'url':{'type':'string','minLength':1,'maxLength':2000},
-                                   'ref':{'type':'string','maxLength':200},
-                                   'subdir':{'type':'string','maxLength':300},
-                                   'enable':boolean,
-                                   },('url',)),
             'plugin.marketplace_install':({
                 'source_id':{'type':'string','pattern':'^[a-z][a-z0-9_-]{0,39}$'},
                 'package_id':{'type':'string','pattern':'^' + PACKAGE_ID + '$'},
                 'plugin_id':base['id'],'sha256':{'type':'string','pattern':'^[a-f0-9]{64}$'},
                 'use_mirror':boolean,'enable':boolean,
             },('source_id','package_id','plugin_id','sha256')),
-            'plugin.git_update':(update,('id','check_token')),
-            'plugin.git_switch':({**update,**target},('id','mode','check_token')),
-            'plugin.git_set_dev':({'id':base['id'],**{k:v for k,v in target.items() if k!='mode'}},('id','url')),
-            'plugin.git_remove_dev':({'id':base['id']},('id',)),
-            'plugin.git_unbind_marketplace':({'id':base['id'],'confirm':{'const':True}},('id','confirm')),
+            **{'plugin.' + key: ({'id':base['id']}, ('id',))
+               for key in ('dev_enable','dev_unbind','dev_apply','marketplace_update')},
+            'plugin.dev_bind':({'id':base['id'],'path':{'type':'string','minLength':1}},('id','path')),
+            'plugin.dev_exit':({'id':base['id'],'confirm':{'const':True},'clear_data':boolean},
+                               ('id','confirm','clear_data')),
+            'plugin.convert_marketplace':({'id':base['id'],'source_id':{'type':'string','minLength':1},
+                'package_id':{'type':'string','pattern':'^'+PACKAGE_ID+'$'}, 'enter_development':boolean},
+                ('id','source_id','package_id')),
             'system.restart':({'reason':{'type':'string','minLength':1,'maxLength':2000}, 'progress':{'type':'string','maxLength':20000},
                                'resume':{'type':'string','maxLength':20000},'send_result_to_source':boolean},()),
         }
@@ -122,27 +117,10 @@ class Control:
             jsonschema.validate(payload, object_schema(properties,required))
         except jsonschema.ValidationError as exc:
             raise ValueError('管理操作参数无效：'+'.'.join(str(item) for item in exc.absolute_path)) from None
-        if action in ('plugin.git_install','plugin.git_set_dev','plugin.git_switch') and 'url' in payload:
-            from ..plugin_git import validate_ref, validate_subdir, validate_url
-            validate_url(payload['url'])
-            validate_ref(payload.get('ref', ''))
-            validate_subdir(payload.get('subdir', ''))
 
     async def notify_completed(self):
-        if not self.runtime.config.settings.ready(): return
-        rows=self.runtime.store.rows("SELECT id FROM system_operations WHERE status IN ('done','failed','interrupted') AND json_extract(context,'$.notify')=1 ORDER BY created LIMIT 20")
-        for row in rows:
-            op=self.operations.get(row['id'])
-            if self.runtime.registry.loaded('system_control'):
-                await self.runtime.emit('wake','system_control',
-                    '系统管理操作已结束。用 wake_event_info 确认操作，再按需使用 system_operations 查看结果。',
-                    uid='management-result:' + op['id'],
-                    message_tail=[{'name': 'source', 'source': 'system_control', 'fields': [
-                        {'key': 'operation_status', 'label': '操作状态',
-                         'value': {'done': '完成', 'failed': '失败', 'interrupted': '中断'}[op['status']]}]}],
-                    meta={'management_operation': op['id']},
-                    send_result_to_source=op['context'].get('send_result_to_source',False))
-            self.runtime.store.execute("UPDATE system_operations SET context=json_set(context,'$.notify',json('false')) WHERE id=?",(op['id'],))
+        from .completions import notify_completed
+        await notify_completed(self.runtime)
 
     async def execute(self, op):
         p, action = op['payload'], op['action']
@@ -150,19 +128,12 @@ class Control:
         if action == 'plugin.reload': return await self.plugins.reload(p['id'],force=p.get('force',False))
         if action == 'plugin.delete': return await self.plugins.delete(p['id'],purge=p.get('purge',False),confirm=p.get('confirm',False),force=p.get('force',False))
         if action == 'plugin.import': return await self.plugins.import_archive(p['path'],p.get('include_data',False))
-        if action == 'plugin.git_install':
-            return await self.plugins.install_git(p['url'], p.get('ref',''), p.get('subdir',''),
-                                                  enable=p.get('enable',False), operation_id=op['id'])
         if action == 'plugin.marketplace_install':
-            return await self.plugins.install_git('', marketplace=p, enable=p.get('enable',False), operation_id=op['id'])
-        if action == 'plugin.git_unbind_marketplace':
-            return await self.plugins.unbind_marketplace(p['id'], confirm=p.get('confirm', False))
-        if action in ('plugin.git_update','plugin.git_switch','plugin.git_set_dev','plugin.git_remove_dev'):
-            target = {k:p[k] for k in ('mode','url','ref','subdir') if k in p}
-            if action in ('plugin.git_set_dev','plugin.git_remove_dev'):
-                return await self.plugins.set_dev(p['id'], target or None)
-            return await self.plugins.update_git(p['id'], force=p.get('force',False), operation_id=op['id'],
-                target=target, check_token=p['check_token'], confirm=p.get('confirm',False))
+            return await self.plugins.install_marketplace(p, enable=p.get('enable',False), operation_id=op['id'])
+        if action.startswith('plugin.dev_') or action in ('plugin.convert_marketplace','plugin.marketplace_update'):
+            from .development import change
+            self.validate(action, p)
+            return await change(self.plugins, action.split('.')[1], p, op['id'])
         if action == 'plugin.export':
             path = await self.plugins.export_archive(p['id'],p.get('include_data',False))
             target = self.runtime.config.root/'workspace'/'artifacts'/('plugin-'+p['id']+'-'+op['id'][:8]+'.zip')

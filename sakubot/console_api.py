@@ -106,30 +106,22 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
         version = data.get('version') if isinstance(data, dict) else None
         return await runtime.update_check.ignore(version)
 
-    @app.post('/api/plugin-git/install', dependencies=auth)
-    async def install_git_plugin(request: Request):
-        try:
-            data = await request.json()
-        except Exception:
-            data = None
-        if not isinstance(data, dict):
-            raise HTTPException(422, '请求格式无效')
-        payload = {key: data[key] for key in ('url', 'ref', 'subdir', 'enable') if key in data}
-        return runtime.control.submit('plugin.git_install', payload)
+    @app.get('/api/plugins/{identifier}/development', dependencies=auth)
+    async def development_status(identifier: str):
+        from .control.development import status
+        return await status(runtime, identifier)
 
-    @app.get('/api/plugins/{identifier}/git-check', dependencies=auth)
-    async def check_git_plugin(identifier: str):
-        return await runtime.control.plugins.check_git(identifier)
+    @app.get('/api/plugins/{identifier}/marketplace-candidates', dependencies=auth)
+    async def marketplace_candidates(identifier: str):
+        from .control.development import candidates
+        return await candidates(runtime, identifier)
 
-    @app.post('/api/plugins/{identifier}/git-check', dependencies=auth)
-    async def preview_git_plugin(identifier: str, target: dict):
-        return await runtime.control.plugins.check_git(identifier, target)
-
-    @app.post('/api/plugins/{identifier}/git-{action}', dependencies=auth)
-    async def change_git_plugin(identifier: str, action: str, payload: dict):
-        if action not in ('update', 'switch', 'set-dev', 'remove-dev', 'unbind-marketplace'):
-            raise HTTPException(404, '未知 Git 操作')
-        return runtime.control.submit('plugin.git_' + action.replace('-', '_'), {**payload, 'id': identifier})
+    @app.post('/api/plugins/{identifier}/development/{action}', dependencies=auth)
+    async def change_development(identifier: str, action: str, payload: dict):
+        if action not in ('dev_enable','dev_bind','dev_unbind','dev_apply','dev_exit',
+                          'marketplace_update','convert_marketplace'):
+            raise HTTPException(404, '未知插件操作')
+        return runtime.control.submit('plugin.' + action, {**payload, 'id': identifier})
 
     @app.delete("/api/plugins/{identifier}", dependencies=auth)
     async def delete_plugin(identifier: str, purge: bool = Query(False), confirm: bool = Query(False)):

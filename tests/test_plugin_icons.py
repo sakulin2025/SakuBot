@@ -14,7 +14,7 @@ from sakubot.auth import require_admin
 from sakubot.config import Config
 from sakubot.console_api import register_console_api
 from sakubot.plugin import Registry
-from sakubot.plugin_git import validate_package
+from sakubot.plugin_build import validate_package
 from sakubot.plugin_icons import (
     MAX_ICON_BYTES,
     SVG_SANDBOX_CSP,
@@ -142,7 +142,7 @@ class PluginIconValidationTests(unittest.TestCase):
             )
             self.assertIsNone(resolve_icon_file(pkg, {'icon_file': ''}, strict=True))
 
-            # Path safety & strict validation via plugin_git.validate_package
+            # Path safety & strict validation via plugin_build.validate_package
             for bad_path in ('web/icon.png', '../escape.png', '/abs.png', 'a\\b.png', 'assets/missing.png', 'icon.gif'):
                 _write_package(pkg, manifest={'icon_file': bad_path})
                 with self.assertRaises(ValueError):

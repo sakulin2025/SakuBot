@@ -19,7 +19,7 @@ class TaskTests(unittest.IsolatedAsyncioTestCase):
         self.tasks = Operations(self.store, 'boot', self.state)
 
     def test_shared_queue(self):
-        op = self.tasks.create('plugin.git_update', {'id': 'test', 'check_token': 'private'})
+        op = self.tasks.create('plugin.marketplace_install', {'id': 'test', 'api_token': 'private'})
         with self.tasks.start('sample', '同步') as task:
             task.progress(40, '读取')
             self.assertEqual(self.state.values['systemTasks'][0]['progress'], 40)
@@ -58,8 +58,8 @@ class TaskTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.state.listeners)
 
     def test_inbox_read_and_retry(self):
-        payload = {'id':'example', 'check_token':'private'}
-        old = self.tasks.create('plugin.git_update', payload)
+        payload = {'id':'example', 'api_token':'private'}
+        old = self.tasks.create('plugin.marketplace_install', payload)
         self.tasks.update(old['id'], 'failed', error='offline')
         self.tasks = Operations(self.store, 'second', self.state)
         self.assertTrue(self.state.values['taskInbox'][0]['retryable'])

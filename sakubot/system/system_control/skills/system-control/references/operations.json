@@ -56,11 +56,11 @@
     }
   },
   "system_plugins": {
-    "returns": "list 返回插件数组，scan 返回扫描结果，git_check 返回检查结果，其他操作返回 operation_id，当前轮结束后执行。",
+    "returns": "list、scan、dev_status 和 marketplace_candidates 即时读取。其他动作返回 operation_id，在当前轮结束后执行。",
     "actions": {
       "list": {
         "parameters": {},
-        "returns": "array[object]：当前已安装插件清单，含 name、label、version、builtin、program_path、loaded、selected、availability 等；Git 安装的第三方插件带脱敏 source（type、url、ref、ref_kind、subdir、commit、installed_at、updated_at、page），不返回原始凭据。",
+        "returns": "插件数组，含 name、loaded、selected 和第三方插件的 source（marketplace、development、path、fingerprint、applied_at、page）。",
         "example": {
           "action": "list"
         },
@@ -114,7 +114,7 @@
           "purge": "可选 boolean，是否同时删除插件配置与业务数据，默认 false",
           "force": "可选 boolean，仅在明确允许中断运行任务时为 true"
         },
-        "returns": "排队回执。任务结果 {deleted, data_removed}；删除会停用并移除程序、清除 Git 来源绑定，purge=true 才删除 plugin_data、该插件 KV 及 Agent 历史/待注入上下文。内置基础能力不可删除。",
+        "returns": "排队回执。任务结果 {deleted, data_removed}；删除会停用并移除程序、清除 开发和发行绑定，purge=true 才删除 plugin_data、该插件 KV 及 Agent 历史/待注入上下文。内置基础能力不可删除。",
         "example": {
           "action": "delete"
         },
@@ -142,104 +142,110 @@
         },
         "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       },
-      "git_install": {
+      "dev_status": {
         "parameters": {
-          "url": "必填 Git 仓库地址；不能内嵌账号、令牌、查询参数或片段，私有仓库沿用容器 Git 凭据",
-          "ref": "可选分支、标签或 commit；留空时安装时解析并固定默认分支，后续检查和更新不重新解析远程 HEAD",
-          "subdir": "可选仓库内插件包子目录；留空使用根目录或自动识别唯一合法子包，多包时必填",
-          "enable": "可选 boolean，安装完成后是否启用，默认 false"
+          "id": "必填，已安装插件完整 ID"
         },
-        "returns": "排队回执。任务结果 {name, commit, ref, ref_kind, subdir, enabled, installed, source}；先在暂存目录克隆、校验清单/入口/语法/依赖/兼容范围与符号链接，并按需构建页面，再发布程序并记录来源。自动安装声明的 Python wheel，删除时清理不再使用的托管依赖。不执行 npm install、setup.py 或安装脚本。依赖冲突或 requires.sakubot 不兼容会拒绝。",
+        "returns": "返回开发状态、绑定目录、最近应用指纹和时间、页面构建信息、changed 和 unavailable。",
         "example": {
-          "action": "git_install"
-        },
-        "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
-      },
-      "git_check": {
-        "parameters": {
-          "id": "必填，Git 插件 ID",
-          "mode": "目标来源 custom 普通源、official 绑定市场或旧官方源或 dev 开发源，检查当前来源时省略",
-          "url": "新仓库地址，使用已保存来源时省略",
-          "ref": "分支、标签或完整提交，留空解析默认分支",
-          "subdir": "插件包相对目录，默认自动识别"
-        },
-        "returns": "同步返回 source、target、commit、remote_commit、relation（ahead/same/behind/diverged/unrelated/unknown）、ahead/behind 数量、local_modified、sdk_changed、warnings、check_token。市场版本与修订见 marketplace.version 和 marketplace.revision，remote_commit 为安装包 SHA-256。update_available 仅表示目标领先。",
-        "example": {
-          "action": "git_check",
-          "id": "example_plugin"
+          "action": "dev_status",
+          "id": "demo"
         }
       },
-      "git_update": {
+      "dev_enable": {
         "parameters": {
-          "id": "必填，Git 插件 ID",
-          "check_token": "必填，与本次目标一致的 git_check 检查凭据",
-          "confirm": "有警告且用户明确确认本次覆盖时才传 true",
-          "force": "仅明确允许中断任务时为 true"
+          "id": "必填，已安装插件完整 ID"
         },
-        "returns": "排队更新当前源，返回 operation_id。完成后检查 updated、commit、dependencies_changed。",
+        "returns": "返回 operation_id。开启开发状态，运行版本保持不变。",
         "example": {
-          "action": "git_update",
-          "id": "example_plugin",
-          "check_token": "<git_check.check_token>"
+          "action": "dev_enable",
+          "id": "demo"
         }
       },
-      "git_switch": {
+      "dev_bind": {
         "parameters": {
-          "id": "必填，Git 插件 ID",
-          "mode": "目标来源 custom 普通源、official 绑定市场或旧官方源或 dev 开发源，检查当前来源时省略",
-          "url": "新仓库地址，使用已保存来源时省略",
-          "ref": "分支、标签或完整提交，留空解析默认分支",
-          "subdir": "插件包相对目录，默认自动识别",
-          "check_token": "必填，与本次目标一致的 git_check 检查凭据",
-          "confirm": "有警告且用户明确确认本次覆盖时才传 true",
-          "force": "仅明确允许中断任务时为 true"
+          "id": "必填，已安装插件完整 ID",
+          "path": "必填，/share 或 /data/workspace 内直接包含 plugin.json 和 __init__.py 的绝对目录"
         },
-        "returns": "按检查时的目标参数切换并更新，mode 必填。切回市场仅传 mode=official，开发源可用已保存配置或新地址。返回 operation_id。",
+        "returns": "返回 operation_id。仅绑定源码目录，之后须显式编译应用。",
         "example": {
-          "action": "git_switch",
-          "id": "example_plugin",
-          "mode": "official",
-          "check_token": "<git_check.check_token>"
+          "action": "dev_bind",
+          "id": "demo",
+          "path": "/share/plugins/demo"
         }
       },
-      "git_set_dev": {
+      "dev_unbind": {
         "parameters": {
-          "id": "必填，Git 插件 ID",
-          "url": "新仓库地址，使用已保存来源时省略",
-          "ref": "分支、标签或完整提交，留空解析默认分支",
-          "subdir": "插件包相对目录，默认自动识别"
+          "id": "必填，已安装插件完整 ID"
         },
-        "returns": "保存未使用的开发源，url 必填，不切换。正在使用时通过 git_switch 修改。返回 operation_id。",
+        "returns": "返回 operation_id。解除源码绑定，保留开发状态和运行快照。",
         "example": {
-          "action": "git_set_dev",
-          "id": "example_plugin",
-          "url": "file:///data/workspace/projects/example_plugin"
+          "action": "dev_unbind",
+          "id": "demo"
         }
       },
-      "git_remove_dev": {
+      "dev_apply": {
         "parameters": {
-          "id": "必填，Git 插件 ID"
+          "id": "必填，已安装插件完整 ID"
         },
-        "returns": "移除未使用的开发源配置，返回 operation_id。",
+        "returns": "返回 operation_id。暂存并校验源码、构建页面、处理依赖后替换，保留启用状态。",
         "example": {
-          "action": "git_remove_dev",
-          "id": "example_plugin"
+          "action": "dev_apply",
+          "id": "demo"
         }
       },
-      "git_unbind_marketplace": {
+      "dev_exit": {
         "parameters": {
-          "id": "仅限旧版 Git 市场绑定。ZIP 发行包请用 git_switch 切换开发源",
-          "confirm": "必须为 true，须在用户明确确认解除市场检查绑定并改由仓库直接拉取更新的风险后提供"
+          "id": "必填，已安装插件完整 ID",
+          "confirm": "用户明确确认后必填 true",
+          "clear_data": "必填 boolean，是否清除配置和数据，本地插件必须为 false"
         },
-        "returns": "解除市场绑定并切换为直接检查仓库分支，返回 operation_id。",
+        "returns": "返回 operation_id。本地插件保留快照，市场插件删除当前实例后重新拉取发行包。",
         "example": {
-          "action": "git_unbind_marketplace",
-          "id": "example_plugin",
-          "confirm": true
+          "action": "dev_exit",
+          "id": "demo",
+          "confirm": true,
+          "clear_data": false
+        }
+      },
+      "marketplace_candidates": {
+        "parameters": {
+          "id": "必填，已安装插件完整 ID"
+        },
+        "returns": "返回兼容且未安装的同短 ID 目标数组，含 source_id、source_name、package_id、version 和 revision。",
+        "example": {
+          "action": "marketplace_candidates",
+          "id": "demo"
+        }
+      },
+      "convert_marketplace": {
+        "parameters": {
+          "id": "必填，已安装插件完整 ID",
+          "source_id": "明确选定的市场源",
+          "package_id": "含发布者的完整包 ID",
+          "enter_development": "普通插件必填 boolean，安装发行包后是否进入开发状态。已开发时省略"
+        },
+        "returns": "返回 operation_id。迁移身份、配置、数据与引用。已开发的插件保留当前快照和目录绑定。",
+        "example": {
+          "action": "convert_marketplace",
+          "id": "demo",
+          "source_id": "official",
+          "package_id": "demo@example",
+          "enter_development": false
+        }
+      },
+      "marketplace_update": {
+        "parameters": {
+          "id": "必填，已安装插件完整 ID"
+        },
+        "returns": "返回 operation_id。更新普通市场插件到较新的发行版本或构建修订。",
+        "example": {
+          "action": "marketplace_update",
+          "id": "demo"
         }
       }
     },
-    "errors": "非 Git 安装的插件不能 git_check 或 git_update；git_install/git_update 参数无效、依赖不满足、框架版本不兼容、ID 冲突或页面构建失败时拒绝操作。git_check 同步抛错；排队操作将失败记录在 system_operations。"
+    "errors": "仅第三方插件支持开发和转换。目录越界、清单不匹配、目标冲突或缺少确认会拒绝操作。"
   },
   "system_restart": {
     "returns": "返回值: object\n返回值.operation_id: string（可省略）；排队管理操作 ID\n返回值.id: string（可省略）；操作 ID\n返回值.status: string；管理操作状态\n返回值.execution: string（可省略）；after_current_wake 表示本轮结束后执行\n返回值.action: string（可省略）；管理动作\n返回值.payload: object（可省略）；操作请求\n返回值.payload 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值.result（分支1）: object（可省略）\n返回值.result（分支1） 的具体键由该操作和上游接口决定；未说明时查插件源码或接口文档。\n返回值.result（分支2）: array（可省略）\n返回值.result（分支2）[]: 任意JSON\n返回值.result（分支3）: string（可省略）\n返回值.result（分支4）: integer（可省略）\n返回值.result（分支5）: number（可省略）\n返回值.result（分支6）: boolean（可省略）\n返回值.result（分支7）: null（可省略）\n返回值.error: string（可省略）；失败说明"

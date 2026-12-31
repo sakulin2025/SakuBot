@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sakubot import preinstalled, plugin_git
+from sakubot import preinstalled, plugin_build
 from sakubot.components import builtin
 from sakubot.store import Store
 
@@ -27,31 +27,31 @@ class PreinstalledTests(unittest.TestCase):
             (package / '__init__.py').write_text('# bundled')
             (package / 'plugin.json').write_text(json.dumps({'name': name}))
         (packages / 'sources.json').write_text(json.dumps({
-            name: {'url': f'https://example.org/sbp-{name}.git', 'ref': 'main',
-                   'ref_kind': 'branch', 'commit': 'a' * 40, 'subdir': ''}
+            name: {'package_id': preinstalled.package_id(name), 'version':'1.0.0',
+                   'revision':1,'web':{'build':'none'}, 'sha256':'a'*64}
             for name in preinstalled.IDS}))
         self.enterContext(patch.object(preinstalled, 'PACKAGES', packages))
 
-    def test_retired_bundle_keeps_installed_program_and_git_source(self):
+    def test_retired_bundle_keeps_installed_program_as_local(self):
         self.assertNotIn('minecraft_status', preinstalled.IDS)
         program = self.plugins / 'minecraft_status'
         program.mkdir()
         (program / '__init__.py').write_text('# keep')
         self.store.kv_set(preinstalled.KEY, {'status': 'complete', 'ids': ['minecraft_status'],
                                              'messaging_converted': True})
-        plugin_git.save_sources(self.store, {'minecraft_status': {'commit': 'a' * 40}})
+        plugin_build.save_sources(self.store, {'minecraft_status': {'commit': 'a' * 64}})
         preinstalled.bootstrap(self.config, self.store)
         self.assertNotIn('minecraft_status', self.store.kv_get(preinstalled.KEY)['ids'])
         self.assertEqual((program / '__init__.py').read_text(), '# keep')
-        self.assertIn('minecraft_status', plugin_git.load_sources(self.store))
+        self.assertIn('minecraft_status', plugin_build.load_sources(self.store))
 
     def test_fresh_and_deleted(self):
         self.config.fresh_install = True
         preinstalled.bootstrap(self.config, self.store)
         self.assertEqual(set(preinstalled.IDS), {p.name for p in self.plugins.iterdir()})
-        sources = plugin_git.load_sources(self.store)
+        sources = plugin_build.load_sources(self.store)
         self.assertEqual(set(sources), set(preinstalled.IDS))
-        self.assertEqual(sources['qq']['commit'], 'a' * 40)
+        self.assertEqual(sources['qq']['sha256'], 'a' * 64)
         state = self.store.kv_get(preinstalled.KEY)
         for name in ('qq', 'mattermost'):
             self.assertFalse(builtin(name))
@@ -75,7 +75,7 @@ class PreinstalledTests(unittest.TestCase):
         self.assertEqual(set(self.store.kv_get(preinstalled.KEY)['ids']), {'qq', 'mattermost'})
         self.assertEqual({p.name for p in self.plugins.iterdir()}, {'qq', 'mattermost'})
 
-        self.assertEqual(plugin_git.load_sources(self.store)['mattermost']['commit'], 'a' * 40)
+        self.assertEqual(plugin_build.load_sources(self.store)['mattermost']['sha256'], 'a' * 64)
 
     def test_legacy_binding_marks_changed_source_and_respects_replacement(self):
         self.store.kv_set(preinstalled.KEY, {'status': 'complete', 'messaging_converted': True,
@@ -83,16 +83,16 @@ class PreinstalledTests(unittest.TestCase):
         (self.plugins / 'qq').mkdir()
         (self.plugins / 'qq/__init__.py').write_text('# edited')
         custom = {'url': 'https://example.org/custom.git'}
-        plugin_git.save_sources(self.store, {'mattermost': custom})
+        plugin_build.save_sources(self.store, {'mattermost': custom})
         preinstalled.bootstrap(self.config, self.store)
-        sources = plugin_git.load_sources(self.store)
-        self.assertEqual(sources['qq']['commit'], '')
+        sources = plugin_build.load_sources(self.store)
+        self.assertEqual(sources['qq']['sha256'], '')
         self.assertEqual(sources['qq']['program_hash'], '')
-        self.assertEqual(sources['mattermost'], custom)
+        self.assertEqual(sources['mattermost'], {})
         self.assertNotIn('ssh_devices', sources)
-        plugin_git.save_sources(self.store, {})
+        plugin_build.save_sources(self.store, {})
         preinstalled.bootstrap(self.config, self.store)
-        self.assertEqual(plugin_git.load_sources(self.store), {})
+        self.assertEqual(plugin_build.load_sources(self.store), {})
 
     def test_existing_mimo_binds_after_initial_repository_migration(self):
         self.store.kv_set(preinstalled.KEY, {'status': 'complete', 'ids': ['qq'],
@@ -103,10 +103,10 @@ class PreinstalledTests(unittest.TestCase):
         (local / '__init__.py').write_text('# bundled')
         (local / 'plugin.json').write_text('{"name":"mimo_audio"}')
         preinstalled.bootstrap(self.config, self.store)
-        sources = plugin_git.load_sources(self.store)
+        sources = plugin_build.load_sources(self.store)
         self.assertEqual(set(sources), {'mimo_audio'})
-        self.assertEqual(sources['mimo_audio']['commit'], 'a' * 40)
+        self.assertEqual(sources['mimo_audio']['sha256'], 'a' * 64)
         self.assertEqual(self.store.kv_get('mimo_audio:custom'), 'saved')
-        plugin_git.save_sources(self.store, {})
+        plugin_build.save_sources(self.store, {})
         preinstalled.bootstrap(self.config, self.store)
-        self.assertEqual(plugin_git.load_sources(self.store), {})
+        self.assertEqual(plugin_build.load_sources(self.store), {})

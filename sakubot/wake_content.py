@@ -15,6 +15,7 @@ LEGACY_QQ = re.compile(r'\A外部会话消息 · (Group|Private):\d+\n([^\n]+?)�
 INTERNAL_FIELDS = {
     'wake_details', 'message_tail', 'prompt_text', 'segments', 'raw', 'packet', 'injected_context', 'history_context',
     'temporary_context', 'reply_context', 'source_risk_warning', 'source_change_notice',
+    'wake_merge', 'wake_group', 'wake_owner', 'insertion_mode',
     'image_paths', 'wake_request_id', 'wake_run_id', 'absorbed_run_id', 'insertion_run_id',
 }
 SECRET_FIELD = re.compile(r'(^|[_-])(authorization|token|password|secret|credential|cookie|api[_-]?key)([_-]|$)', re.I)

@@ -11,7 +11,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from packaging.version import Version
 
-from .plugin_git import SEMVER
+from .plugin_build import SEMVER
 from .plugin_packages import MAX_EXPANDED, MAX_FILES
 
 LOCAL_MARKET = Path('/opt/sakubot-marketplace')
@@ -123,11 +123,11 @@ async def stage_release(stage, release, name, *, local_directory=None):
             raise ValueError('本地市场安装包不存在')
         with archive.open('rb') as source:
             digest = await asyncio.to_thread(hashlib.file_digest, source, 'sha256')
-            if digest.hexdigest() != release['commit']:
+            if digest.hexdigest() != release['sha256']:
                 raise ValueError('市场安装包 SHA-256 校验失败')
             source.seek(0)
-            await asyncio.to_thread(unpack, source, stage / 'repo', name, release['ref'], release['marketplace'])
-        return release['commit']
-    await download(release['url'], archive, release['commit'])
-    await asyncio.to_thread(unpack, archive, stage / 'repo', name, release['ref'], release['marketplace'])
-    return release['commit']
+            await asyncio.to_thread(unpack, source, stage / 'repo', name, release['version'], release['marketplace'])
+        return release['sha256']
+    await download(release['url'], archive, release['sha256'])
+    await asyncio.to_thread(unpack, archive, stage / 'repo', name, release['version'], release['marketplace'])
+    return release['sha256']

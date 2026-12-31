@@ -2,7 +2,7 @@
   <img src="docs/assets/sakubot.svg" alt="SakuBot" width="408" />
 </h1>
 
-<p align="center">v1.5.0</p>
+<p align="center">v1.6.0</p>
 
 除另有声明外，本仓库的源代码采用 [Mozilla Public License 2.0（MPL-2.0）](LICENSE) 授权。
 
@@ -338,6 +338,6 @@ QQ 插件管理页统一提供 NapCat、人物、外部消息回应三个标签�
 
 - [脚本自动化与插件触发源](docs/scripts.md)
 
-[系统管理与 Git 插件开发](docs/system-control.md)介绍独立 Git 工作区、切换仓库与分支、更新检查和风险确认。预装插件跟随[插件市场](docs/plugin-marketplace.md)更新，可切换至独立 Git 开发源。
+[系统管理与插件开发](docs/system-control.md)介绍源码目录绑定、编译应用、退出开发状态与市场身份转换。
 
 业务能力采用技能优先模式：`skill_search → skill_read → skill_tool`；需要逐步交互时 `tool_search → tool_load`。插件和 MCP 的完整函数目录保存在框架，模型按需加载。开发与迁移见 [技能执行与检索](docs/skill-execution.md)。

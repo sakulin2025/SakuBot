@@ -184,8 +184,13 @@ class AgentHandle:
         instance = self.instance
         if instance.resetting:
             raise RuntimeError("Agent 正在重置")
-        if kwargs.get('insertion', 'queue') not in (('queue', 'next_boundary', 'same_source_boundary') if instance.id == 'main' else ('queue', 'next_boundary')):
+        if kwargs.get('insertion', 'queue') not in (('queue', 'boundary', 'next_boundary', 'same_source_boundary') if instance.id == 'main' else ('queue', 'next_boundary')):
             raise ValueError('唤醒插入模式无效')
+        if instance.id == 'main':
+            from .wake_scheduler import admission
+            admission(kwargs.get('insertion', 'queue'), kwargs.get('merge'), kwargs.get('group', ''))
+        elif kwargs.get('merge') is not None or kwargs.get('group'):
+            raise ValueError('合并策略仅适用于主 Agent')
         injected = instance.take_pending(self.owner)
         task = AgentWakeTask(instance, instance.run(goal, _injected=injected, _owner=self.owner, **kwargs))
         instance.tasks[task] = self.owner
@@ -338,11 +343,11 @@ class AgentInstance:
         self.tools.clear()
         self.callbacks.clear()
 
-    async def run(self, goal, *, invocation=None, context="", instructions="", persist=True, timeout=300, run_id=None, target=None, metadata=None, temporary_context="", wake_details=None, message_tail=None, insertion='queue', _injected=None, _owner=''):
+    async def run(self, goal, *, invocation=None, context="", instructions="", persist=True, timeout=300, run_id=None, target=None, metadata=None, temporary_context="", wake_details=None, message_tail=None, insertion='queue', merge=None, group='', _injected=None, _owner=''):
         self.ensure_active()
         if self.ephemeral:
             persist = False
-        if insertion not in (('queue', 'next_boundary', 'same_source_boundary') if self.id == 'main' else ('queue', 'next_boundary')):
+        if insertion not in (('queue', 'boundary', 'next_boundary', 'same_source_boundary') if self.id == 'main' else ('queue', 'next_boundary')):
             raise ValueError('唤醒插入模式无效')
         if not isinstance(instructions, str) or len(instructions) > 200000:
             raise ValueError("本轮任务要求无效")
@@ -353,8 +358,10 @@ class AgentInstance:
             if instructions:
                 contexts.append({"role": "user", "content": '【本轮任务要求】\n' + instructions, "_temporary": True})
             return await self.runtime.emit("wake", "agent-instance", goal or "处理注入的上下文", target=target,
-                meta={**(metadata or {}), "injected_context": contexts}, temporary_context=temporary_context,
-                wake_details=wake_details, message_tail=message_tail, insertion=insertion)
+                meta={**(metadata or {}), "injected_context": contexts, "wake_owner": _owner}, temporary_context=temporary_context,
+                wake_details=wake_details, message_tail=message_tail, insertion=insertion, merge=merge, group=group)
+        if merge is not None or group:
+            raise ValueError('合并策略仅适用于主 Agent')
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 200000:
             raise ValueError("Agent 任务无效")
         temporary_messages(temporary_context)

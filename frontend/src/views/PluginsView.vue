@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, reactive } from 'vue'
+import { ref, computed } from 'vue'
 import { api } from '../api'
 import { useConsole } from '../stores/console'
 import { sessionToken, unauthorized } from '../credentials'
@@ -9,7 +9,7 @@ import UiBadge from '../components/UiBadge.vue'
 import UiModal from '../components/UiModal.vue'
 import UiEmpty from '../components/UiEmpty.vue'
 import PluginSettingsDialog from '../components/PluginSettingsDialog.vue'
-import GitSourceDialog from '../components/GitSourceDialog.vue'
+import DevelopmentDialog from '../components/DevelopmentDialog.vue'
 import type { PluginInfo } from '../types'
 const store = useConsole()
 const search = ref('')
@@ -26,29 +26,9 @@ const exporting = ref<PluginInfo | null>(null),
   exportData = ref(false)
 const deleting = ref<PluginInfo | null>(null),
   purge = ref(false)
-const gitInstalling = ref(false)
-const gitDraft = reactive({ url: '', ref: '', subdir: '', enable: false })
-const gitSourcePlugin = ref<PluginInfo | null>(null)
+const developmentPlugin = ref<PluginInfo | null>(null)
 function fail(error: unknown, fallback: string) {
   store.toast(error instanceof Error ? error.message : fallback, true)
-}
-function openGitInstall() {
-  gitInstalling.value = true
-  Object.assign(gitDraft, { url: '', ref: '', subdir: '', enable: false })
-}
-async function installGit() {
-  const url = gitDraft.url.trim()
-  if (!url || busy.value) return
-  gitInstalling.value = false
-  try {
-    await api('plugin-git/install', {
-      method: 'POST',
-      body: { url, ref: gitDraft.ref.trim(), subdir: gitDraft.subdir.trim(), enable: gitDraft.enable },
-      timeout: 30000,
-    })
-  } catch (error) {
-    fail(error, '安装失败')
-  }
 }
 function stateLabel(state?: string) {
   return state === 'enabled'
@@ -167,7 +147,7 @@ async function removePlugin() {
     </div>
   </div>
   <Teleport to="body"><div class="floating-actions">
-    <SButton icon="git" :disabled="busy" @click="openGitInstall">Git 安装</SButton>
+
     <SButton icon="upload" :disabled="busy" @click="openImport">导入</SButton>
   </div></Teleport>
   <div class="plugin-section">
@@ -193,6 +173,7 @@ async function removePlugin() {
         <h2>{{ plugin.label }}</h2>
         <UiBadge v-if="plugin.required" status="enabled" label="基础能力" class="plugin-core-tag" />
         <UiBadge v-else-if="plugin.builtin" status="neutral" label="内置" :dot="false" class="plugin-core-tag" />
+        <UiBadge v-else-if="plugin.source?.development" status="warning" label="开发中" :dot="false" class="plugin-core-tag" />
         <UiBadge v-else-if="plugin.source?.marketplace" status="neutral" label="市场" :dot="false" class="plugin-core-tag" />
         <UiBadge v-else-if="plugin.preinstalled" status="neutral" label="预装" :dot="false" class="plugin-core-tag" />
       </div>
@@ -229,11 +210,11 @@ async function removePlugin() {
           <SButton
             v-if="plugin.source"
             class="plugin-action"
-            icon="git"
+            icon="code"
             :disabled="busy"
-            title="插件来源与更新"
-            aria-label="插件来源与更新"
-            @click="gitSourcePlugin = plugin"
+            title="开发与发行"
+            aria-label="开发与发行"
+            @click="developmentPlugin = plugin"
           />
           <SButton
             v-if="!plugin.builtin"
@@ -293,53 +274,8 @@ async function removePlugin() {
       <SButton variant="danger" :loading="busy" @click="removePlugin">确认删除</SButton>
     </template>
   </UiModal>
-  <UiModal :open="gitInstalling" title="Git 安装" @close="gitInstalling = false">
-    <form id="git-install-form" class="git-form" @submit.prevent="installGit">
-      <SFormItem label="仓库地址" for="git-url" required>
-        <SInput
-          id="git-url"
-          v-model="gitDraft.url"
-          required
-          maxlength="2000"
-          placeholder="https://example.com/plugin.git"
-
-        />
-      </SFormItem>
-      <SFormItem label="分支或标签" for="git-ref">
-        <SInput
-          id="git-ref"
-          v-model="gitDraft.ref"
-          maxlength="200"
-          placeholder="默认分支"
-
-        />
-      </SFormItem>
-      <SFormItem label="子目录" for="git-subdir">
-        <SInput
-          id="git-subdir"
-          v-model="gitDraft.subdir"
-          maxlength="300"
-          placeholder="可选"
-
-        />
-      </SFormItem>
-      <SFormItem label="安装后启用"><SCheckbox aria-label="安装后启用" v-model="gitDraft.enable" /></SFormItem>
-      <p class="git-warning">第三方插件将在 SakuBot 进程中执行代码。</p>
-    </form>
-    <template #footer>
-      <SButton @click="gitInstalling = false">取消</SButton>
-      <SButton
-        variant="primary"
-        form="git-install-form"
-        type="submit"
-        :disabled="!gitDraft.url.trim()"
-      >
-        安装
-      </SButton>
-    </template>
-  </UiModal>
-  <GitSourceDialog v-if="gitSourcePlugin?.source" :name="gitSourcePlugin.name"
-    :initial="gitSourcePlugin.source" @close="gitSourcePlugin = null" />
+  <DevelopmentDialog v-if="developmentPlugin?.source" :name="developmentPlugin.name"
+    :initial="developmentPlugin.source" @close="developmentPlugin = null" />
 </template>
 
 <style scoped>

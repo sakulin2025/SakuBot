@@ -9,8 +9,8 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | 模块 | 职责 |
 | --- | --- |
 | `control/operations.py` | SQLite 操作队列、状态、脱敏结果、构建日志 |
-| `control/plugins.py` | 发现、启停、重载、删除、导入导出、Git 安装/检查/更新 |
-| `plugin_git.py` | Git 地址与引用校验、浅克隆、包校验、页面构建、来源记录脱敏 |
+| `control/plugins.py` | 发现、启停、重载、删除、导入导出、市场安装和插件开发 |
+| `plugin_build.py` | 包校验、页面构建、开发与发行记录 |
 | `control/configuration.py` | 配置验证、增量应用，不再全量停止 Runtime |
 | `control/restart.py` | 重启意图、监督进程通信、恢复唤醒 |
 | `control/startup_wake.py` | 独立预约和投递一次下次启动唤醒 |
@@ -26,13 +26,13 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | 函数 | 功能 |
 | --- | --- |
 | `system_status` | 版本、平台、运行状态、重启支持、插件和脱敏配置 |
-| `system_plugins` | 列表、增量扫描、启用、停用、重载、删除、ZIP 导入导出、Git 安装与手动检查/更新 |
+| `system_plugins` | 列表、增量扫描、启用、停用、重载、删除、ZIP 导入导出、源码开发与市场转换 |
 | `system_config` | 读取或更新框架 Settings |
 | `system_operations` | 查询结果、构建日志，取消尚未执行的操作 |
 | `system_restart` | 本轮结束后重启，可在新进程中继续目标 |
 | `system_startup_wake` | 独立预约、查看或取消下一次启动唤醒 |
 
-变更返回持久 `operation_id`，不代表执行成功。主智能体提交的操作等当前 wake 完整结束并保存后执行，不能在当前轮循环等待。操作完成或失败后，会发送一次去重的 wake 告知主智能体，再查询操作详情并继续目标；报告标志沿用提交时的 `send_result_to_source`，网页始终可见。重启本身仅在提供 `resume` 时唤醒。
+变更返回持久 `operation_id`，不代表执行成功。主智能体提交的操作等当前 wake 完整结束并保存后执行，不能在当前轮循环等待。同一轮提交且投递开关相同的待通知操作全部结束后，主智能体收到一条汇总唤醒。用 `wake_event_info` 查看 `management_operations` 中的操作 ID 和状态，再用 `system_operations` 查询各项结果与日志。报告标志沿用提交时的 `send_result_to_source`，网页始终可见。重启本身仅在提供 `resume` 时唤醒。
 
 操作状态：`queued / running / done / failed / cancelled / interrupted / restarting`。进程中断后，已经执行中的操作标为 `interrupted`，不会重放；未开始的操作继续排队。重启意图独立恢复。
 
@@ -42,20 +42,16 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 
 重载清理目标插件的注册项和 Python 子模块缓存，再执行入口与启动钩子。默认等目标插件的工具与智能体任务结束，最多等待五分钟；`force=true` 才中断任务。基础能力不能单独停用、删除或重载，需要时重启系统。
 
-代码回滚仅恢复程序，不回滚数据迁移、已发消息、SSH 命令或外部设备操作。Python 依赖的已导入模块不能靠单插件重载可靠替换，依赖变化后应重启。
+框架回滚不能撤销插件自行执行的数据迁移、已发消息、SSH 命令或外部设备操作。Python 依赖的已导入模块不能靠单插件重载可靠替换，依赖变化后应重启。
 
-`system_plugins` 的插件包动作也复用操作队列：`import` 传 `path`（容器内 ZIP 路径）和可选 `include_data`，排队暂存校验后发布，默认不启用、不恢复数据；`export` 传 `id` 和可选 `include_data`，结果写入 `/data/workspace/artifacts/plugin-<id>-<operation>.zip`，含数据时可能包含密钥。`list` 对 Git 安装插件返回脱敏 `source`。
+`system_plugins` 的插件包动作也复用操作队列：`import` 传 `path`（容器内 ZIP 路径）和可选 `include_data`，排队暂存校验后发布，默认不启用、不恢复数据；`export` 传 `id` 和可选 `include_data`，结果写入 `/data/workspace/artifacts/plugin-<id>-<operation>.zip`，含数据时可能包含密钥。`list` 对第三方插件返回 `source`。
 
-Git 安装使用 `git_install`，传 `url` 和可选的 `ref`、`subdir`、`enable`。默认不启用，留空引用时固定默认分支。
+## 插件开发状态
 
-## 使用 Git 开发插件
-
-1. 阅读 `/app/plugin-sdk/docs/plugin-development.md`，使用 `system_plugins(action=list)` 查看插件 ID、当前提交和 `source.active`。预装和市场插件通过 `source.marketplace.package_id` 绑定发行包，`source.dev` 是可选开发源。
-2. 使用 `workspace_shell` 在容器的 `/data/workspace/projects/<id>` 克隆或初始化独立仓库。通过文件工具或 Shell 编辑、检查、测试，核对 `git status` 和 `git diff`，按用户授权提交和推送。不要直接修改 `/data/plugins`。部署读取 Git 提交，未提交文件不会随更新生效。
-3. 本地开发可用 `file:///data/workspace/projects/<id>` 和已提交的分支，无需推送。普通插件使用 `mode=custom` 和 `url`，可传 `ref`、`subdir`。预装和市场插件使用 `mode=dev` 和相同的仓库参数，可指向 Fork 或同 ID 的其他实现。仅保存开发源用 `git_set_dev`，使用已保存开发源只需 `mode=dev`。编辑正在使用的开发源要切换并更新。切回绑定的市场版本只传 `mode=official`，之后可用 `git_remove_dev` 移除开发源。
-4. 先调用 `git_check`，传 `id` 和拟切换的目标参数，检查当前来源时只传 `id`。核对 `commit`、`remote_commit`、`relation`、`ahead`、`behind`、`local_modified` 和 `sdk_changed`。只有目标领先才标记 `update_available`。市场包按插件版本和构建修订 marketplace.revision 比较，remote_commit 为安装包 SHA-256，版本见 marketplace.version。
-5. 切换时用 `git_switch` 原样提交目标参数，更新当前源用 `git_update`。两者都要传 `id` 和本次 `check_token`。若 `warnings` 非空，向用户列明回退、分叉、无共同历史、未知关系或覆盖本地改动等风险，获得明确确认后才传 `confirm=true`。`force` 只允许中断任务。检查失效时重新检查，不能沿用旧确认。
-6. 变更排队，在本轮结束后执行。用 `system_operations` 查看结果。框架在暂存目录校验同名包、解析依赖并构建页面，失败时恢复原程序和来源。成功后保留启用状态、配置和业务数据，依赖变化时按提示重启。历史版本由 Git 管理，回退可切至明确的提交，无法撤销业务数据迁移或外部操作。
+1. 用 `system_plugins(action=list)` 查已安装的完整 ID 和发行绑定。仅第三方插件可开发。调用 `dev_enable` 开启开发状态，再调用 `dev_bind`，传入 `id` 和 `path`。目录必须是持久挂载的 `/share/...` 或 `/data/workspace/...` 下的绝对路径，直接包含 `plugin.json` 和 `__init__.py`。禁止路径穿越和符号链接。请勿直接编辑运行目录。
+2. 绑定不替换程序。用 `dev_status` 检查变化，显式调用 `dev_apply` 才从当前文件构建 SDK 页面、校验依赖并替换运行快照。用 `dev_unbind` 解除目录绑定。写操作排队，当前轮结束后通过 `system_operations` 查看结果。
+3. 退出前告知用户后果并取得确认。`dev_exit` 必须显式传 `confirm=true` 和布尔值 `clear_data`。本地插件保留快照，传 false。市场插件移除实例后重新下载绑定发行包，只有用户明确要求清除配置和数据时才传 true。普通市场更新用 `marketplace_update`。
+4. 转换前调用 `marketplace_candidates`，多个目标时请用户选择来源与发布者。`convert_marketplace` 传 `id`、`source_id`、`package_id`。普通插件必传 `enter_development`，false 立即迁移到发行版，true 安装发行版后进入未绑定开发状态。已开发插件省略此参数，保留运行快照和源码绑定。市场发布仍走独立的 PR 流程。
 
 ## 重启与恢复
 
@@ -99,9 +95,9 @@ operation = runtime.control.operations.get(receipt['operation_id'])
 - `GET /api/system-operations/{id}`
 - `POST /api/system-operations`，正文 `{"action":"...","payload":{...}}`
 - `DELETE /api/system-operations/{id}`，仅取消排队项
-- `POST /api/plugin-git/install`，Git 安装入口
-- `GET /api/plugins/{id}/git-check`，手动只读检查
-- `POST /api/plugins/{id}/git-update`，Git 更新入口
+- `GET /api/plugins/{id}/development` 查询状态和源码变化
+- `GET /api/plugins/{id}/marketplace-candidates` 获取可转换目标
+- `POST /api/plugins/{id}/development/{action}` 排队执行上述开发与发行写操作
 
 工具声明支持 `self.tool(..., audience='main')`，仅主智能体及 main_fork_tools_enabled 允许的主副本直接模型调用可用。模型工具和原生技能共用调用范围、可见性与实时撤权策略；Plugin.call_tool、脚本及插件智能体不能调用专属功能。开关默认开启，关闭即时撤权，重新开启从新的唤醒轮生效。默认 all 为通用，已获授权的插件智能体可以使用自动化编排。
 
@@ -109,6 +105,6 @@ operation = runtime.control.operations.get(receipt['operation_id'])
 
 框架内部通过 `runtime.console_state.set(key, value)` 发布 JSON 状态，通过 `remove(key)` 删除。状态仅驻留当前进程，重启时由所属服务重新发布。控制台独立连接 `/api/state/live`，首帧提交管理令牌，认证后接收完整 snapshot，随后按键接收 set 或 remove。同一键的连续更新可合并，重连以全量快照为准。
 
-`systemTasks` 仅包含排队、运行和重启中的摘要。`systemTaskHistory` 变化通知活动中心刷新历史。已结束记录通过 `GET /api/system-tasks?before=<seq>` 按创建序号倒序读取，每页展示 50 条，第 51 条表示还有下一页。管理操作与插件任务共用 system_operations，管理操作保留原有执行顺序、回执和日志。市场和 Git 的百分比表示执行阶段，不代表下载字节比例。
+`systemTasks` 仅包含排队、运行和重启中的摘要。`systemTaskHistory` 变化通知活动中心刷新历史。已结束记录通过 `GET /api/system-tasks?before=<seq>` 按创建序号倒序读取，每页展示 50 条，第 51 条表示还有下一页。管理操作与插件任务共用 system_operations，管理操作保留原有执行顺序、回执和日志。市场和开发操作的百分比表示执行阶段，不代表下载字节比例。
 
-`taskInbox` 包含活动任务和未读终态。控制台共享已读状态，升级前已结束的历史默认已读。侧栏“全部已读”只确认点击时列出的终态 ID。市场安装、Git 安装、更新及切换源失败后可使用原始参数重新排队，保留版本和风险校验。重试确认原失败项并保留历史。插件自定义任务由插件选择是否注册重试回调。
+`taskInbox` 包含活动任务和未读终态。控制台共享已读状态，升级前已结束的历史默认已读。侧栏“全部已读”只确认点击时列出的终态 ID。市场安装失败后可使用原始参数重新排队，保留版本和风险校验。重试确认原失败项并保留历史。插件自定义任务由插件选择是否注册重试回调。
