@@ -5,6 +5,7 @@ from starlette.background import BackgroundTask
 from .components import canonical, required
 from .personas import NOTICE_DEFAULTS
 from .plugin import Invocation
+from .plugin_icons import SVG_SANDBOX_CSP
 from .plugin_packages import MAX_ARCHIVE, export_package, install_archive, program_path
 from .planning_overview import overview
 
@@ -173,6 +174,21 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
         if not file.is_relative_to(root) or not file.is_file():
             raise HTTPException(404)
         return FileResponse(file, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/plugins/{identifier}/icon/{version}", dependencies=auth)
+    async def plugin_icon(identifier: str, version: str):
+        resource = runtime.registry.plugin_icon_resource(identifier, version)
+        if resource is None:
+            raise HTTPException(404, '插件图标不存在')
+        mime, content = resource
+        headers = {
+            'Cache-Control': 'private, max-age=31536000, immutable',
+            'Vary': 'Authorization',
+            'X-Content-Type-Options': 'nosniff',
+        }
+        if mime == 'image/svg+xml':
+            headers['Content-Security-Policy'] = SVG_SANDBOX_CSP
+        return Response(content, media_type=mime, headers=headers)
 
     @app.get("/api/personas", dependencies=auth)
     async def personas():

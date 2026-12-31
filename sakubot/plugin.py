@@ -20,6 +20,7 @@ from .store import encode
 from .components import BUILTIN_ROOT, RETIRED, required, builtin, canonical, system_ids
 from .injections import injection
 from .plugin_git import load_sources
+from .plugin_icons import icon_url as plugin_icon_url, icon_version as plugin_icon_version, resolve_icon_file
 
 _ACTIVE_TOOL_CALL = ContextVar('active_tool_call', default=None)
 
@@ -400,8 +401,48 @@ class Registry:
             "group_order": group_order, "aliases": list(aliases),
             "route": f"/extensions/{plugin}/{identifier}", "url": f"/extensions/{plugin}/{identifier}/"}
 
+    def plugin_package_dir(self, identifier):
+        if not isinstance(identifier, str) or not re.fullmatch(PLUGIN_ID, identifier):
+            return None
+        if identifier in RETIRED or required(identifier):
+            return None
+        roots = (BUILTIN_ROOT,)
+        if self.runtime is not None and getattr(self.runtime, 'config', None) is not None:
+            roots = (BUILTIN_ROOT, self.runtime.config.root / "plugins")
+        for root in roots:
+            candidate = root / identifier
+            if candidate.is_symlink():
+                return None
+            if candidate.is_dir() and (candidate / "__init__.py").is_file():
+                return candidate
+        return None
+
+    def plugin_icon_resource(self, identifier, version=''):
+        package = self.plugin_package_dir(identifier)
+        if package is None:
+            return None
+        manifest = package / "plugin.json"
+        try:
+            metadata = json.loads(manifest.read_text(encoding='utf-8-sig')) if manifest.is_file() and not manifest.is_symlink() else {}
+        except (OSError, ValueError, UnicodeError):
+            metadata = {}
+        resolved = resolve_icon_file(package, metadata, strict=False)
+        if resolved is None:
+            return None
+        mime, content = resolved
+        if version and plugin_icon_version(content) != version:
+            return None
+        return mime, content
+
+    def plugin_icon_url(self, identifier):
+        resolved = self.plugin_icon_resource(identifier)
+        if resolved is None:
+            return ""
+        return plugin_icon_url(identifier, resolved[1])
+
     def page_manifest(self):
-        return [{key: value for key, value in page.items() if key != "directory"}
+        return [{**{key: value for key, value in page.items() if key != "directory"},
+                 "icon_url": self.plugin_icon_url(page["plugin_id"])}
             for page in self.pages.values() if self.loaded(page["plugin_id"])]
 
     def add_api(self, plugin, path, handler, methods, webhook=False):
@@ -853,11 +894,12 @@ class Registry:
                     continue
                 manifest = path / "plugin.json" if path.is_dir() else path.with_suffix(".json")
                 try:
-                    metadata = json.loads(manifest.read_text()) if manifest.is_file() else {}
-                except (OSError, ValueError):
+                    metadata = json.loads(manifest.read_text(encoding='utf-8-sig')) if manifest.is_file() else {}
+                except (OSError, ValueError, UnicodeError):
                     metadata = {}
                 if name in definitions:
                     continue
+                resolved_icon = resolve_icon_file(path, metadata, strict=False) if path.is_dir() and not path.is_symlink() else None
                 entry = {"builtin": root == BUILTIN_ROOT, "name": name, "label": str(metadata.get("label") or name),
                     "preinstalled": root == self.runtime.config.root / 'plugins' and name in preinstalled,
                     "required": False, "version": str(metadata.get("version") or ""),
@@ -865,6 +907,7 @@ class Registry:
                     "shadowed_paths": [str(self.runtime.config.root / "plugins" / name)]
                         if root == BUILTIN_ROOT and (self.runtime.config.root / "plugins" / name).exists() else [],
                     **self.availability(name), "icon": str(metadata.get("icon") or "plugins"),
+                    "icon_url": plugin_icon_url(name, resolved_icon[1]) if resolved_icon else "",
                     "selected": name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
                 if discovery:
                     entry['summary'] = metadata.get('summary') or metadata.get('description') or ''

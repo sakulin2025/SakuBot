@@ -5,6 +5,7 @@ import { waitOperation } from '../systemOperations'
 import { useConsole } from '../stores/console'
 import { sessionToken, unauthorized } from '../credentials'
 import UiIcon from '../components/UiIcon.vue'
+import PluginIcon from '../components/PluginIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
 import UiModal from '../components/UiModal.vue'
 import UiEmpty from '../components/UiEmpty.vue'
@@ -188,7 +189,7 @@ async function removePlugin() {
     <div class="plugin-grid">
     <section v-for="plugin in matched" :key="plugin.name" class="plugin-card">
       <div class="plugin-card-top">
-        <span class="plugin-icon"><UiIcon :name="plugin.icon || 'plugins'" :size="26" /></span>
+        <span class="plugin-icon"><PluginIcon :src="plugin.icon_url" :fallback="plugin.icon || 'plugins'" :size="26" /></span>
         <SSwitch
           :model-value="plugin.required || plugin.loaded"
           :disabled="plugin.required || store.saving || busy"

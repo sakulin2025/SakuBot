@@ -4,6 +4,7 @@ export interface NavItem {
   path: string
   label: string
   icon: string
+  iconUrl?: string
   order: number
   routeName?: string
 }
@@ -47,8 +48,8 @@ export function buildNavigation(pages: PluginPage[]): NavGroup[] {
       group = { label, order: page.group_order, items: [] }
       groups.push(group)
     }
-    group.items.push({ path: page.route, label: page.title, icon: page.icon, order: page.order + 10,
-      routeName: `extension:${page.plugin_id}:${page.id}` })
+    group.items.push({ path: page.route, label: page.title, icon: page.icon, iconUrl: page.icon_url || '',
+      order: page.order + 10, routeName: `extension:${page.plugin_id}:${page.id}` })
   }
   return groups
     .sort((a, b) => a.order - b.order)

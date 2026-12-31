@@ -18,6 +18,15 @@
 
 提供导出 Extension 的 `__init__.py`，按需提供 `requirements.txt`、`web/`、说明和许可证。只放发布所需文件。不要包含访问令牌、运行数据、虚拟环境、符号链接或 node_modules。插件不得人为限制文件大小。
 
+## 自定义图标
+
+插件可以附带自定义图片图标，支持 `.svg`、`.png`、`.webp`、`.jpeg`、`.jpg`，单文件不超过 64 KiB：
+
+- **自动发现**：在插件根目录放置 `icon.svg`、`icon.png`、`icon.webp`、`icon.jpeg` 或 `icon.jpg`（按此优先级）即可自动识别。
+- **显式声明**：也可在 `plugin.json` 中使用 `"icon_file": "assets/icon.png"` 指定相对路径（不得位于 `web/` 目录内，写 `""` 可关闭自动发现）。
+- **向下兼容**：建议继续在 `plugin.json` 保留 `"icon"` 内置图标名（如 `"chat"`），作为加载失败及旧版 SakuBot 的回退图标。
+- **SVG 安全审查**：`.svg` 图标会经过严格静态白名单审查，禁止 `DOCTYPE`/`ENTITY`、`<script>`、`<foreignObject>`、`<image>`、`<a>`、动画元素、事件属性（`on*`）、外部链接（仅允许站内 `#id` 引用）及高危 CSS 规则。
+
 ## 页面发布方式
 
 在 plugin.json 的 web.build 指定模式。省略时根据入口推断，两个入口同时存在时优先 sdk。只提交可读的 Python 后端，暂不接受原生动态库和 Python 字节码。

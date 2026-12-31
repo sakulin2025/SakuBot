@@ -106,6 +106,7 @@ def check_pr(root, base, actor, *, admin=False):
             with open(summary, 'a', encoding='utf-8') as report:
                 report.write(f"### {package.name}@{publisher} · {meta['version']}\n")
                 report.write(f"页面模式：{meta['page_mode']}\n\n")
+                report.write(f"自定义图标：{'有' if meta.get('icon_data') else '无'}\n\n")
                 report.write('Python 依赖：' + ', '.join(meta['dependencies']) + '\n')
 
 
@@ -166,6 +167,8 @@ def build(root, output, rebuild=False):
                     raise ValueError(f'{key} 同一修订的产物发生变化，请检查工具链或递增 SDK generation')
                 shutil.copyfile(Path(tmp) / filename, output / filename)
             meta['homepage'] = meta['homepage'] or f'{base}/tree/main/plugins/{owner.name}/{package.name}'
+            if not meta.get('icon_data'):
+                meta.pop('icon_data', None)
             rows.append(dict(meta, id=package.name, publisher=owner.name, package_id=key,
                              source_hash=fingerprint, revision=revision, artifact={
                                  'url': f'{base}/releases/download/{tag}/{filename}', 'sha256': sha}))

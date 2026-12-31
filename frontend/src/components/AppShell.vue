@@ -6,6 +6,7 @@ import { buildNavigation } from '../navigation'
 import type { NavItem } from '../navigation'
 import { useConsole } from '../stores/console'
 import UiIcon from './UiIcon.vue'
+import PluginIcon from './PluginIcon.vue'
 import ThemeSwitcher from './ThemeSwitcher.vue'
 const store = useConsole()
 const route = useRoute()
@@ -43,7 +44,8 @@ const arrangementSchedule = computed(() => store.status?.arrangement_schedule)
             :class="{ active: isActive(item) }"
             @click="mobileOpen = false"
           >
-            <UiIcon :name="item.icon" :size="18" />
+            <PluginIcon v-if="item.iconUrl" class="nav-plugin-icon" :src="item.iconUrl" :fallback="item.icon" :size="18" />
+            <UiIcon v-else :name="item.icon" :size="18" />
             <span>{{ item.label }}</span>
             <span v-if="item.path === '/activity' && store.pending" class="nav-count">
               {{ store.pending }}

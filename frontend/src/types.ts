@@ -310,6 +310,7 @@ export interface PluginInfo {
   available: boolean
   reason: string
   icon: string
+  icon_url?: string
   version?: string
   source?: PluginSource
 }
@@ -385,6 +386,7 @@ export interface MarketplacePlugin {
   category: string
   tags: string[]
   icon: string
+  icon_data?: string
   license: string
   version: string
   requires_sakubot: string
@@ -438,6 +440,7 @@ export interface PluginPage {
   group_id: string
   group: string
   icon: string
+  icon_url?: string
   order: number
   group_order: number
   route: string
