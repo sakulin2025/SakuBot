@@ -4,6 +4,7 @@ import type { MarketplacePlugin } from '../types'
 import UiModal from './UiModal.vue'
 import UiBadge from './UiBadge.vue'
 import UiIcon from './UiIcon.vue'
+import PluginIcon from './PluginIcon.vue'
 
 const props = defineProps<{
   plugin: MarketplacePlugin | null
@@ -50,7 +51,7 @@ function submitInstall() {
   >
     <template v-if="plugin">
       <div class="mkt-detail-head">
-        <span class="plugin-icon"><UiIcon :name="plugin.icon || 'plugins'" :size="24" /></span>
+        <span class="plugin-icon"><PluginIcon :src="plugin.icon_data" :fallback="plugin.icon || 'plugins'" :size="24" /></span>
         <div class="mkt-detail-title">
           <div class="mkt-detail-badges">
             <UiBadge v-if="plugin.publisher === 'root'" status="neutral" label="市场维护" :dot="false" />

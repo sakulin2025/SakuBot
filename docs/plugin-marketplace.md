@@ -14,7 +14,7 @@
 
 PR 只提交 `plugins/<publisher>/<id>/` 下的源码。校验工作流使用基准分支脚本核对提交者、变更范围、版本、清单、入口、语法、依赖和页面。合并后，发布工作流从本地源码提取元信息，按源码指纹复用未变条目。先发布带版本号的独立 ZIP，再更新 main 的 `index.json`。已存在的同版本同修订 ZIP 必须逐字节相同。手动运行同一工作流可重建所有包。开发者原仓库可选，安装和检查更新均不依赖该仓库。
 
-索引使用 `schema_version: 2`，包含 `registry` 和 `plugins`。每条记录至少包含 `id`、`publisher`、`package_id`、`version`、`revision`、`web.build`、`artifact.url`（HTTPS）和 `artifact.sha256`。展示名来自 label，兼容范围来自 requires.sakubot。索引不再携带认证标签、Stars 或 Git 引用。旧版索引缓存与 v2 分开保存。
+索引使用 `schema_version: 2`，包含 `registry` 和 `plugins`。每条记录至少包含 `id`、`publisher`、`package_id`、`version`、`revision`、`web.build`、`artifact.url`（HTTPS）和 `artifact.sha256`。展示名来自 label，兼容范围来自 requires.sakubot。支持自定义图片图标（根目录 `icon.{svg,png,webp,jpeg,jpg}` 或 `plugin.json` 的 `icon_file`，≤ 64 KiB，`.svg` 经静态白名单审查），构建时将内嵌 `icon_data` 供未安装前展示，原图标文件随发行包安装；同时保留 `icon` 预设名兼容旧版客户端。索引不再携带认证标签、Stars 或 Git 引用。旧版索引缓存与 v2 分开保存。
 
 ## 页面与构建修订
 

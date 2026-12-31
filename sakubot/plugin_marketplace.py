@@ -12,6 +12,7 @@ import httpx
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from . import __version__, plugin_git
+from .plugin_icons import validate_icon_data_url
 from .marketplace_package import LOCAL_MARKET, PUBLISHER, SHA256, distribution_metadata, download_url, release_key, release_version
 from .components import ALIASES, RETIRED, builtin, required
 
@@ -321,6 +322,7 @@ def _sanitize_plugin(raw: object) -> dict | None:
 
     icon = raw.get('icon')
     icon = icon.strip() if isinstance(icon, str) and ICON_RE.fullmatch(icon.strip()) else 'plugins'
+    icon_data = validate_icon_data_url(raw.get('icon_data'))
     license_name = str(raw.get('license') or '').strip()[:40]
     requires_sakubot = str(raw.get('requires_sakubot') or '').strip()[:80]
     page_mode = distribution['web']['build']
@@ -339,6 +341,7 @@ def _sanitize_plugin(raw: object) -> dict | None:
         'category': category,
         'tags': tags,
         'icon': icon,
+        'icon_data': icon_data,
         'license': license_name,
         'requires_sakubot': requires_sakubot,
         'page_mode': page_mode,

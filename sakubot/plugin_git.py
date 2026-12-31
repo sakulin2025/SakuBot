@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from .components import RETIRED, PUBLISHER_ID
+from .plugin_icons import resolve_icon_file
 from .plugin_packages import IGNORED, MAX_EXPANDED, MAX_FILES, check_requirements, identifier, tree_version
 
 SDK = Path('/app/plugin-sdk')
@@ -460,6 +461,7 @@ def validate_package(package, *, expected_name=''):
                 line = f':{exc.lineno}:{exc.colno}' if isinstance(exc, json.JSONDecodeError) else ''
                 raise ValueError(f'JSON 格式错误 {relative}{line}') from None
     dependencies = check_requirements(package)
+    resolve_icon_file(package, metadata, strict=True)
     web = package / 'web'
     page_mode = 'none'
     if web.exists() or web.is_symlink():

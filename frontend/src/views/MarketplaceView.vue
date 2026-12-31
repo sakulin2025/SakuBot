@@ -5,6 +5,7 @@ import { waitOperation } from '../systemOperations'
 import { useConsole } from '../stores/console'
 import type { MarketplacePlugin, MarketplaceSnapshot, PluginInfo } from '../types'
 import UiIcon from '../components/UiIcon.vue'
+import PluginIcon from '../components/PluginIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
 import UiEmpty from '../components/UiEmpty.vue'
 import GitSourceDialog from '../components/GitSourceDialog.vue'
@@ -252,7 +253,7 @@ watch(
     <div v-else-if="filtered.length" class="plugin-grid">
       <section v-for="item in filtered" :key="item.source_id + ':' + item.package_id" class="plugin-card mkt-card">
         <div class="plugin-card-top mkt-card-top">
-          <span class="plugin-icon"><UiIcon :name="item.icon || 'plugins'" :size="26" /></span>
+          <span class="plugin-icon"><PluginIcon :src="item.icon_data" :fallback="item.icon || 'plugins'" :size="26" /></span>
           <div class="mkt-card-badges">
             <UiBadge v-if="item.publisher === 'root'" status="neutral" label="市场维护" :dot="false" />
             <UiBadge v-if="item.version" status="neutral" :label="'v' + item.version" :dot="false" />

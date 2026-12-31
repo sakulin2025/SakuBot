@@ -324,6 +324,75 @@ class MarketplaceTemplateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             builder.build(self.root, self.root / 'invalid')
 
+    def test_custom_icons_auto_discovery_explicit_file_and_svg_security(self):
+        import base64
+
+        png_bytes = base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        )
+        svg_bytes = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            b'<circle cx="12" cy="12" r="10" fill="#2563eb"/>'
+            b'</svg>'
+        )
+
+        # Without custom icon: icon_data is omitted from index.json
+        base_out = self.root / 'dist-base'
+        base_entry = builder.build(self.root, base_out)['plugins'][0]
+        self.assertNotIn('icon_data', base_entry)
+
+        # Auto-discovered icon.png is embedded in index.json and included in ZIP
+        write_plugin(self.package, 'weather', '1.0.1', icon='chat')
+        (self.package / 'icon.png').write_bytes(png_bytes)
+        png_out = self.root / 'dist-png'
+        png_entry = builder.build(self.root, png_out)['plugins'][0]
+        self.assertEqual(png_entry['icon'], 'chat')
+        self.assertEqual(png_entry['icon_data'], 'data:image/png;base64,' + base64.b64encode(png_bytes).decode())
+        with zipfile.ZipFile(next(png_out.glob('*.zip'))) as archive:
+            self.assertEqual(archive.read('icon.png'), png_bytes)
+
+        # Explicit icon_file pointing to clean SVG overrides root icon.png
+        (self.package / 'assets').mkdir()
+        (self.package / 'assets' / 'logo.svg').write_bytes(svg_bytes)
+        manifest = self.package / 'plugin.json'
+        data = json.loads(manifest.read_text(encoding='utf-8'))
+        data['version'] = '1.0.2'
+        data['icon_file'] = 'assets/logo.svg'
+        manifest.write_text(json.dumps(data), encoding='utf-8')
+        svg_out = self.root / 'dist-svg'
+        svg_entry = builder.build(self.root, svg_out)['plugins'][0]
+        self.assertEqual(svg_entry['icon_data'], 'data:image/svg+xml;base64,' + base64.b64encode(svg_bytes).decode())
+        with zipfile.ZipFile(next(svg_out.glob('*.zip'))) as archive:
+            self.assertEqual(archive.read('assets/logo.svg'), svg_bytes)
+
+        # Explicit icon_file="" disables auto-discovery
+        data['icon_file'] = ''
+        manifest.write_text(json.dumps(data), encoding='utf-8')
+        disabled_entry = builder.build(self.root, self.root / 'dist-disabled')['plugins'][0]
+        self.assertNotIn('icon_data', disabled_entry)
+
+        # Unsafe SVG, xml-stylesheet PI, web/ path, and bad PNG magic bytes are rejected
+        data['icon_file'] = 'assets/logo.svg'
+        manifest.write_text(json.dumps(data), encoding='utf-8')
+        for bad_svg in (
+            b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+            b'<?xml-stylesheet type="text/css" href="https://evil.test/a.css"?><svg xmlns="http://www.w3.org/2000/svg"/>',
+        ):
+            (self.package / 'assets' / 'logo.svg').write_bytes(bad_svg)
+            with self.assertRaises(ValueError):
+                builder.build(self.root, self.root / 'dist-bad-svg')
+
+        data['icon_file'] = 'web/icon.png'
+        manifest.write_text(json.dumps(data), encoding='utf-8')
+        with self.assertRaises(ValueError):
+            builder.build(self.root, self.root / 'dist-web-icon')
+
+        data.pop('icon_file')
+        manifest.write_text(json.dumps(data), encoding='utf-8')
+        (self.package / 'icon.png').write_bytes(b'fake-png')
+        with self.assertRaises(ValueError):
+            builder.build(self.root, self.root / 'dist-bad-png')
+
     def test_zip_rejects_unsafe_entries_and_identity_mismatch(self):
         from sakubot.marketplace_package import unpack
         path = self.root / 'test.zip'
@@ -417,6 +486,70 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parsed['skipped'], 2)
         xss_item = next(item for item in parsed['plugins'] if item['id'] == 'xss_link')
         self.assertEqual(xss_item['homepage'], '')
+
+    def test_parse_index_sanitizes_custom_icon_data(self):
+        import base64
+
+        source = {'id': 'official', 'name': '官方', 'repository': 'sakulin2025/sakubot-marketplace', 'branch': 'main'}
+        png_data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        svg_data = 'data:image/svg+xml;base64,' + base64.b64encode(
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>'
+        ).decode()
+        bad_svg_data = 'data:image/svg+xml;base64,' + base64.b64encode(
+            b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><circle cx="8" cy="8" r="6"/></svg>'
+        ).decode()
+        payload = make_index([
+            sample_entry('with_png', icon='chat', icon_data=png_data),
+            sample_entry('with_svg', icon='code', icon_data=svg_data),
+            sample_entry('bad_svg', icon='bell', icon_data=bad_svg_data),
+            sample_entry('external_url', icon='star', icon_data='https://evil.test/icon.png'),
+        ])
+        parsed = parse_index_payload(payload, source)
+        by_id = {item['id']: item for item in parsed['plugins']}
+        self.assertEqual(by_id['with_png']['icon_data'], png_data)
+        self.assertEqual(by_id['with_svg']['icon_data'], svg_data)
+        self.assertEqual(by_id['bad_svg']['icon_data'], '')
+        self.assertEqual(by_id['bad_svg']['icon'], 'bell')
+        self.assertEqual(by_id['external_url']['icon_data'], '')
+        self.assertEqual(by_id['external_url']['icon'], 'star')
+
+    async def test_local_market_install_preserves_custom_icon_end_to_end(self):
+        from sakubot.plugin import Registry
+        from sakubot.plugin_icons import icon_version
+
+        svg_bytes = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            b'<rect width="24" height="24" rx="6" fill="#0ea5e9"/>'
+            b'</svg>'
+        )
+        root = Path(self.tmp.name) / 'market-icon'
+        root.mkdir()
+        shutil.copy(TEMPLATE_ROOT / 'registry.json', root)
+        package = root / 'plugins/alice/weather'
+        write_plugin(package, 'weather', icon='globe')
+        (package / 'icon.svg').write_bytes(svg_bytes)
+        dist = root / 'dist'
+        builder.build(root, dist)
+
+        self.enterContext(patch('sakubot.plugin_marketplace.LOCAL_MARKET', dist))
+        self.enterContext(patch('sakubot.marketplace_package.LOCAL_MARKET', dist))
+        market = self.runtime.marketplace = PluginMarketplace(self.runtime)
+        snap = await market.snapshot()
+        self.assertEqual(len(snap['items']), 1)
+        self.assertTrue(snap['items'][0]['icon_data'].startswith('data:image/svg+xml;base64,'))
+
+        receipt = await market.install('official', 'weather@alice')
+        op = self.runtime.control.operations.get(receipt['operation_id'])
+        await self.runtime.control.execute(op)
+
+        real_registry = Registry()
+        real_registry.runtime = SimpleNamespace(config=self.config, store=self.store, registry=real_registry)
+        catalog = {row['name']: row for row in real_registry.installed_catalog()}
+        self.assertEqual(
+            catalog['weather@alice']['icon_url'],
+            f'/api/plugins/weather@alice/icon/{icon_version(svg_bytes)}',
+        )
+        self.assertEqual(real_registry.plugin_icon_resource('weather@alice', icon_version(svg_bytes)), ('image/svg+xml', svg_bytes))
 
     async def test_caching_etag_304_and_stale_fallback(self):
         calls = []
