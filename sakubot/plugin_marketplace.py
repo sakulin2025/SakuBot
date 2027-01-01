@@ -508,7 +508,7 @@ class PluginMarketplace:
             source_id for source_id, state in states.items()
             if state.get('status') == 'error'
         }
-        for name, info in previous['updates'].items():
+        for name, info in self.update_state()['updates'].items():
             if info.get('source_id') in failed_sources:
                 updates.setdefault(name, info)
         revision = previous['revision']
@@ -521,10 +521,12 @@ class PluginMarketplace:
 
     def update_state(self) -> dict:
         state = self._update_state
+        sources = plugin_build.load_sources(self.store) if state['updates'] else {}
         return {
             'revision': state['revision'],
             'checked_at': state['checked_at'],
-            'updates': {name: dict(info) for name, info in state['updates'].items()},
+            'updates': {name: dict(info) for name, info in state['updates'].items()
+                        if not sources.get(name, {}).get('development')},
         }
 
     def plugin_update(self, name: str, binding: object) -> dict | None:

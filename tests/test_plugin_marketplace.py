@@ -885,6 +885,18 @@ class Extension(Plugin):
         self.assertEqual(restored.update_state()['updates']['weather']['version'], '1.1.0')
         self.assertEqual(restored.update_state()['revision'], state['revision'])
 
+        sources = load_sources(self.store)
+        sources['weather']['development'] = True
+        save_sources(self.store, sources)
+        self.assertEqual(market.update_state()['updates'], {})
+        self.assertEqual(market._record_updates([], {'official': {'status': 'error'}})['updates'], {})
+        self.assertFalse((await market.snapshot())['items'][0]['update_available'])
+        self.assertEqual(market.update_state()['updates'], {})
+        sources['weather'].pop('development')
+        save_sources(self.store, sources)
+        self.assertTrue((await market.snapshot())['items'][0]['update_available'])
+        self.assertIn('weather', market.update_state()['updates'])
+
         await self.operation('marketplace_update')
         updated = load_sources(self.store)['weather']['marketplace']
         self.assertIsNone(market.plugin_update('weather', updated))
