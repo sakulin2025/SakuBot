@@ -10,6 +10,7 @@ import ThemePalettePicker from '../components/ThemePalettePicker.vue'
 import ArrangementScheduleSettings from './settings/ArrangementScheduleSettings.vue'
 import ContextUsage from './settings/ContextUsage.vue'
 import MemorySettings from './settings/MemorySettings.vue'
+import CheckUpdatesAction from './settings/CheckUpdatesAction.vue'
 import RestartSystemAction from './settings/RestartSystemAction.vue'
 import WebSearchSettings from './settings/WebSearchSettings.vue'
 import type { Configuration } from '../types'
@@ -514,6 +515,7 @@ function changeGroup(group: string) {
         </SSettingsGroup>
         <SSettingsGroup v-if="activeGroup === 'security'">
           <div class="form-body">
+            <CheckUpdatesAction />
             <RestartSystemAction />
             <AdminTokenAction />
           </div>

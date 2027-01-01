@@ -64,6 +64,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   padding: 21px 25px;
   border-bottom: 1px solid var(--border);
 }
@@ -71,15 +72,18 @@ onBeforeUnmount(() => {
   font-size: 15px;
 }
 .modal-content {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 25px;
   overflow: auto;
-  max-height: calc(88vh - 140px);
+  overscroll-behavior: contain;
 }
 .modal-footer {
   border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   gap: 10px;
   padding: 17px 25px;
   flex-wrap: wrap;
@@ -107,6 +111,9 @@ onBeforeUnmount(() => {
   }
 }
 .modal[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   animation: s-dialog-in 0.22s cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 .modal[open]::backdrop {
@@ -169,8 +176,5 @@ html:has(dialog[open]) {
 }
 .plugin-document .modal {
   max-height: 94vh;
-}
-.plugin-document .modal-content {
-  max-height: calc(94vh - 140px);
 }
 </style>

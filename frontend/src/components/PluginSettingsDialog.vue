@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { useConsole } from '../stores/console'
 import WorkbenchField from '../plugin-sdk/WorkbenchField.vue'
+import PluginManagePanel from './PluginManagePanel.vue'
+import PluginDeveloperPanel from './PluginDeveloperPanel.vue'
 import type { PluginInfo } from '../types'
-const props = defineProps<{ plugin: PluginInfo | null }>()
+type Tab = 'settings' | 'manage' | 'developer'
+const props = defineProps<{ plugin: PluginInfo | null; initialTab?: Tab }>()
 const emit = defineEmits<{ close: [] }>()
 const store = useConsole()
 const fields = ref<any[]>([]),
@@ -15,6 +18,28 @@ const loading = ref(false),
   error = ref(''),
   connection = ref(false)
 const form = ref<HTMLFormElement>()
+const tab = ref<Tab>('manage')
+const devScreen = ref<'main' | 'convert'>('main')
+const current = computed<PluginInfo | null>(() => {
+  const requested = props.plugin
+  if (!requested) return null
+  return store.plugins.find((item) => item.name === requested.name) || requested
+})
+const tabs = computed(() => {
+  const items: { value: Tab; label: string }[] = []
+  const plugin = current.value
+  if (plugin?.has_settings) {
+    items.push({ value: 'settings', label: (plugin.label || plugin.name) + ' 设置' })
+  }
+  if (plugin) items.push({ value: 'manage', label: '插件设置' })
+  if (plugin?.source) items.push({ value: 'developer', label: '开发者选项' })
+  return items
+})
+const developerPlugin = computed(() =>
+  current.value?.source
+    ? { name: current.value.name, source: current.value.source }
+    : null,
+)
 let revision = 0
 watch(
   () => props.plugin,
@@ -24,7 +49,24 @@ watch(
     error.value = ''
     Object.keys(values).forEach((k) => delete values[k])
     configured.value = {}
-    if (!plugin) return
+    devScreen.value = 'main'
+    if (!plugin) {
+      loading.value = false
+      return
+    }
+    const available: Tab[] = ['manage']
+    if (plugin.has_settings) available.unshift('settings')
+    if (plugin.source) available.push('developer')
+    tab.value =
+      props.initialTab && available.includes(props.initialTab)
+        ? props.initialTab
+        : plugin.has_settings
+          ? 'settings'
+          : 'manage'
+    if (!plugin.has_settings) {
+      loading.value = false
+      return
+    }
     loading.value = true
     try {
       const result = await api<any>('plugins/' + plugin.name + '/settings')
@@ -43,14 +85,14 @@ watch(
   },
 )
 async function save() {
-  if (!props.plugin || saving.value || !form.value?.reportValidity()) return
+  if (!current.value || saving.value || !form.value?.reportValidity()) return
   saving.value = true
   error.value = ''
   try {
     const body = Object.fromEntries(
       fields.value.map((f) => [f.key, f.type === 'number' ? Number(values[f.key]) : values[f.key]]),
     )
-    await api('plugins/' + props.plugin.name + '/settings', { method: 'PUT', body })
+    await api('plugins/' + current.value.name + '/settings', { method: 'PUT', body })
     await store.refresh()
     store.toast('设置已保存')
     emit('close')
@@ -62,32 +104,65 @@ async function save() {
 }
 </script>
 <template>
-  <SDialog :open="!!plugin" :title="(plugin?.label || '') + '设置'" wide @close="!saving && emit('close')">
-    <SCard v-if="loading" :loading="true" class="settings-loading" />
-    <form v-else ref="form" id="plugin-settings-form" @submit.prevent="save">
-      <fieldset class="settings-fields" :disabled="saving">
-        <WorkbenchField
-          v-for="field in fields"
-          :key="field.key"
-          v-model="values[field.key]"
-          :field="field"
-          :options="field.options"
-          :configured="configured[field.key]"
-        />
-      </fieldset>
-    </form>
-    <div v-if="error" class="settings-error" role="alert">{{ error }}</div>
+  <SDialog
+    :open="!!plugin"
+    :title="(current?.label || '') + '设置'"
+    wide
+    @close="!saving && emit('close')"
+  >
+    <STabs v-if="tabs.length > 1" v-model="tab" :items="tabs" variant="segmented" />
+    <template v-if="tab === 'settings'">
+      <SCard v-if="loading" :loading="true" class="settings-loading" />
+      <form v-else ref="form" id="plugin-settings-form" @submit.prevent="save">
+        <fieldset class="settings-fields" :disabled="saving">
+          <WorkbenchField
+            v-for="field in fields"
+            :key="field.key"
+            v-model="values[field.key]"
+            :field="field"
+            :options="field.options"
+            :configured="configured[field.key]"
+          />
+        </fieldset>
+      </form>
+      <div v-if="error" class="settings-error" role="alert">{{ error }}</div>
+    </template>
+    <template v-else-if="tab === 'manage' && current">
+      <PluginManagePanel
+        :key="current.name"
+        :plugin="current"
+        @close="emit('close')"
+      />
+    </template>
+    <template v-else-if="developerPlugin">
+      <PluginDeveloperPanel
+        v-model:screen="devScreen"
+        :key="developerPlugin.name"
+        :name="developerPlugin.name"
+        :initial="developerPlugin.source"
+        @close="emit('close')"
+      />
+    </template>
     <template #footer>
-      <SButton :disabled="saving" @click="emit('close')">取消</SButton>
+      <template v-if="tab === 'settings'">
+        <SButton :disabled="saving" @click="emit('close')">取消</SButton>
+        <SButton
+          variant="primary"
+          form="plugin-settings-form"
+          type="submit"
+          :disabled="loading || !fields.length"
+          :loading="saving"
+        >
+          {{ saving && connection ? '正在验证' : connection ? '验证并保存' : '保存设置' }}
+        </SButton>
+      </template>
       <SButton
-        variant="primary"
-        form="plugin-settings-form"
-        type="submit"
-        :disabled="loading || !fields.length"
-        :loading="saving"
+        v-else-if="tab === 'developer'"
+        @click="devScreen === 'main' ? emit('close') : (devScreen = 'main')"
       >
-        {{ saving && connection ? '正在验证' : connection ? '验证并保存' : '保存设置' }}
+        {{ devScreen === 'main' ? '关闭' : '取消' }}
       </SButton>
+      <SButton v-else @click="emit('close')">关闭</SButton>
     </template>
   </SDialog>
 </template>

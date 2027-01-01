@@ -14,7 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   install: [payload: { plugin: MarketplacePlugin; enable: boolean; useMirror: boolean }]
-  openDevelopment: [pluginId: string]
+  update: [pluginId: string]
 }>()
 
 const enableAfter = ref(false)
@@ -164,12 +164,12 @@ function submitInstall() {
         安装
       </SButton>
       <SButton
-        v-else-if="plugin?.installed"
+        v-else-if="plugin?.installed && plugin.update_available"
         variant="primary"
         icon="refresh"
-        @click="emit('openDevelopment', plugin.runtime_id)"
+        @click="emit('update', plugin.runtime_id)"
       >
-        检查更新
+        更新
       </SButton>
     </template>
   </UiModal>

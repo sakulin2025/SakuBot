@@ -74,6 +74,9 @@ class Store:
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS main_context_position ON main_context_turns(position) WHERE position>0")
         self.db.execute("CREATE INDEX IF NOT EXISTS main_context_run ON main_context_turns(run_id) WHERE run_id!=''")
         self.db.execute("CREATE INDEX IF NOT EXISTS main_context_response ON main_context_turns(response_id) WHERE response_id!=''")
+        from .delivery_receipts import RESPONSE, SCOPE
+        self.db.execute(f"CREATE INDEX IF NOT EXISTS delivery_response ON deliveries(({RESPONSE}),at) WHERE {SCOPE}")
+        self.db.execute(f"CREATE INDEX IF NOT EXISTS delivery_recent ON deliveries(at) WHERE {SCOPE}")
         self.db.execute("PRAGMA user_version=5")
         # A crash may occur after an external action; do not replay uncertain work.
         # Safe-point messages not yet submitted to a model have not caused actions.

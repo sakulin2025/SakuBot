@@ -347,7 +347,7 @@ class Conversation:
             if not key or key in exclusions:
                 continue
             if not source:
-                self.record({'id': key, 'plugin_id': key.split('.')[0]}, packet, 'unavailable')
+                self.record({'id': key, 'plugin_id': key.split('.')[0]}, packet, 'unavailable', '会话源未注册')
                 if wait:
                     results.append('unavailable')
                 continue
@@ -366,8 +366,8 @@ class Conversation:
                 continue
             if key == 'messaging.endpoint':
                 packet = self.endpoint.freeze(packet)
-            if not self.packet_available(source, packet):
-                self.record(source, packet, 'unavailable')
+            if reason := self.unavailable_reason(source, packet):
+                self.record(source, packet, 'unavailable', reason)
                 if wait:
                     results.append('unavailable')
                 continue
@@ -416,6 +416,7 @@ class Conversation:
                 queued = source['queue'].get_nowait()
             except asyncio.QueueEmpty:
                 break
+            self.record(source, queued, status, '会话源已停止')
             self._finish_token(queued.pop('_result_token', None), status)
             source['queue'].task_done()
 
@@ -438,6 +439,7 @@ class Conversation:
             token = packet.pop('_result_token', None)
             try:
                 if self.sources.get(source['id']) is not source:
+                    self.record(source, packet, 'failed', '会话源已卸载')
                     self._abandon_queue(source, 'failed')
                     self._finish_token(token, 'failed')
                     return
@@ -451,10 +453,11 @@ class Conversation:
             finally:
                 source['queue'].task_done()
 
-    def packet_available(self, source, packet):
+    def unavailable_reason(self, source, packet):
         if source['id'] == 'messaging.endpoint':
-            return packet.get('endpoint_channel') in self.endpoint.channels
-        return self.status(source)['available']
+            return '' if packet.get('endpoint_channel') in self.endpoint.channels else '端点未连接'
+        status = self.status(source)
+        return '' if status['available'] else status.get('reason') or '会话源不可用'
 
     async def _handle_packet(self, source, packet, token):
         position = packet.get('_reply_location')
@@ -471,8 +474,8 @@ class Conversation:
             self.record(source, packet, 'unsupported')
             self._finish_token(token, 'unsupported')
             return
-        if not self.packet_available(source, packet):
-            self.record(source, packet, 'unavailable')
+        if reason := self.unavailable_reason(source, packet):
+            self.record(source, packet, 'unavailable', reason)
             self._finish_token(token, 'unavailable')
             return
         from .reply_location import resolve
@@ -496,7 +499,8 @@ class Conversation:
         except BaseException as exc:
             if durable:
                 status = 'failed' if isinstance(exc, DeliveryRejected) else 'uncertain'
-                self.runtime.store.execute("UPDATE deliveries SET status=?,error=? WHERE id=?", (status, type(exc).__name__, delivery_id))
+                reason = str(exc).strip()[:300] if isinstance(exc, DeliveryRejected) else type(exc).__name__
+                self.runtime.store.execute("UPDATE deliveries SET status=?,error=? WHERE id=?", (status, reason, delivery_id))
                 self._finish_token(token, status)
             else:
                 self.record(source, packet, 'failed', type(exc).__name__)
@@ -705,7 +709,9 @@ class Conversation:
             scope = self.delivery_scope(route) if settings.ignore_similar_messages and not self.is_sink(identifier) else None
             signature = self.text_signature(parts) if scope else None
             if scope and self.ignore_similar_delivery(scope, signature, settings):
-                return
+                return ('filtered', '降级目标命中相似消息过滤')
+            if self.is_sink(identifier):
+                return ('web_only', '外部投递失败，已降级至网页')
             results = self._publish_parts(parts, response_id, route, exclude, wait=True)
             statuses = await self._settle(results)
             if scope and statuses and all(status == 'sent' for status in statuses) and scope == self.delivery_scope(route):
@@ -727,15 +733,15 @@ class Conversation:
         if not route['send_to_source']:
             return
         if self.is_sink(route['delivery_target'] or self.delivery_target(route)):
-            return
+            return ('web_only', '仅同步到网页')
         settings = self.runtime.config.settings.conversation
         if settings.ignore_parenthesized_messages and any(
                 self.ignored_text(part) for part in parts):
-            return
+            return ('filtered', '命中括号消息过滤')
         scope = self.delivery_scope(route) if settings.ignore_similar_messages else None
         signature = self.text_signature(parts) if scope else None
         if scope and self.ignore_similar_delivery(scope, signature, settings):
-            return
+            return ('filtered', '命中相似消息过滤')
         if route['delivery_target']:
             ids = []
             for index, part in enumerate(parts):
@@ -744,12 +750,12 @@ class Conversation:
                 ids.append(uid)
             if scope:
                 self.remember_delivery(scope, signature, ids)
-            return
+            return "queued"
         first = self.first_delivery_pending(route, response_id)
         failed_source = self.delivery_target(route)
-        results = self._publish_parts(parts, response_id, route, exclude, wait=first or bool(scope))
+        results = self._publish_parts(parts, response_id, route, exclude, wait=first or bool(scope) or route.get("receipt", False))
         if not results:
-            return
+            return ('unavailable', '没有可投递的会话源')
         if first:
             self.mark_first_delivery(route, response_id)
         statuses = await self._settle(results)
@@ -763,7 +769,7 @@ class Conversation:
             return
         if self.fallback_disabled(route):
             return
-        await self.fallback_delivery(parts, response_id, route, exclude, failed_source)
+        return await self.fallback_delivery(parts, response_id, route, exclude, failed_source)
 
     def persona_meta(self, invocation):
         if invocation is None:
@@ -797,7 +803,7 @@ class Conversation:
         await self.deliver([{'type': 'text', 'text': text}], response_id, route)
         return row
 
-    async def respond(self, parts, *, run_id='', response_id=None, exclude=(), delivery_target='', send_to_source=None, invocation=None):
+    async def respond(self, parts, *, run_id='', response_id=None, exclude=(), delivery_target='', send_to_source=None, invocation=None, receipt=False):
         if isinstance(parts, str):
             parts = [{'type': 'text', 'text': parts}]
         if not isinstance(parts, list) or not parts or len(parts) > 30:
@@ -821,8 +827,10 @@ class Conversation:
             meta={'role': 'assistant', 'run_id': route['run_id'], 'response_id': response_id, 'parts': parts,
                   'delivery_target': route['delivery_target'], 'send_result_to_source': route['send_to_source'],
                   **self.persona_meta(invocation)})
-        await self.deliver(parts, response_id, route, exclude=exclude)
-        return response_id
+        if receipt:
+            route['receipt'] = True
+        outcome = await self.deliver(parts, response_id, route, exclude=exclude)
+        return outcome if receipt else response_id
 
     def process(self, kind, *, publish_live=True, **data):
         if publish_live:

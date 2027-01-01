@@ -3,12 +3,11 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
 import { consoleState } from '../consoleState'
 import { useConsole } from '../stores/console'
-import type { MarketplacePlugin, MarketplaceSnapshot, PluginInfo } from '../types'
+import type { MarketplacePlugin, MarketplaceSnapshot } from '../types'
 import UiIcon from '../components/UiIcon.vue'
 import PluginIcon from '../components/PluginIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
 import UiEmpty from '../components/UiEmpty.vue'
-import DevelopmentDialog from '../components/DevelopmentDialog.vue'
 import MarketplaceDetailDialog from '../components/MarketplaceDetailDialog.vue'
 import MarketplaceSourcesDialog from '../components/MarketplaceSourcesDialog.vue'
 import MarketplaceSubmitDialog from '../components/MarketplaceSubmitDialog.vue'
@@ -32,7 +31,7 @@ const tagFilter = ref('')
 const detailPlugin = ref<MarketplacePlugin | null>(null)
 const sourcesOpen = ref(false)
 const submitOpen = ref(false)
-const developmentPlugin = ref<PluginInfo | null>(null)
+const updating = ref('')
 
 const categoryMap = computed(() => {
   const map: Record<string, string> = {}
@@ -149,14 +148,26 @@ async function installPlugin(payload: { plugin: MarketplacePlugin; enable: boole
   }
 }
 
-function openDevelopmentUpdate(pluginId: string) {
-  const local = store.plugins.find((item) => item.name === pluginId)
-  if (!local?.source) {
-    store.toast('该插件未绑定开发与发行', true)
-    return
-  }
+async function updatePlugin(pluginId: string) {
+  if (!pluginId || updating.value) return
   detailPlugin.value = null
-  developmentPlugin.value = local
+  updating.value = pluginId
+  try {
+    const result = await api<{ operation_id?: string }>(
+      'plugins/' + encodeURIComponent(pluginId) + '/development/marketplace_update',
+      { method: 'POST', body: {} },
+    )
+    if (result?.operation_id) {
+      store.toast('已加入系统任务')
+    } else {
+      await store.refresh()
+      store.toast('已更新市场发行包')
+    }
+  } catch (error) {
+    store.toast(error instanceof Error ? error.message : '更新失败', true)
+  } finally {
+    updating.value = ''
+  }
 }
 
 function cardStatus(item: MarketplacePlugin): { status: string; label: string } {
@@ -174,7 +185,11 @@ function toggleTag(tag: string) {
 onMounted(() => load(false))
 onUnmounted(() => controller.abort())
 watch(
-  [() => store.status?.registry_revision, () => consoleState.pluginTaskRevision],
+  [
+    () => store.status?.registry_revision,
+    () => store.status?.plugin_updates_revision,
+    () => consoleState.pluginTaskRevision,
+  ],
   () => {
     if (snapshot.value) void load(false)
   },
@@ -304,12 +319,14 @@ watch(
               <UiIcon name="external" :size="16" />
             </a>
             <SButton
-              v-if="item.installed"
-              class="plugin-action"
-              :icon="item.update_available ? 'refresh' : 'code'"
-              :title="item.update_available ? '检查更新' : '开发与发行'"
-              :aria-label="item.update_available ? '检查更新' : '开发与发行'"
-              @click="openDevelopmentUpdate(item.runtime_id)"
+              v-if="item.installed && item.update_available"
+              class="plugin-action plugin-action-update"
+              icon="refresh"
+              :loading="updating === item.runtime_id"
+              :disabled="!!updating"
+              :title="'更新到 v' + item.version + (item.revision ? ' r' + item.revision : '')"
+              :aria-label="'更新插件到 v' + item.version"
+              @click="updatePlugin(item.runtime_id)"
             />
             <SButton
               v-else-if="!item.installed && !item.conflict"
@@ -332,7 +349,7 @@ watch(
     :category-label="detailPlugin ? (categoryMap[detailPlugin.category] || detailPlugin.category) : ''"
     @close="detailPlugin = null"
     @install="installPlugin"
-    @open-development="openDevelopmentUpdate"
+    @update="updatePlugin"
   />
 
   <MarketplaceSourcesDialog
@@ -349,13 +366,6 @@ watch(
     :open="submitOpen"
     :sources="snapshot?.sources || []"
     @close="submitOpen = false"
-  />
-
-  <DevelopmentDialog
-    v-if="developmentPlugin?.source"
-    :name="developmentPlugin.name"
-    :initial="developmentPlugin.source"
-    @close="developmentPlugin = null; load(false)"
   />
 </template>
 

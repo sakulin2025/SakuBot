@@ -89,6 +89,7 @@ class Runtime:
         self.idle_compression = IdleCompression(self)
         self.update_check = UpdateChecker(store)
         self.marketplace = PluginMarketplace(self)
+        self._update_wake = asyncio.Event()
 
     async def start(self, strict=False):
         self.states.pause_events()
@@ -120,6 +121,8 @@ class Runtime:
             from .artifacts import cleanup_loop
             self.jobs = [asyncio.create_task(self.deliveries.worker(), name="notifications"), asyncio.create_task(cleanup_loop(self.config.root), name="artifact-cleanup")]
             self.jobs.append(asyncio.create_task(self.idle_compression.run(), name='idle-compression'))
+            self._update_wake.set()
+            self.jobs.append(asyncio.create_task(self.update_check_loop(), name='update-check'))
             await self.sync_main_worker()
             self.error = ""
             self.store.log("info", "runtime", "runtime.started", data={"enabled": self.config.settings.enabled})
@@ -875,6 +878,72 @@ class Runtime:
     def main_context_usage(self):
         return self.metrics.context_usage()
 
+    UPDATE_CHECK_INTERVAL = 15 * 60
+
+    def trigger_update_check(self):
+        self._update_wake.set()
+
+    async def update_check_loop(self):
+        while True:
+            try:
+                await asyncio.wait_for(self._update_wake.wait(), timeout=self.UPDATE_CHECK_INTERVAL)
+            except asyncio.TimeoutError:
+                pass
+            self._update_wake.clear()
+            try:
+                await self.check_updates()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.store.log('warning', 'updates', 'updates.check_failed', data={'error': type(exc).__name__})
+
+    async def check_updates(self, *, force=False):
+        async def check_plugins():
+            try:
+                snapshot = await self.marketplace.snapshot(refresh=force)
+            except Exception as exc:
+                state = self.marketplace.update_state()
+                return {
+                    'revision': state['revision'],
+                    'checked_at': state['checked_at'],
+                    'available': len(state['updates']),
+                    'updates': state['updates'],
+                    'error': str(exc)[:300] if isinstance(exc, (ValueError, RuntimeError)) else type(exc).__name__,
+                }
+            state = self.marketplace.update_state()
+            failed = [
+                {'id': source.get('id', ''), 'name': source.get('name', ''), 'error': source.get('error', '')}
+                for source in snapshot.get('sources', [])
+                if source.get('status') in ('error', 'stale')
+            ]
+            return {
+                'revision': state['revision'],
+                'checked_at': state['checked_at'],
+                'available': len(state['updates']),
+                'updates': state['updates'],
+                'failed_sources': failed,
+            }
+
+        system, plugins = await asyncio.gather(
+            self.update_check.snapshot(force=force), check_plugins(), return_exceptions=True,
+        )
+        if isinstance(system, BaseException):
+            system = {'current': '', 'latest': None, 'available': False, 'ignored_version': '',
+                      'error': type(system).__name__}
+        if isinstance(plugins, BaseException):
+            market = getattr(self, 'marketplace', None)
+            state = market.update_state() if market is not None else {
+                'revision': 0, 'checked_at': 0.0, 'updates': {},
+            }
+            plugins = {
+                'revision': state['revision'],
+                'checked_at': state['checked_at'],
+                'available': len(state['updates']),
+                'updates': state['updates'],
+                'error': type(plugins).__name__,
+            }
+        return {'system': system, 'plugins': plugins}
+
     def status(self):
         availability={plugin.id:self.registry.availability(plugin.id) for plugin in self.registry.plugins}
         schedule = self.config.settings.arrangement_schedule
@@ -884,9 +953,12 @@ class Runtime:
             "jitter_minutes": schedule.data["jitter_minutes"],
             "version": schedule.version,
         }
+        marketplace = getattr(self, 'marketplace', None)
+        updates_revision = marketplace.update_state()['revision'] if marketplace is not None else 0
         return {"enabled": self.config.settings.enabled, "configured": self.config.settings.ready(),
                 "arrangement_schedule": schedule_status, "timezone": self.config.settings.timezone,
                 "registry_revision": self.registry.revision, "agents_revision": self.agents.revision,
+                "plugin_updates_revision": updates_revision,
                 "main_session": "main",
                 "main_context_usage": self.main_context_usage(),
                 "main_activity": self.main_activity.snapshot(),

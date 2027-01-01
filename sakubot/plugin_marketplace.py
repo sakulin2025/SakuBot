@@ -18,6 +18,7 @@ from .components import ALIASES, RETIRED, builtin, required
 
 CONFIG_KEY = 'marketplace:config'
 CACHE_KEY = 'marketplace:cache:v2:qualified'
+UPDATE_STATE_KEY = 'marketplace:update-state:v1'
 DEFAULT_SOURCE_ID = 'official'
 DEFAULT_REPOSITORY = 'sakulin2025/sakubot-marketplace'
 DEFAULT_BRANCH = 'main'
@@ -419,6 +420,7 @@ class PluginMarketplace:
         self._clock = clock
         self._locks: dict[str, asyncio.Lock] = {}
         self._memory: dict[str, dict] = {}
+        self._update_state = self._load_update_state()
 
     def _lock_for(self, source_id: str) -> asyncio.Lock:
         lock = self._locks.get(source_id)
@@ -464,6 +466,83 @@ class PluginMarketplace:
 
     def _save_kv_cache(self, cache: dict) -> None:
         self.store.kv_set(CACHE_KEY, cache)
+
+    def _load_update_state(self) -> dict:
+        saved = self.store.kv_get(UPDATE_STATE_KEY)
+        if not isinstance(saved, dict):
+            return {'revision': 0, 'checked_at': 0.0, 'updates': {}}
+        updates = saved.get('updates') if isinstance(saved.get('updates'), dict) else {}
+        try:
+            revision = int(saved.get('revision') or 0)
+        except (TypeError, ValueError):
+            revision = 0
+        try:
+            checked_at = float(saved.get('checked_at') or 0.0)
+        except (TypeError, ValueError):
+            checked_at = 0.0
+        clean = {}
+        for name, info in updates.items():
+            if isinstance(name, str) and isinstance(info, dict):
+                clean[name] = dict(info)
+        return {'revision': max(0, revision), 'checked_at': checked_at, 'updates': clean}
+
+    def _record_updates(self, items: list[dict], states: dict[str, dict]) -> dict:
+        previous = self._update_state
+        updates = {}
+        for item in items:
+            if not (item.get('installed') and item.get('update_available')):
+                continue
+            runtime_id = item.get('runtime_id')
+            if not isinstance(runtime_id, str) or not runtime_id:
+                continue
+            updates[runtime_id] = {
+                'version': item.get('version', ''),
+                'revision': item.get('revision', 0),
+                'source_id': item.get('source_id', ''),
+                'source_name': item.get('source_name', ''),
+                'package_id': item.get('package_id', ''),
+                'installed_version': item.get('installed_version', ''),
+                'installed_revision': item.get('installed_revision', 0),
+            }
+        failed_sources = {
+            source_id for source_id, state in states.items()
+            if state.get('status') == 'error'
+        }
+        for name, info in previous['updates'].items():
+            if info.get('source_id') in failed_sources:
+                updates.setdefault(name, info)
+        revision = previous['revision']
+        if updates != previous['updates']:
+            revision += 1
+        state = {'revision': revision, 'checked_at': time.time(), 'updates': updates}
+        self._update_state = state
+        self.store.kv_set(UPDATE_STATE_KEY, state)
+        return state
+
+    def update_state(self) -> dict:
+        state = self._update_state
+        return {
+            'revision': state['revision'],
+            'checked_at': state['checked_at'],
+            'updates': {name: dict(info) for name, info in state['updates'].items()},
+        }
+
+    def plugin_update(self, name: str, binding: object) -> dict | None:
+        if not isinstance(binding, dict):
+            return None
+        info = self._update_state['updates'].get(name)
+        if not isinstance(info, dict):
+            return None
+        if info.get('source_id') != binding.get('source_id'):
+            return None
+        if info.get('package_id') != binding.get('package_id'):
+            return None
+        try:
+            if release_key(info) <= release_key(binding):
+                return None
+        except (TypeError, ValueError):
+            return None
+        return dict(info)
 
     async def _http_fetch(self, url: str, *, etag: str = '', token: str = '') -> dict:
         current_url = url
@@ -687,6 +766,7 @@ class PluginMarketplace:
         results = await asyncio.gather(*tasks)
         states = {source['id']: result for source, result in zip(sources, results)}
         items, tags = self._reconcile_items(sources, states, config)
+        self._record_updates(items, states)
 
         return {
             'sakubot_version': __version__,

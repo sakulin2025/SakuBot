@@ -208,6 +208,72 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         failed = self.runtime.store.one("SELECT status FROM deliveries WHERE target='chat.missing'")
         self.assertEqual(failed['status'], 'unavailable')
 
+    async def test_send_offline_then_query_default_reply(self):
+        self.activate('run', 'chat.alpha', 'root')
+        self.conversation.sources['chat.alpha']['availability'] = lambda: {'available': False, 'reason': 'QQ 账号离线'}
+        inv = Invocation('run', 'main', metadata={'_manual_source_change': True})
+        messaging = Messaging(self.runtime)
+        result = await messaging.send(inv, {'parts': [{'type': 'text', 'text': 'test'}]})
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertFalse(result['delivered'])
+        self.assertEqual(result['reason'], 'QQ 账号离线')
+        response = await self.conversation.respond('default', invocation=inv)
+        page = await messaging.deliveries(inv, {'source_id': 'chat.alpha', 'limit': 1})
+        self.assertTrue(page['has_more'])
+        self.assertEqual(page['items'][0]['response_id'], response)
+        page = await messaging.deliveries(inv, {'response_id': result['response_id'], 'status': 'unavailable'})
+        self.assertEqual(page['items'], result['attempts'])
+        self.assertNotIn('text', page['items'][0])
+
+    async def test_receipt_fallback_and_second_send(self):
+        self.enable_fallback('chat.bravo')
+        self.activate('run', 'chat.alpha', 'root')
+        self.fail_sources.add('chat.alpha')
+        inv = Invocation('run', 'main')
+        messaging = Messaging(self.runtime)
+        result = await messaging.send(inv, {'parts': [{'type': 'text', 'text': 'test'}]})
+        self.assertEqual(result['status'], 'sent')
+        self.assertEqual([a['status'] for a in result['attempts']], ['failed', 'sent'])
+        self.assertEqual(result['attempts'][0]['reason'], 'delivery failed')
+        self.fail_parts.add(('chat.bravo', 'image'))
+        result = await messaging.send(inv, {'parts': [{'type': 'text', 'text': 'next'},
+            {'type': 'image', 'url': 'https://example.org/image'}]})
+        self.assertEqual(result['status'], 'partial')
+        self.assertFalse(result['delivered'])
+
+    async def test_fixed_reply_receipt(self):
+        from sakubot.delivery import Deliveries
+        self.runtime.deliveries = Deliveries(self.runtime)
+        self.runtime.registry.inflight = {}
+        self.runtime.deliveries.declare('chat', 'adapter', AsyncMock(return_value={}),
+            lambda target: True, lambda: {'available': True})
+        inv = Invocation('fixed', 'main', metadata={'reply_target': 'fixed-target'})
+        worker = asyncio.create_task(self.runtime.deliveries.worker())
+        try:
+            result = await Messaging(self.runtime).send(inv, {'parts': [{'type': 'text', 'text': 'test'}]})
+            self.assertEqual(result['status'], 'sent')
+            self.assertEqual(result['attempts'][0]['part_index'], 0)
+            self.assertEqual(result['attempts'][0]['source_id'], 'fixed-target')
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+    async def test_uncertain_receipt_omits_exception_details(self):
+        self.activate('run', 'chat.alpha', 'root')
+        self.conversation.sources['chat.alpha']['handlers']['text'] = AsyncMock(side_effect=RuntimeError('secret'))
+        result = await Messaging(self.runtime).send(Invocation('run', 'main'),
+            {'parts': [{'type': 'text', 'text': 'test'}]})
+        self.assertEqual(result['status'], 'uncertain')
+        self.assertNotIn('secret', str(result))
+
+    async def test_web_only_receipt(self):
+        web = self.declare_builtin_web()
+        self.activate('run', web, '')
+        result = await Messaging(self.runtime).send(Invocation('run', 'main'),
+            {'parts': [{'type': 'text', 'text': 'local'}]})
+        self.assertEqual(result['status'], 'web_only')
+        self.assertEqual(result['attempts'], [])
+
     async def test_explicit_message_delivers_during_silent_wake(self):
         position = self.activate('silent', 'chat.alpha', 'root-a')
         invocation = Invocation('silent', 'main', send_result_to_source=False,
@@ -218,6 +284,7 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         await self.flush()
 
         self.assertTrue(result['submitted'])
+        self.assertTrue(result['delivered'])
         self.assertFalse(invocation.send_result_to_source)
         self.assertEqual(self.received, [('chat.alpha', '主动消息', {'root_id': 'root-a'})])
         row = self.runtime.store.one("SELECT meta FROM events WHERE uid=?", ('response:' + result['response_id'],))

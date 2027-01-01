@@ -711,6 +711,12 @@ h3 {
   color: var(--muted);
   margin-top: 6px;
 }
+.plugin-description {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
 .plugin-card-bottom {
   margin-top: 25px;
   padding-top: 17px;
@@ -792,6 +798,11 @@ h3 {
   border-color: var(--accent-border);
   background: var(--accent-soft);
   transform: translateY(-1px);
+}
+.plugin-action.plugin-action-update {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
 }
 .plugin-action:focus-visible {
   outline: 0;

@@ -1,6 +1,6 @@
 # SakuBot 插件开发文档
 
-适用版本：1.7.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
+适用版本：1.8.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
 
 ## 技能函数与工具组
 
@@ -713,6 +713,10 @@ class Extension(Plugin):
 
 `respond_main()` 默认生成响应 ID，也可提供 `response_id` 做幂等输出；同一 ID 不重复发送。传入 `invocation` 时仅接受主 Agent；协作 Agent 应返回结果，由主 Agent 决定输出。框架普通最终文本仍正常投递，工具输出附件后应告知 Agent 避免重复输出相同内容。
 
+会话源可通过可用性回调返回 `available=false` 和 `reason`。确定未发送时，处理器可以抛出 `sakubot.conversation.DeliveryRejected("原因")`。原因会写入投递记录并提供给主 Agent，请只提供不含密钥的简短说明。可能已发送或部分发送时应抛出普通异常，框架仅记录异常类型并标记 `uncertain`，避免重复投递。
+
+主动调用 `message_send` 时查看 `status`、`reason` 和 `attempts`，按 `response_id` 用 `message_deliveries` 查询各目标及内容块的投递结果。固定目标仍走持久队列，等待约三秒后若未完成则返回当前状态。默认回答不额外向 Agent 汇报失败。
+
 主会话输出统一通过 Conversation.deliver：Agent 最终回复和 message_send 先由 respond 保存正文；供应商重试／失败和常规阈值压缩提醒由 notify 保存通知，默认 exclude_context=true。两者共用发送开关、显式回复目标、源内回复位置、消息能力和投递记录，网页总是保留。开启 `conversation.ignore_parenthesized_messages` 后，任一 text 内容块修剪后若被一对匹配的 `()` 或 `（）` 完整包裹且内部不含括号，则整次 deliver 直接忽略，包括 `（睡着了）` 等提示文字，也不产生投递记录；网页记录仍在。
 
 开启 `conversation.ignore_similar_messages` 后，框架按对话源和回复位置或固定目标分别记录最近一次文字投递，最多保留 128 个目标。Mattermost 按频道和话题区分。仅当所有块均已确认送达时才用该记录过滤重复文字，固定目标会核对异步投递回执。非文字投递只重置对应目标的记录。旧版全局记录因无法确定收件人而忽略。两条文字均不超过 512 字符时使用 SequenceMatcher，比对前先按长度排除无法达到阈值的消息。更长的文字仅做精确去重。时间窗口由 `similar_message_window_seconds` 设置（默认 60 秒），相似度阈值由 `similar_message_threshold` 设置（默认 80%，范围 1–100）。被过滤的消息仍保留在网页历史中。
@@ -891,7 +895,7 @@ class Extension(Plugin):
 ## 插件开发状态
 
 1. 用 `system_plugins(action=list)` 查已安装的完整 ID 和发行绑定。仅第三方插件可开发。调用 `dev_enable` 开启开发状态，再调用 `dev_bind`，传入 `id` 和 `path`。目录必须是持久挂载的 `/share/...` 或 `/data/workspace/...` 下的绝对路径，直接包含 `plugin.json` 和 `__init__.py`。禁止路径穿越和符号链接。请勿直接编辑运行目录。
-2. 绑定不替换程序。用 `dev_status` 检查变化，显式调用 `dev_apply` 才从当前文件构建 SDK 页面、校验依赖并替换运行快照。用 `dev_unbind` 解除目录绑定。写操作排队，当前轮结束后通过 `system_operations` 查看结果。
+2. 绑定不替换程序。用 `dev_status` 检查变化，显式调用 `dev_apply` 才从当前文件构建 SDK 页面、校验依赖并替换运行快照。用 `dev_unbind` 解除目录绑定。`dev_enable`、`dev_bind`、`dev_unbind` 和本地插件的 `dev_exit` 立即生效并返回更新后的源码状态，不创建系统任务；`dev_apply`、市场插件的 `dev_exit`、转换和市场更新排队，当前轮结束后通过 `system_operations` 查看结果。
 3. 退出前告知用户后果并取得确认。`dev_exit` 必须显式传 `confirm=true` 和布尔值 `clear_data`。本地插件保留快照，传 false。市场插件移除实例后重新下载绑定发行包，只有用户明确要求清除配置和数据时才传 true。普通市场更新用 `marketplace_update`。
 4. 转换前调用 `marketplace_candidates`，多个目标时请用户选择来源与发布者。`convert_marketplace` 传 `id`、`source_id`、`package_id`。普通插件必传 `enter_development`，false 绑定并安装发行版，true 安装发行版后进入未绑定开发状态。已开发插件省略此参数，保留运行快照和源码绑定。市场发布仍走独立的 PR 流程。
 

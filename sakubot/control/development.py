@@ -48,6 +48,17 @@ def snapshot(root, value, dest):
     return tree_version(dest)
 
 
+IMMEDIATE = frozenset(('dev_enable', 'dev_bind', 'dev_unbind'))
+
+
+def is_immediate(runtime, action, payload):
+    if action in IMMEDIATE:
+        return True
+    if action == 'dev_exit':
+        return not build.load_sources(runtime.store).get(payload.get('id', ''), {}).get('marketplace')
+    return False
+
+
 async def status(runtime, name):
     root = runtime.config.root
     program_path(root, name)

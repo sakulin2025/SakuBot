@@ -930,7 +930,9 @@ class Registry:
                 if name in definitions:
                     continue
                 resolved_icon = resolve_icon_file(path, metadata, strict=False) if path.is_dir() and not path.is_symlink() else None
+                description = str(metadata.get("summary") or metadata.get("description") or "").strip()
                 entry = {"builtin": root == BUILTIN_ROOT, "name": name, "label": str(metadata.get("label") or name),
+                    "description": description,
                     "preinstalled": root == self.runtime.config.root / 'plugins' and name in preinstalled,
                     "required": False, "version": str(metadata.get("version") or ""),
                     "program_path": str(path),
@@ -941,10 +943,18 @@ class Registry:
                     **icon_style(metadata, bool(resolved_icon and resolved_icon[0] == 'image/svg+xml')),
                     "selected": name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
                 if discovery:
-                    entry['summary'] = metadata.get('summary') or metadata.get('description') or ''
+                    entry['summary'] = description
                 elif root != BUILTIN_ROOT:
                     from .plugin_build import describe
                     entry['source'] = describe(records.get(name, {}))
+                marketplace = getattr(self.runtime, 'marketplace', None)
+                if marketplace is not None and not discovery:
+                    source = entry.get('source') or {}
+                    update = (None if source.get('development')
+                              else marketplace.plugin_update(name, source.get('marketplace')))
+                    entry['update_available'] = bool(update)
+                    if update:
+                        entry['update'] = update
                 definitions[name] = entry
         from .plugin_settings import declaration, configuration, missing
         for item in definitions.values():

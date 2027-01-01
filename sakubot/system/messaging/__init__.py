@@ -3,6 +3,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from sakubot.delivery_receipts import receipt, records
 from sakubot.plugin import Plugin, object_schema, text
 
 
@@ -23,11 +24,21 @@ class Extension(Plugin):
             {'type': 'object', 'properties': {'source_id': {'type': 'string', 'description': 'message_sources 返回的主会话源完整 ID'}}, 'required': ['source_id'], 'additionalProperties': False}, self.select_source, audience='main', skill='delivery', tool_exposure='internal')
         self.skill_handler('message_set_source_trust', '设置主会话源是否可信。只有实际由可信来源唤醒、且本轮未吸收不可信输入时才允许；主动切换到可信响应源不能获得该权限。网页管理端认证会话可操作。先用 message_sources 获取 source_id。',
             {'type': 'object', 'properties': {'source_id': {'type': 'string', 'description': '完整主会话源 ID'}, 'trusted': {'type': 'boolean', 'description': 'true 设为可信，false 取消信任；执行时仍会校验本轮的可信来源环境'}}, 'required': ['source_id', 'trusted'], 'additionalProperties': False}, self.set_source_trust, audience='main', skill='delivery', tool_exposure='internal')
+        self.skill_handler('message_deliveries', '查询主会话投递记录和失败原因，含主动消息和默认回复。可按 response_id、source_id、status 筛选，最新优先。',
+            object_schema({'response_id': text('消息响应 ID'), 'source_id': text('完整会话源 ID 或固定回复目标'),
+                'status': text('单次投递状态，如 unavailable、failed、uncertain、sent'),
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'description': '每页条数，默认 20'},
+                'offset': {'type': 'integer', 'minimum': 0, 'description': '跳过的记录数，默认 0'}}),
+            self.deliveries, audience='main', tool_exposure='deferred', skill='delivery')
         part = object_schema({'type': {'type': 'string', 'enum': ['text', 'image', 'video', 'audio', 'file']},
             'text': text('text 类型正文'), 'url': text('媒体 HTTP/HTTPS 地址或框架附件 URL'),
             'path': text('共享工作空间中的本地文件相对路径；与 url 二选一'), 'name': text('可选文件名')}, ('type',))
-        self.skill_handler('message_send', '向当前主对话主动发送一组文字、图片、视频、音频或文件，沿用本轮响应目标和话题，即使关闭本轮自动汇报也会提交外部投递。网页始终同步。仅主 Agent 或设置允许的主副本直接调用；协作 Agent 把产物交回主 Agent，自动化固定通知使用 script_notify。媒体传 url 或共享工作空间 path，文件会发布为框架附件。返回 submitted 表示已提交，不代表所有对话源送达；不支持的消息类型不影响其他源。普通最终文字直接回答即可，调用此工具后不要重复发送同一内容。',
+        self.skill_handler('message_send', '向当前主对话主动发送一组文字、图片、视频、音频或文件，沿用本轮响应目标和话题，即使关闭本轮自动汇报也会提交外部投递。网页始终同步。仅主 Agent 或设置允许的主副本直接调用；协作 Agent 把产物交回主 Agent，自动化固定通知使用 script_notify。媒体传 url 或共享工作空间 path，文件会发布为框架附件。按 status、reason 和 attempts 判断投递，只有 sent 表示外部投递成功。submitted 仅表示受理。结果未知或部分成功勿重发，用 message_deliveries 按 response_id 查询。普通最终文字直接回答即可，调用此工具后不要重复发送同一内容。',
             {'type': 'object', 'properties': {'parts': {'type': 'array', 'items': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['text', 'image', 'video', 'audio', 'file'], 'description': '内容块类型：text/image/video/audio/file；不同类型使用对应正文或媒体字段'}, 'text': {'type': 'string', 'description': 'text 类型正文'}, 'url': {'type': 'string', 'description': '媒体 HTTP/HTTPS 地址或框架附件 URL'}, 'path': {'type': 'string', 'description': '共享工作空间中的本地文件相对路径；与 url 二选一'}, 'name': {'type': 'string', 'description': '可选文件名'}}, 'required': ['type'], 'additionalProperties': False, 'description': '一个列表元素；按发送顺序的消息内容块；type=text 用 text，媒体用 url 或工作空间 path 二选一'}, 'minItems': 1, 'maxItems': 10, 'description': '按发送顺序的消息内容块；type=text 用 text，媒体用 url 或工作空间 path 二选一'}}, 'required': ['parts'], 'additionalProperties': False}, self.send, audience='main', tool_exposure='core', skill='delivery')
+
+    async def deliveries(self, invocation, args):
+        self.runtime.tool_access.require_main(invocation)
+        return records(self.runtime.store, **args)
 
     async def sources(self, invocation, args) :
         conversation = self.runtime.conversation
@@ -84,5 +95,6 @@ class Extension(Plugin):
             if '_path' in item:
                 item.update(self.artifact(item.pop('_path'), item['name']))
         response_id = uuid.uuid4().hex
-        await self.respond_main(prepared, invocation=invocation, response_id=response_id, send_to_source=True)
-        return {'submitted': True, 'response_id': response_id, 'parts': len(prepared)}
+        outcome = await self.runtime.conversation.respond(prepared, invocation=invocation, response_id=response_id,
+                                                          send_to_source=True, receipt=True)
+        return await receipt(self.runtime, response_id, len(prepared), outcome)

@@ -13,6 +13,7 @@ import type {
   AgentCatalog,
   AgentInfo,
   ArrangementFrequency,
+  UpdateCheckResult,
 } from '../types'
 import { synchronizePluginRoutes } from '../plugin-routes'
 import { clearToken, rememberToken, setSessionToken } from '../credentials'
@@ -35,8 +36,10 @@ export const useConsole = defineStore('console', () => {
   const agentRevision = ref('')
   const revision = ref('')
   let setupRevision: string | undefined
+  let pluginUpdatesRevision: number | undefined
   const saving = ref(false)
   const savingArrangementSchedule = ref(false)
+  const checkingUpdates = ref(false)
   const notice = ref<{ text: string; error: boolean } | null>(null)
   let toastTimer: ReturnType<typeof setTimeout>
   let epoch = 0
@@ -83,7 +86,10 @@ export const useConsole = defineStore('console', () => {
     const data = status.value
     if (generation !== epoch || !data) return
     const updates: Promise<void>[] = []
-    if (refreshCatalogs || data.registry_revision !== revision.value) updates.push(refreshRegistry())
+    const registryChanged = refreshCatalogs || data.registry_revision !== revision.value
+    const pluginUpdatesChanged = refreshCatalogs || data.plugin_updates_revision !== pluginUpdatesRevision
+    pluginUpdatesRevision = data.plugin_updates_revision
+    if (registryChanged || pluginUpdatesChanged) updates.push(refreshRegistry())
     if (refreshCatalogs || data.registry_revision !== setupRevision) updates.push(refreshSetup(data.registry_revision))
     if (refreshCatalogs || data.agents_revision !== agentRevision.value) updates.push(refreshAgents())
     await Promise.all(updates)
@@ -174,7 +180,56 @@ export const useConsole = defineStore('console', () => {
       model_id: '',
     }
     revision.value = ''
+    pluginUpdatesRevision = undefined
     void synchronizePluginRoutes([])
+  }
+  async function checkUpdates() {
+    if (checkingUpdates.value) return null
+    checkingUpdates.value = true
+    try {
+      const result = await api<UpdateCheckResult>('update-check/run', { method: 'POST' })
+      const system = result.system
+      const pluginCount = result.plugins?.available || 0
+      const failed =
+        Boolean(system?.error) ||
+        Boolean(result.plugins?.error) ||
+        Boolean(result.plugins?.failed_sources?.length)
+      const messages: string[] = []
+      const systemError = system?.error?.trim()
+      if (systemError) {
+        const detail = systemError.length > 80 ? systemError.slice(0, 80) + '…' : systemError
+        messages.push('系统更新检查失败（' + detail + '）')
+      } else if (system?.available && system.latest) {
+        messages.push('发现新版本 v' + system.latest.version)
+      } else {
+        messages.push('系统已是最新')
+      }
+      if (result.plugins?.error) {
+        const detail =
+          result.plugins.error.length > 80 ? result.plugins.error.slice(0, 80) + '…' : result.plugins.error
+        if (pluginCount > 0) messages.push('发现 ' + pluginCount + ' 个可更新插件')
+        messages.push('插件更新检查失败（' + detail + '）')
+      } else {
+        if (pluginCount > 0) messages.push('发现 ' + pluginCount + ' 个可更新插件')
+        else if (!result.plugins?.failed_sources?.length) messages.push('插件均已是最新')
+        if (result.plugins?.failed_sources?.length) {
+          const names = result.plugins.failed_sources.map((source) => source.name || source.id).join('、')
+          messages.push('市场源 ' + names + ' 检查失败')
+        }
+      }
+      toast(messages.join('，'), failed)
+      if (status.value && typeof result.plugins?.revision === 'number') {
+        status.value.plugin_updates_revision = result.plugins.revision
+      }
+      pluginUpdatesRevision = result.plugins?.revision
+      await refreshRegistry().catch(() => {})
+      return result
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '检查更新失败', true)
+      return null
+    } finally {
+      checkingUpdates.value = false
+    }
   }
   async function save(section: string, values: Record<string, unknown>) {
     saving.value = true
@@ -259,6 +314,8 @@ export const useConsole = defineStore('console', () => {
     save,
     setMainEnabled,
     savingArrangementSchedule,
+    checkingUpdates,
+    checkUpdates,
     saveArrangementFrequency,
     setArrangementScheduleEnabled,
   }

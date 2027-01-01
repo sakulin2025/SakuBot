@@ -1,5 +1,6 @@
 {
   "name": "office",
   "label": "文档处理",
+  "summary": "处理 PDF、文档和电子表格，让 Agent 读取、创建和转换办公文件。",
   "icon": "file"
 }

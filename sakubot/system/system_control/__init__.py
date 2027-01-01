@@ -14,7 +14,7 @@ class Extension(Plugin):
         self.api('status', self.status)
         self.api('operations', self.operate, methods=('POST',))
         self.skill_handler('system_status','查看框架、插件、主智能体、重启支持和管理操作的状态；配置密钥被隐藏。',{'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False},self.status_tool,audience='main', skill='system-control', tool_exposure='internal')
-        self.skill_handler('system_plugins','扫描发现插件（不会自动执行）、查询状态，或排队启用、停用、重载、删除、导入与导出插件。开发状态先 dev_enable，再 dev_bind 绑定目录，显式 dev_apply 才替换。退出须确认并指定 clear_data。变更在本轮结束后排队执行。',
+        self.skill_handler('system_plugins','扫描发现插件（不会自动执行）、查询状态，或启用、停用、重载、删除、导入与导出插件。开发状态先 dev_enable，再 dev_bind 绑定目录，显式 dev_apply 才替换。退出须确认并指定 clear_data。dev_enable、dev_bind、dev_unbind 和本地插件 dev_exit 立即生效；其余变更在本轮结束后排队执行。',
             {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'scan', 'enable', 'disable', 'reload', 'delete', 'import', 'export', 'dev_status','dev_enable','dev_bind','dev_unbind','dev_apply','dev_exit','marketplace_candidates','convert_marketplace','marketplace_update'], 'description':'插件管理动作'},
              'id': text('插件 ID'), 'source_id': text('市场源 ID'), 'package_id': text('含发布者的完整包 ID'),
              'enter_development': {'type':'boolean','description':'普通插件转换时必填，已开发时省略'},
@@ -69,6 +69,9 @@ class Extension(Plugin):
         if action in ('enable','disable'):
             payload['enabled']=action=='enable'
             action='toggle'
+        from sakubot.control.development import is_immediate
+        if is_immediate(self.runtime, action, payload):
+            return await self.control_service.development_change(action, payload, invocation=inv)
         return self.control_service.submit('plugin.'+action,payload,invocation=inv)
 
     async def config_tool(self, inv, args) :

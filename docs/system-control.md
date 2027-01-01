@@ -17,6 +17,7 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | `control/service.py` | 框架拥有的执行队列和共享管理入口 |
 | `supervisor.py` | 父进程托管工作进程，不需要 Docker socket |
 | `sakubot/system/system_control` | 随系统启动的主智能体工具、Skill 和管理接口 |
+| `frontend/src/views/settings/CheckUpdatesAction.vue` | 「设置 → 系统维护」中的更新检查入口 |
 | `frontend/src/views/settings/RestartSystemAction.vue` | 「设置 → 系统维护」中的重启入口 |
 
 控制台重启与智能体管理工具使用同一套底层服务。手动重启只需确认弹窗，提交空的 `system.restart` 参数即可，不要求重启原因、进度或续办目标，也不会安排重启后唤醒。队列和操作查询 API 不依赖插件生命周期。插件停用会取消尚未执行的智能体管理请求；正在执行的操作由核心收尾。
@@ -32,7 +33,7 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 | `system_restart` | 本轮结束后重启，可在新进程中继续目标 |
 | `system_startup_wake` | 独立预约、查看或取消下一次启动唤醒 |
 
-变更返回持久 `operation_id`，不代表执行成功。主智能体提交的操作等当前 wake 完整结束并保存后执行，不能在当前轮循环等待。同一轮提交且投递开关相同的待通知操作全部结束后，主智能体收到一条汇总唤醒。用 `wake_event_info` 查看 `management_operations` 中的操作 ID 和状态，再用 `system_operations` 查询各项结果与日志。报告标志沿用提交时的 `send_result_to_source`，网页始终可见。重启本身仅在提供 `resume` 时唤醒。
+除立即执行的开发状态快捷操作外，变更返回持久 `operation_id`，不代表执行成功。主智能体提交的操作等当前 wake 完整结束并保存后执行，不能在当前轮循环等待。同一轮提交且投递开关相同的待通知操作全部结束后，主智能体收到一条汇总唤醒。用 `wake_event_info` 查看 `management_operations` 中的操作 ID 和状态，再用 `system_operations` 查询各项结果与日志。报告标志沿用提交时的 `send_result_to_source`，网页始终可见。重启本身仅在提供 `resume` 时唤醒。
 
 操作状态：`queued / running / done / failed / cancelled / interrupted / restarting`。进程中断后，已经执行中的操作标为 `interrupted`，不会重放；未开始的操作继续排队。重启意图独立恢复。
 
@@ -49,7 +50,7 @@ SakuBot 0.23.0 增加可选内置插件 `system_control`。默认停用，在插
 ## 插件开发状态
 
 1. 用 `system_plugins(action=list)` 查已安装的完整 ID 和发行绑定。仅第三方插件可开发。调用 `dev_enable` 开启开发状态，再调用 `dev_bind`，传入 `id` 和 `path`。目录必须是持久挂载的 `/share/...` 或 `/data/workspace/...` 下的绝对路径，直接包含 `plugin.json` 和 `__init__.py`。禁止路径穿越和符号链接。请勿直接编辑运行目录。
-2. 绑定不替换程序。用 `dev_status` 检查变化，显式调用 `dev_apply` 才从当前文件构建 SDK 页面、校验依赖并替换运行快照。用 `dev_unbind` 解除目录绑定。写操作排队，当前轮结束后通过 `system_operations` 查看结果。
+2. 绑定不替换程序。用 `dev_status` 检查变化，显式调用 `dev_apply` 才从当前文件构建 SDK 页面、校验依赖并替换运行快照。用 `dev_unbind` 解除目录绑定。`dev_enable`、`dev_bind`、`dev_unbind` 和本地插件的 `dev_exit` 立即生效并返回更新后的源码状态，不创建系统任务；`dev_apply`、市场插件的 `dev_exit`、转换和市场更新排队，当前轮结束后通过 `system_operations` 查看结果。
 3. 退出前告知用户后果并取得确认。`dev_exit` 必须显式传 `confirm=true` 和布尔值 `clear_data`。本地插件保留快照，传 false。市场插件移除实例后重新下载绑定发行包，只有用户明确要求清除配置和数据时才传 true。普通市场更新用 `marketplace_update`。
 4. 转换前调用 `marketplace_candidates`，多个目标时请用户选择来源与发布者。`convert_marketplace` 传 `id`、`source_id`、`package_id`。普通插件必传 `enter_development`，false 立即迁移到发行版，true 安装发行版后进入未绑定开发状态。已开发插件省略此参数，保留运行快照和源码绑定。市场发布仍走独立的 PR 流程。
 
@@ -97,7 +98,7 @@ operation = runtime.control.operations.get(receipt['operation_id'])
 - `DELETE /api/system-operations/{id}`，仅取消排队项
 - `GET /api/plugins/{id}/development` 查询状态和源码变化
 - `GET /api/plugins/{id}/marketplace-candidates` 获取可转换目标
-- `POST /api/plugins/{id}/development/{action}` 排队执行上述开发与发行写操作
+- `POST /api/plugins/{id}/development/{action}` 执行上述开发与发行写操作；`dev_enable`、`dev_bind`、`dev_unbind` 和本地插件的 `dev_exit` 直接返回更新后的源码状态，其余排队
 
 工具声明支持 `self.tool(..., audience='main')`，仅主智能体及 main_fork_tools_enabled 允许的主副本直接模型调用可用。模型工具和原生技能共用调用范围、可见性与实时撤权策略；Plugin.call_tool、脚本及插件智能体不能调用专属功能。开关默认开启，关闭即时撤权，重新开启从新的唤醒轮生效。默认 all 为通用，已获授权的插件智能体可以使用自动化编排。
 

@@ -96,12 +96,15 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
             source_path(self.root,source)
 
     async def test_apply_status_build_and_local_exit(self):
-        from sakubot.control.development import status
+        from sakubot.control.development import status, is_immediate
         from sakubot.plugin_build import load_sources
         control = self.runtime.control
 
         async def run(action, **payload):
-            op = control.submit('plugin.' + action, {'id':'demo', **payload})
+            body = {'id':'demo', **payload}
+            if is_immediate(self.runtime, action, body):
+                return await control.development_change(action, body)
+            op = control.submit('plugin.' + action, body)
             return await control.execute(control.operations.get(op['operation_id'], private=True))
 
         source = self.root / 'workspace/demo'
@@ -138,6 +141,7 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
         await run('dev_exit',confirm=True,clear_data=False)
         self.assertEqual((dest/'web/dist/index.html').read_text(),'ready')
         self.assertNotIn('path',load_sources(self.store)['demo'])
+        self.assertEqual(self.store.one("SELECT count(*) AS count FROM system_operations WHERE action IN ('plugin.dev_enable','plugin.dev_bind','plugin.dev_unbind','plugin.dev_exit')")['count'], 0)
         await self.runtime.registry.disable('demo')
 
     def test_recover_interrupted_exit(self):
@@ -201,9 +205,13 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
             (folder/'plugin.json').write_text('{"name":"dep_example"}')
             (folder/'__init__.py').write_text(code)
         control = self.runtime.control
+        from sakubot.control.development import is_immediate
 
         async def run(action, **kwargs):
-            receipt = control.submit('plugin.'+action,dict(id='dep_example',**kwargs))
+            body = dict(id='dep_example', **kwargs)
+            if is_immediate(self.runtime, action, body):
+                return await control.development_change(action, body)
+            receipt = control.submit('plugin.'+action,body)
             return await control.execute(control.operations.get(receipt['operation_id'],private=True))
 
         await self.runtime.registry.enable('dep_example')

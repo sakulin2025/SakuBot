@@ -5,6 +5,7 @@ import inspect
 import re
 import time
 
+from .conversation import DeliveryRejected
 from .store import encode
 
 
@@ -87,7 +88,10 @@ class Deliveries:
                     result = await asyncio.wait_for(task, adapter['timeout'])
                     store.execute("UPDATE deliveries SET status='sent',result=? WHERE id=?", (encode(result), row['id']))
                 except BaseException as exc:
-                    store.execute("UPDATE deliveries SET status='uncertain',error=? WHERE id=?", (type(exc).__name__, row['id']))
+                    rejected = isinstance(exc, DeliveryRejected)
+                    reason = str(exc).strip()[:300] if rejected else type(exc).__name__
+                    store.execute("UPDATE deliveries SET status=?,error=? WHERE id=?",
+                                  ('failed' if rejected else 'uncertain', reason, row['id']))
                     if isinstance(exc, asyncio.CancelledError) and asyncio.current_task().cancelling():
                         raise
                 finally:

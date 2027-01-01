@@ -95,7 +95,12 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
 
     @app.get('/api/update-check', dependencies=auth)
     async def update_check():
-        return await runtime.update_check.snapshot()
+        result = await runtime.check_updates()
+        return result['system']
+
+    @app.post('/api/update-check/run', dependencies=auth)
+    async def run_update_check():
+        return await runtime.check_updates(force=True)
 
     @app.post('/api/update-check/ignore', dependencies=auth)
     async def ignore_update(request: Request):
@@ -121,7 +126,11 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
         if action not in ('dev_enable','dev_bind','dev_unbind','dev_apply','dev_exit',
                           'marketplace_update','convert_marketplace'):
             raise HTTPException(404, '未知插件操作')
-        return runtime.control.submit('plugin.' + action, {**payload, 'id': identifier})
+        from .control.development import is_immediate
+        request_payload = {**payload, 'id': identifier}
+        if is_immediate(runtime, action, request_payload):
+            return await runtime.control.development_change(action, request_payload)
+        return runtime.control.submit('plugin.' + action, request_payload)
 
     @app.delete("/api/plugins/{identifier}", dependencies=auth)
     async def delete_plugin(identifier: str, purge: bool = Query(False), confirm: bool = Query(False)):

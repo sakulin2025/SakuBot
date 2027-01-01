@@ -56,7 +56,7 @@
     }
   },
   "system_plugins": {
-    "returns": "list、scan、dev_status 和 marketplace_candidates 即时读取。其他动作返回 operation_id，在当前轮结束后执行。",
+    "returns": "list、scan、dev_status 和 marketplace_candidates 即时读取。dev_enable、dev_bind、dev_unbind 和本地插件 dev_exit 立即执行并返回更新后的源码状态；其余动作返回 operation_id，在当前轮结束后执行。",
     "actions": {
       "list": {
         "parameters": {},
@@ -156,7 +156,7 @@
         "parameters": {
           "id": "必填，已安装插件完整 ID"
         },
-        "returns": "返回 operation_id。开启开发状态，运行版本保持不变。",
+        "returns": "立即返回更新后的插件源码状态，不创建系统任务。开启开发状态，运行版本保持不变。",
         "example": {
           "action": "dev_enable",
           "id": "demo"
@@ -167,7 +167,7 @@
           "id": "必填，已安装插件完整 ID",
           "path": "必填，/share 或 /data/workspace 内直接包含 plugin.json 和 __init__.py 的绝对目录"
         },
-        "returns": "返回 operation_id。仅绑定源码目录，之后须显式编译应用。",
+        "returns": "立即返回更新后的插件源码状态，不创建系统任务。仅绑定源码目录，之后须显式编译应用。",
         "example": {
           "action": "dev_bind",
           "id": "demo",
@@ -178,7 +178,7 @@
         "parameters": {
           "id": "必填，已安装插件完整 ID"
         },
-        "returns": "返回 operation_id。解除源码绑定，保留开发状态和运行快照。",
+        "returns": "立即返回更新后的插件源码状态，不创建系统任务。解除源码绑定，保留开发状态和运行快照。",
         "example": {
           "action": "dev_unbind",
           "id": "demo"
@@ -200,7 +200,7 @@
           "confirm": "用户明确确认后必填 true",
           "clear_data": "必填 boolean，是否清除配置和数据，本地插件必须为 false"
         },
-        "returns": "返回 operation_id。本地插件保留快照，市场插件删除当前实例后重新拉取发行包。",
+        "returns": "本地插件立即返回更新后的源码状态，不创建系统任务并保留快照；市场插件返回 operation_id，删除当前实例后重新拉取发行包。",
         "example": {
           "action": "dev_exit",
           "id": "demo",

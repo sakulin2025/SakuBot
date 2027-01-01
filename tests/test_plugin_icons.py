@@ -200,7 +200,7 @@ class PluginIconApiTests(unittest.IsolatedAsyncioTestCase):
         (png_pkg / 'icon.png').write_bytes(PNG_BYTES)
 
         svg_pkg = self.config.root / 'plugins' / 'vector_demo'
-        _write_package(svg_pkg, name='vector_demo', manifest={'icon_file': 'assets/logo.svg', 'icon_monochrome': True})
+        _write_package(svg_pkg, name='vector_demo', manifest={'summary': '向量展示插件', 'icon_file': 'assets/logo.svg', 'icon_monochrome': True})
         (svg_pkg / 'assets').mkdir()
         (svg_pkg / 'assets' / 'logo.svg').write_bytes(VALID_SVG)
 
@@ -215,6 +215,7 @@ class PluginIconApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(png_url, f'/api/plugins/keyword_reply@ximing123dw/icon/{icon_version(PNG_BYTES)}')
         self.assertEqual(svg_url, f'/api/plugins/vector_demo/icon/{icon_version(VALID_SVG)}')
         self.assertEqual(catalog['keyword_reply@ximing123dw']['icon'], 'chat')
+        self.assertEqual(catalog['vector_demo']['description'], '向量展示插件')
 
         pages = self.registry.page_manifest()
         self.assertEqual(len(pages), 1)

@@ -13,8 +13,8 @@ from .restart import Restart
 from .startup_wake import StartupWake
 
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
-           'plugin.marketplace_install','plugin.marketplace_update','plugin.dev_enable',
-           'plugin.dev_bind','plugin.dev_unbind','plugin.dev_apply','plugin.dev_exit',
+           'plugin.marketplace_install','plugin.marketplace_update',
+           'plugin.dev_apply','plugin.dev_exit',
            'plugin.convert_marketplace','config.patch','system.restart'}
 
 
@@ -52,6 +52,21 @@ class Control:
             'plugins':self.runtime.registry.installed_catalog(), 'config':self.runtime.config.public(),
             'paths':{'plugins':str(self.runtime.config.root/'plugins'), 'sdk':'/app/plugin-sdk'},
             'operations':self.operations.list(30)}
+
+    async def development_change(self, action, payload, *, invocation=None):
+        from .development import change
+        if action not in ('dev_enable','dev_bind','dev_unbind','dev_apply','dev_exit',
+                          'marketplace_update','convert_marketplace'):
+            raise ValueError('管理操作或参数无效')
+        self.validate('plugin.' + action, payload)
+        if invocation is not None:
+            self.runtime.tool_access.require_main(invocation)
+            if not self.runtime.registry.loaded('system_control'):
+                raise ValueError('系统管理插件未启用')
+        result = await change(self.plugins, action, payload, '')
+        self.runtime.store.log('info','control','development.changed',run_id=invocation.run_id if invocation else '',
+            data={'action':action,'id':payload['id']})
+        return result
 
     def submit(self, action, payload, *, invocation=None, requester='console'):
         if not isinstance(action, str) or action not in ACTIONS or not isinstance(payload, dict):

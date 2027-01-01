@@ -9,7 +9,6 @@ import UiBadge from '../components/UiBadge.vue'
 import UiModal from '../components/UiModal.vue'
 import UiEmpty from '../components/UiEmpty.vue'
 import PluginSettingsDialog from '../components/PluginSettingsDialog.vue'
-import DevelopmentDialog from '../components/DevelopmentDialog.vue'
 import type { PluginInfo } from '../types'
 const store = useConsole()
 const search = ref('')
@@ -17,16 +16,12 @@ const matched = computed(() => store.plugins.filter(p =>
   (p.name + p.label).toLowerCase().includes(search.value.toLowerCase())))
 const page = (id: string) => store.pages.find((p) => p.plugin_id === id)
 const busy = ref(false)
+const updating = ref('')
 const settingsPlugin = ref<PluginInfo | null>(null)
 const importing = ref(false),
   importData = ref(false),
   file = ref<File | null>(null),
   importSession = ref(0)
-const exporting = ref<PluginInfo | null>(null),
-  exportData = ref(false)
-const deleting = ref<PluginInfo | null>(null),
-  purge = ref(false)
-const developmentPlugin = ref<PluginInfo | null>(null)
 function fail(error: unknown, fallback: string) {
   store.toast(error instanceof Error ? error.message : fallback, true)
 }
@@ -44,25 +39,25 @@ async function toggle(name: string, enabled: boolean) {
     await store.togglePlugin(name, enabled)
   } catch {}
 }
-async function reload(name: string) {
-  busy.value = true
+async function updatePlugin(plugin: PluginInfo) {
+  if (busy.value || updating.value) return
+  updating.value = plugin.name
   try {
-    await api('plugins/' + name + '/reload', { method: 'POST' })
-    await store.refresh()
-    store.toast('已重载')
+    const result = await api<{ operation_id?: string }>(
+      'plugins/' + encodeURIComponent(plugin.name) + '/development/marketplace_update',
+      { method: 'POST', body: {} },
+    )
+    if (result?.operation_id) {
+      store.toast('已加入系统任务')
+    } else {
+      await store.refresh()
+      store.toast('已更新市场发行包')
+    }
   } catch (error) {
-    fail(error, '重载失败')
+    fail(error, '更新失败')
   } finally {
-    busy.value = false
+    updating.value = ''
   }
-}
-function openExport(plugin: PluginInfo) {
-  exporting.value = plugin
-  exportData.value = false
-}
-function openDelete(plugin: PluginInfo) {
-  deleting.value = plugin
-  purge.value = false
 }
 function openImport() {
   importing.value = true
@@ -103,41 +98,6 @@ async function importPlugin() {
     busy.value = false
   }
 }
-async function exportPlugin() {
-  if (!exporting.value) return
-  busy.value = true
-  try {
-    const response = await transfer(
-      'plugins/' + exporting.value.name + '/export?include_data=' + exportData.value,
-    )
-    const url = URL.createObjectURL(await response.blob())
-    const link = document.createElement('a')
-    link.href = url
-    link.download = exporting.value.name + '.zip'
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-    exporting.value = null
-    store.toast('已导出')
-  } catch (error) {
-    fail(error, '导出失败')
-  } finally {
-    busy.value = false
-  }
-}
-async function removePlugin() {
-  if (!deleting.value) return
-  busy.value = true
-  try {
-    await api('plugins/' + deleting.value.name + '?confirm=true&purge=' + purge.value, { method: 'DELETE' })
-    await store.refresh()
-    deleting.value = null
-    store.toast('已删除')
-  } catch (error) {
-    fail(error, '删除失败')
-  } finally {
-    busy.value = false
-  }
-}
 </script>
 <template>
   <div class="page-toolbar">
@@ -147,37 +107,47 @@ async function removePlugin() {
     </div>
   </div>
   <Teleport to="body"><div class="floating-actions">
-
+    <SButton
+      icon="refresh"
+      :loading="store.checkingUpdates"
+      :disabled="busy || store.checkingUpdates"
+      @click="store.checkUpdates()"
+    >
+      检查更新
+    </SButton>
     <SButton icon="upload" :disabled="busy" @click="openImport">导入</SButton>
   </div></Teleport>
   <div class="plugin-section">
     <div class="plugin-grid">
     <section v-for="plugin in matched" :key="plugin.name" class="plugin-card">
-      <div class="plugin-card-top">
-        <PluginIcon :plugin="plugin" />
-        <SSwitch
-          :model-value="plugin.required || plugin.loaded"
-          :disabled="plugin.required || store.saving || busy"
-          :label="plugin.label"
-          :title="plugin.required ? '基础能力已锁定' : plugin.loaded ? '停用插件' : '启用插件'"
-          @change="toggle(plugin.name, $event)"
-        />
+      <div class="plugin-card-info">
+        <div class="plugin-card-top">
+          <PluginIcon :plugin="plugin" />
+          <SSwitch
+            :model-value="plugin.required || plugin.loaded"
+            :disabled="plugin.required || store.saving || busy"
+            :label="plugin.label"
+            :title="plugin.required ? '基础能力已锁定' : plugin.loaded ? '停用插件' : '启用插件'"
+            @change="toggle(plugin.name, $event)"
+          />
+        </div>
+        <div class="plugin-name-row">
+          <span
+            class="plugin-state-dot"
+            :class="plugin.state"
+            :title="plugin.reason || stateLabel(plugin.state)"
+            :aria-label="stateLabel(plugin.state)"
+          ></span>
+          <h2>{{ plugin.label }}</h2>
+          <UiBadge v-if="plugin.required" status="enabled" label="基础能力" class="plugin-core-tag" />
+          <UiBadge v-else-if="plugin.builtin" status="neutral" label="内置" :dot="false" class="plugin-core-tag" />
+          <UiBadge v-else-if="plugin.source?.development" status="warning" label="开发中" :dot="false" class="plugin-core-tag" />
+          <UiBadge v-else-if="plugin.source?.marketplace" status="neutral" label="市场" :dot="false" class="plugin-core-tag" />
+          <UiBadge v-else-if="plugin.preinstalled" status="neutral" label="预装" :dot="false" class="plugin-core-tag" />
+        </div>
+        <span class="plugin-id mono">{{ plugin.name }}</span>
+        <p v-if="plugin.description" class="plugin-description">{{ plugin.description }}</p>
       </div>
-      <div class="plugin-name-row">
-        <span
-          class="plugin-state-dot"
-          :class="plugin.state"
-          :title="plugin.reason || stateLabel(plugin.state)"
-          :aria-label="stateLabel(plugin.state)"
-        ></span>
-        <h2>{{ plugin.label }}</h2>
-        <UiBadge v-if="plugin.required" status="enabled" label="基础能力" class="plugin-core-tag" />
-        <UiBadge v-else-if="plugin.builtin" status="neutral" label="内置" :dot="false" class="plugin-core-tag" />
-        <UiBadge v-else-if="plugin.source?.development" status="warning" label="开发中" :dot="false" class="plugin-core-tag" />
-        <UiBadge v-else-if="plugin.source?.marketplace" status="neutral" label="市场" :dot="false" class="plugin-core-tag" />
-        <UiBadge v-else-if="plugin.preinstalled" status="neutral" label="预装" :dot="false" class="plugin-core-tag" />
-      </div>
-      <span class="plugin-id mono">{{ plugin.name }}</span>
       <div class="plugin-card-bottom">
         <div class="plugin-actions">
           <RouterLink
@@ -190,49 +160,23 @@ async function removePlugin() {
             <UiIcon name="external" :size="16" />
           </RouterLink>
           <SButton
-            v-if="plugin.loaded && !plugin.required"
-            class="plugin-action"
+            v-if="plugin.update_available && plugin.update"
+            class="plugin-action plugin-action-update"
             icon="refresh"
-            :disabled="busy || store.saving"
-            title="重载插件"
-            aria-label="重载插件"
-            @click="reload(plugin.name)"
+            :loading="updating === plugin.name"
+            :disabled="busy || !!updating"
+            :title="'更新到 v' + plugin.update.version + (plugin.update.revision ? ' r' + plugin.update.revision : '')"
+            :aria-label="'更新插件到 v' + plugin.update.version"
+            @click="updatePlugin(plugin)"
           />
           <SButton
-            v-if="plugin.has_settings"
+            v-if="plugin.has_settings || plugin.source"
             class="plugin-action"
-            icon="settings"
+            icon="gear"
             :disabled="busy"
-            title="插件设置"
-            aria-label="插件设置"
+            title="设置"
+            aria-label="设置"
             @click="settingsPlugin = plugin"
-          />
-          <SButton
-            v-if="plugin.source"
-            class="plugin-action"
-            icon="code"
-            :disabled="busy"
-            title="开发与发行"
-            aria-label="开发与发行"
-            @click="developmentPlugin = plugin"
-          />
-          <SButton
-            v-if="!plugin.builtin"
-            class="plugin-action"
-            icon="download"
-            :disabled="busy"
-            title="导出插件"
-            aria-label="导出插件"
-            @click="openExport(plugin)"
-          />
-          <SButton
-            v-if="!plugin.builtin"
-            class="plugin-action plugin-action-danger"
-            icon="trash"
-            :disabled="busy"
-            title="删除插件"
-            aria-label="删除插件"
-            @click="openDelete(plugin)"
           />
         </div>
       </div>
@@ -257,27 +201,24 @@ async function removePlugin() {
       <SButton variant="primary" :loading="busy" :disabled="!file" @click="importPlugin">导入</SButton>
     </template>
   </UiModal>
-  <UiModal :open="!!exporting" title="导出插件" @close="!busy && (exporting = null)">
-    <strong>{{ exporting?.label }}</strong>
-    <SFormItem label="包含配置与数据"><SCheckbox aria-label="包含配置与数据" v-model="exportData" :disabled="busy" /></SFormItem>
-    <template #footer>
-      <SButton :disabled="busy" @click="exporting = null">取消</SButton>
-      <SButton variant="primary" :loading="busy" @click="exportPlugin">导出</SButton>
-    </template>
-  </UiModal>
-  <UiModal :open="!!deleting" title="删除插件" @close="!busy && (deleting = null)">
-    <strong>{{ deleting?.label }}</strong>
-    <span class="cell-sub mono">{{ deleting?.name }}</span>
-    <SFormItem label="清除配置与数据"><SCheckbox aria-label="清除配置与数据" v-model="purge" :disabled="busy" /></SFormItem>
-    <template #footer>
-      <SButton :disabled="busy" @click="deleting = null">取消</SButton>
-      <SButton variant="danger" :loading="busy" @click="removePlugin">确认删除</SButton>
-    </template>
-  </UiModal>
-  <DevelopmentDialog v-if="developmentPlugin?.source" :name="developmentPlugin.name"
-    :initial="developmentPlugin.source" @close="developmentPlugin = null" />
 </template>
 
 <style scoped>
 .plugin-section { margin-top: 22px; }
+.plugin-card {
+  display: flex;
+  flex-direction: column;
+}
+.plugin-card-info {
+  flex: 1;
+  padding-bottom: 25px;
+}
+.plugin-card .plugin-card-bottom {
+  margin-top: 0;
+}
+@media (max-width: 700px) {
+  .plugin-card-info {
+    padding-bottom: 22px;
+  }
+}
 </style>

@@ -5,9 +5,16 @@ from fastapi import Depends, HTTPException, Query, Request
 def register_marketplace_api(app, authorize, runtime):
     auth = [Depends(authorize)]
 
+    def trigger_updates():
+        trigger = getattr(runtime, 'trigger_update_check', None)
+        if callable(trigger):
+            trigger()
+
     @app.get('/api/plugin-marketplace', dependencies=auth)
     async def marketplace_catalog(refresh: bool = Query(False)):
-        return await runtime.marketplace.snapshot(refresh=refresh)
+        result = await runtime.marketplace.snapshot(refresh=refresh)
+        trigger_updates()
+        return result
 
     @app.post('/api/plugin-marketplace/refresh', dependencies=auth)
     async def refresh_marketplace(request: Request):
@@ -24,7 +31,9 @@ def register_marketplace_api(app, authorize, runtime):
         source_id = data.get('source_id', '')
         if not isinstance(source_id, str):
             raise ValueError('市场源 ID 无效')
-        return await runtime.marketplace.snapshot(refresh=True, source_id=source_id.strip())
+        result = await runtime.marketplace.snapshot(refresh=True, source_id=source_id.strip())
+        trigger_updates()
+        return result
 
     @app.put('/api/plugin-marketplace/settings', dependencies=auth)
     async def update_marketplace_settings(request: Request):

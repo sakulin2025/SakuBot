@@ -446,8 +446,12 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.clock = Clock()
 
     async def operation(self, action, name='weather', **kwargs):
+        from sakubot.control.development import is_immediate
         control = self.runtime.control
-        receipt = control.submit('plugin.' + action, {'id':name, **kwargs})
+        payload = {'id':name, **kwargs}
+        if is_immediate(self.runtime, action, payload):
+            return await control.development_change(action, payload)
+        receipt = control.submit('plugin.' + action, payload)
         return await control.execute(control.operations.get(receipt['operation_id'], private=True))
 
     def test_url_and_mirror_helpers_enforce_token_host_isolation(self):
@@ -839,6 +843,69 @@ class Extension(Plugin):
         with self.assertRaisesRegex(ValueError, '已不在'):
             await self.operation('marketplace_update')
 
+    async def test_global_update_state_projection_and_persistence(self):
+        from sakubot.plugin import Registry
+        root = Path(self.tmp.name) / 'market'
+        root.mkdir()
+        shutil.copy(TEMPLATE_ROOT / 'registry.json', root)
+        package = root / 'plugins/alice/weather'
+        write_plugin(package, 'weather', '1.0.0')
+        dist = root / 'dist'
+        builder.build(root, dist)
+        self.enterContext(patch('sakubot.plugin_marketplace.LOCAL_MARKET', dist))
+        self.enterContext(patch('sakubot.marketplace_package.LOCAL_MARKET', dist))
+        market = self.runtime.marketplace = PluginMarketplace(self.runtime)
+        receipt = await market.install('official', 'weather@alice')
+        await self.runtime.control.execute(self.runtime.control.operations.get(receipt['operation_id']))
+        await market.snapshot()
+        initial = market.update_state()
+        self.assertEqual(initial['updates'], {})
+
+        write_plugin(package, 'weather', '1.1.0')
+        builder.build(root, dist)
+        snap = await market.snapshot()
+        self.assertTrue(snap['items'][0]['update_available'])
+        state = market.update_state()
+        self.assertIn('weather', state['updates'])
+        self.assertEqual(state['updates']['weather']['version'], '1.1.0')
+        self.assertGreater(state['revision'], initial['revision'])
+
+        binding = load_sources(self.store)['weather']['marketplace']
+        self.assertEqual(market.plugin_update('weather', binding)['version'], '1.1.0')
+
+        registry = Registry()
+        registry.runtime = SimpleNamespace(
+            config=self.config, store=self.store, registry=registry, marketplace=market,
+        )
+        catalog = {row['name']: row for row in registry.installed_catalog()}
+        self.assertTrue(catalog['weather']['update_available'])
+        self.assertEqual(catalog['weather']['update']['version'], '1.1.0')
+
+        restored = PluginMarketplace(SimpleNamespace(store=self.store))
+        self.assertEqual(restored.update_state()['updates']['weather']['version'], '1.1.0')
+        self.assertEqual(restored.update_state()['revision'], state['revision'])
+
+        await self.operation('marketplace_update')
+        updated = load_sources(self.store)['weather']['marketplace']
+        self.assertIsNone(market.plugin_update('weather', updated))
+        await market.snapshot()
+        self.assertNotIn('weather', market.update_state()['updates'])
+
+    def test_update_state_preserves_last_good_for_failed_sources(self):
+        market = self.runtime.marketplace = PluginMarketplace(self.runtime)
+        info = {
+            'version': '1.1.0', 'revision': 1, 'source_id': 'official',
+            'source_name': 'Market', 'package_id': 'weather@alice',
+            'installed_version': '1.0.0', 'installed_revision': 1,
+        }
+        market._update_state = {'revision': 3, 'checked_at': 1.0, 'updates': {'weather': info}}
+        failed = market._record_updates([], {'official': {'status': 'error'}})
+        self.assertEqual(failed['updates'], {'weather': info})
+        self.assertEqual(failed['revision'], 3)
+        disabled = market._record_updates([], {'official': {'status': 'disabled'}})
+        self.assertEqual(disabled['updates'], {})
+        self.assertEqual(disabled['revision'], 4)
+
     async def test_preinstalled_marketplace_install_and_development_round_trip(self):
         from sakubot import preinstalled
         root = Path(self.tmp.name) / 'market'
@@ -913,6 +980,8 @@ class Extension(Plugin):
             return {'status': 200, 'etag': '', 'data': make_index([sample_entry('api_demo')])}
 
         self.runtime.marketplace = PluginMarketplace(self.runtime, fetcher=fake_fetch, clock=self.clock)
+        triggered = []
+        self.runtime.trigger_update_check = lambda: triggered.append(1)
         app = FastAPI()
 
         async def authorize(authorization: str = Header(default='')):
@@ -931,9 +1000,11 @@ class Extension(Plugin):
             body = resp.json()
             self.assertEqual(body['items'][0]['id'], 'api_demo')
             self.assertEqual(body['items'][0]['artifact']['sha256'], sha)
+            self.assertEqual(len(triggered), 1)
 
             refreshed = await client.post('/api/plugin-marketplace/refresh', headers=headers, json={})
             self.assertEqual(refreshed.status_code, 200)
+            self.assertEqual(len(triggered), 2)
 
             updated = await client.put(
                 '/api/plugin-marketplace/settings',
@@ -955,9 +1026,12 @@ class Extension(Plugin):
             self.assertEqual(op['payload']['sha256'], sha)
             self.assertTrue(op['payload']['use_mirror'])
 
+            write_plugin(self.data_root / 'plugins' / 'api_demo', 'api_demo')
             resp = await client.post('/api/plugins/api_demo/development/dev_enable', headers=headers, json={})
             self.assertEqual(resp.status_code, 200)
-            self.assertEqual(self.runtime.control.operations.get(resp.json()['operation_id'])['action'], 'plugin.dev_enable')
+            self.assertTrue(resp.json()['source']['development'])
+            self.assertNotIn('operation_id', resp.json())
+            self.assertFalse(self.store.one("SELECT 1 FROM system_operations WHERE action='plugin.dev_enable'"))
 
     async def test_conversion_and_activation_rollback(self):
         from sakubot.control.development import candidates

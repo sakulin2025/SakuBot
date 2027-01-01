@@ -104,6 +104,7 @@ export interface Status {
   plugin_states?: Record<string, Pick<PluginInfo, 'available' | 'state' | 'reason'>>
   agents_revision: string
   registry_revision: string
+  plugin_updates_revision?: number
   version: string
   enabled: boolean
   arrangement_schedule: (ArrangementFrequency & { version: number }) | null
@@ -282,6 +283,32 @@ export interface PluginSource {
   applied_at?: number
   page?: { mode: string; sdk_version?: string }
 }
+export interface PluginUpdateInfo {
+  version: string
+  revision: number
+  source_id: string
+  source_name: string
+  package_id: string
+  installed_version?: string
+  installed_revision?: number
+}
+export interface UpdateCheckResult {
+  system: {
+    current: string
+    latest: { version: string; tag: string; url: string; published_at: string } | null
+    available: boolean
+    ignored_version: string
+    error?: string
+  }
+  plugins: {
+    revision: number
+    checked_at: number
+    available: number
+    updates: Record<string, PluginUpdateInfo>
+    failed_sources?: { id: string; name: string; error: string }[]
+    error?: string
+  }
+}
 export interface PluginInfo {
   preinstalled?: boolean
   has_settings?: boolean
@@ -289,6 +316,7 @@ export interface PluginInfo {
   builtin: boolean
   name: string
   label: string
+  description?: string
   required: boolean
   selected: boolean
   loaded: boolean
@@ -301,6 +329,8 @@ export interface PluginInfo {
   icon_monochrome?: boolean
   version?: string
   source?: PluginSource
+  update_available?: boolean
+  update?: PluginUpdateInfo
 }
 export interface MarketplaceCategory {
   id: string
