@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="704" height="704" viewBox="19 42 88 88" role="img" aria-label="SakuBot $SSH">
+  <title>SakuBot $SSH</title>
+  <defs>
+    <linearGradient id="tail-fade" gradientUnits="userSpaceOnUse" x1="62" y1="98" x2="32" y2="80">
+      <stop stop-color="#CFC1FF"/>
+      <stop offset="0.5" stop-color="#CFC1FF" stop-opacity="0.52"/>
+      <stop offset="1" stop-color="#CFC1FF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tail-fade)" d="M33.7 82.7
+    C35.1 90.1 41.4 94.3 50.3 94.3
+    C64.5 94.3 76.2 84 91.2 84
+    C99.4 84 104.3 88.3 104.3 94.1
+    C104.3 105.4 84.4 112.5 63.5 112.5
+    C38.4 112.5 22.1 101.3 22.1 86.4
+    C22.1 78.4 25.9 72.9 30.5 69.1
+    C34 66.3 32.3 75.3 33.7 82.7Z"/>
+  <path fill="#FFFFFF" d="M82.1329 85.1719
+    C85.0455 84.4542 88.05 84 91.2 84
+    C99.4 84 104.3 88.3 104.3 94.1
+    C104.3 102.688 92.8058 108.8501 78.1139 111.3132
+    C75.8 103.5 77.5 91.4 82.1329 85.1719Z"/>
+  <g id="terminal" aria-label="$SSH" transform="translate(25 66) scale(2)" fill="#FFFFFF" stroke="#000000" stroke-width="1.6" stroke-linejoin="miter" paint-order="stroke fill">
+    <path d="M3 -1.5H5V0H7V1H8V3H6V2H5V5H7V6H8V11H7V12H5V13.5H3V12H1V11H0V9H2V10H3V7H1V6H0V1H1V0H3Z M2 2V5H3.5V2Z M4.5 7V10H6V7Z"/>
+    <path transform="translate(10)" d="M1 0H7V1H8V3H5.5V2H2.5V5H7V6H8V11H7V12H1V11H0V9H2.5V10H5.5V7H1V6H0V1H1Z"/>
+    <path transform="translate(20)" d="M1 0H7V1H8V3H5.5V2H2.5V5H7V6H8V11H7V12H1V11H0V9H2.5V10H5.5V7H1V6H0V1H1Z"/>
+    <path transform="translate(30)" d="M0 0H2.5V5H5.5V0H8V12H5.5V7H2.5V12H0Z"/>
+  </g>
+</svg>

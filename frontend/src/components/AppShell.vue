@@ -47,7 +47,7 @@ const arrangementSchedule = computed(() => store.status?.arrangement_schedule)
             :class="{ active: isActive(item) }"
             @click="mobileOpen = false"
           >
-            <PluginIcon v-if="item.iconUrl" class="nav-plugin-icon" :src="item.iconUrl" :fallback="item.icon" :size="18" />
+            <PluginIcon v-if="item.plugin" :plugin="item.plugin" small />
             <UiIcon v-else :name="item.icon" :size="18" />
             <span>{{ item.label }}</span>
             <span v-if="item.path === '/activity' && store.pending" class="nav-count">

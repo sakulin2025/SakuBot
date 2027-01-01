@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="704" height="384" viewBox="19 67 88 48" role="img" aria-label="SakuBot 白尖长尾">
+  <title>SakuBot 白尖长尾</title>
+  <defs>
+    <linearGradient id="tail-fade" gradientUnits="userSpaceOnUse" x1="62" y1="98" x2="29" y2="78">
+      <stop stop-color="#CFC1FF"/>
+      <stop offset="0.5" stop-color="#CFC1FF" stop-opacity="0.52"/>
+      <stop offset="1" stop-color="#CFC1FF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tail-fade)" d="M33.7 82.7
+    C35.1 90.1 41.4 94.3 50.3 94.3
+    C64.5 94.3 76.2 84 91.2 84
+    C99.4 84 104.3 88.3 104.3 94.1
+    C104.3 105.4 84.4 112.5 63.5 112.5
+    C38.4 112.5 22.1 101.3 22.1 86.4
+    C22.1 78.4 25.9 72.9 30.5 69.1
+    C34 66.3 32.3 75.3 33.7 82.7Z"/>
+  <path fill="#FFFFFF" d="M82.1329 85.1719
+    C85.0455 84.4542 88.05 84 91.2 84
+    C99.4 84 104.3 88.3 104.3 94.1
+    C104.3 102.688 92.8058 108.8501 78.1139 111.3132
+    C75.8 103.5 77.5 91.4 82.1329 85.1719Z"/>
+</svg>

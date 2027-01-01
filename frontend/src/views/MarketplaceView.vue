@@ -163,7 +163,7 @@ function cardStatus(item: MarketplacePlugin): { status: string; label: string } 
   if (!item.compatible) return { status: 'error', label: '不兼容' }
   if (item.update_available) return { status: 'warning', label: '可更新' }
   if (item.installed) return { status: 'done', label: '已安装' }
-  if (item.conflict) return { status: 'warning', label: '该 ID 已由其他来源安装' }
+  if (item.conflict) return { status: 'warning', label: '已安装同名插件' }
   return { status: 'neutral', label: categoryMap.value[item.category] || item.category }
 }
 
@@ -247,7 +247,7 @@ watch(
     <div v-else-if="filtered.length" class="plugin-grid">
       <section v-for="item in filtered" :key="item.source_id + ':' + item.package_id" class="plugin-card mkt-card">
         <div class="plugin-card-top mkt-card-top">
-          <span class="plugin-icon"><PluginIcon :src="item.icon_data" :fallback="item.icon || 'plugins'" :size="26" /></span>
+          <PluginIcon :plugin="item" />
           <div class="mkt-card-badges">
             <UiBadge v-if="item.publisher === 'root'" status="neutral" label="市场维护" :dot="false" />
             <UiBadge v-if="item.version" status="neutral" :label="'v' + item.version" :dot="false" />
@@ -309,7 +309,7 @@ watch(
               :icon="item.update_available ? 'refresh' : 'code'"
               :title="item.update_available ? '检查更新' : '开发与发行'"
               :aria-label="item.update_available ? '检查更新' : '开发与发行'"
-              @click="openDevelopmentUpdate(item.package_id)"
+              @click="openDevelopmentUpdate(item.runtime_id)"
             />
             <SButton
               v-else-if="!item.installed && !item.conflict"

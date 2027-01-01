@@ -1027,7 +1027,9 @@ class ConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
         MainSources = fixture_plugin('qq', 'main_sources').MainSources
         conversation = self.conversation
 
-        class Dummy(MainSources):
+        from sakubot.plugin import Plugin
+
+        class Dummy(MainSources, Plugin):
             def __init__(self, runtime):
                 self.id = 'qq'
                 self.runtime = runtime

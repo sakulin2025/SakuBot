@@ -170,6 +170,8 @@ class Skills:
         if not path.is_file() or path.stat().st_size > 128 * 1024:
             raise ValueError('技能缺少 SKILL.md 或文件过大')
         content = path.read_text(encoding='utf-8-sig')
+        if owner:
+            content = content.replace('{{plugin_id}}', owner)
         parts = re.split(r'^---\s*$', content, maxsplit=2, flags=re.M)
         if len(parts) != 3 or parts[0].strip():
             raise ValueError('SKILL.md 需要 YAML 元数据')
@@ -269,7 +271,10 @@ class Skills:
 
     def read_file(self, identifier, path, offset=0, limit=200, visible=None):
         record, directory = self._record(identifier, visible)
-        return {'id': record['id'], 'path': path, **text_page(safe_path(directory, path, allow_root=False), offset, limit)}
+        page = text_page(safe_path(directory, path, allow_root=False), offset, limit)
+        if record['plugin_id']:
+            page['content'] = page['content'].replace('{{plugin_id}}', record['plugin_id'])
+        return {'id': record['id'], 'path': path, **page}
 
     def index(self, visible):
         return encode({'total': len(self.catalog(visible)),

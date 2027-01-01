@@ -3,7 +3,7 @@ import importlib
 import importlib.util
 import json
 import re
-from .components import PLUGIN_ID
+from .components import PLUGIN_ID, plugin_conflict
 import time
 import uuid
 import sys
@@ -20,7 +20,7 @@ from .store import encode
 from .components import BUILTIN_ROOT, RETIRED, required, builtin, canonical, system_ids
 from .injections import injection
 from .plugin_build import load_sources
-from .plugin_icons import icon_url as plugin_icon_url, icon_version as plugin_icon_version, resolve_icon_file
+from .plugin_icons import icon_style, icon_url as plugin_icon_url, icon_version as plugin_icon_version, resolve_icon_file
 
 _ACTIVE_TOOL_CALL = ContextVar('active_tool_call', default=None)
 
@@ -196,6 +196,7 @@ class Plugin:
 
     def skill_handler(self, name, description, parameters, handler, *, skill, tool_exposure=None, audience='all', display=None):
         parameters = parameters or object_schema()
+        description = description.replace('{{plugin_id}}', self.id)
         self.runtime.skills.register_function(self.id, skill, name, description, parameters, handler, audience=audience, display=display)
         if tool_exposure is not None:
             self.tool(name, description, parameters, handler, audience=audience, exposure=tool_exposure, display=display)
@@ -239,9 +240,20 @@ class Plugin:
     def calendar_provider(self, identifier, name, generate, *, parameters=None, categories=()):
         return self.calendars.provider(self.id, identifier, name, generate, parameters, categories)
 
+    def event_source(self, local):
+        """Fully qualified event or conversation source for this installation."""
+        return self.id + '.' + local
+
+    def resource_id(self, local):
+        """Fully qualified endpoint, MCP or workspace identifier."""
+        return self.id + ':' + local
+
+    def hook_path(self, local):
+        return '/hooks/' + self.id + '/' + local.lstrip('/')
+
     def trigger_source(self, identifier, name, parameters=None, event_schema=None, *, id_description="", subscribe=None, options=None, match=None, validate=None, legacy_ids=()):
         return self.runtime.scripts.sources.declare(self.id, identifier, name, parameters, event_schema,
-            id_description=id_description, subscribe=subscribe, options=options, match=match, validate=validate, legacy_ids=legacy_ids)
+            id_description=id_description.replace('{{plugin_id}}', self.id), subscribe=subscribe, options=options, match=match, validate=validate, legacy_ids=legacy_ids)
 
     async def emit_trigger(self, identifier, payload, *, uid=None, retry_on_full=False):
         return await self.runtime.scripts.sources.emit(
@@ -288,7 +300,7 @@ class Plugin:
     def tool(self, name, description, parameters, handler, *, audience="all", exposure="deferred", display=None):
         if audience not in ("all", "main"):
             raise ValueError("函数使用范围无效")
-        self.runtime.registry.add(Tool(name, description, parameters or object_schema(), handler, plugin_id=self.id, audience=audience, exposure=exposure, display=display))
+        self.runtime.registry.add(Tool(name, description.replace('{{plugin_id}}', self.id), parameters or object_schema(), handler, plugin_id=self.id, audience=audience, exposure=exposure, display=display))
 
     def tool_matched(self, invocation, name, target):
         """Report an authorized lookup performed by a tool before executing its target."""
@@ -426,16 +438,21 @@ class Registry:
                 return candidate
         return None
 
-    def plugin_icon_resource(self, identifier, version=''):
+    def _plugin_icon(self, identifier):
         package = self.plugin_package_dir(identifier)
         if package is None:
-            return None
+            return {}, None
         manifest = package / "plugin.json"
         try:
             metadata = json.loads(manifest.read_text(encoding='utf-8-sig')) if manifest.is_file() and not manifest.is_symlink() else {}
         except (OSError, ValueError, UnicodeError):
             metadata = {}
-        resolved = resolve_icon_file(package, metadata, strict=False)
+        if not isinstance(metadata, dict):
+            metadata = {}
+        return metadata, resolve_icon_file(package, metadata)
+
+    def plugin_icon_resource(self, identifier, version=''):
+        _, resolved = self._plugin_icon(identifier)
         if resolved is None:
             return None
         mime, content = resolved
@@ -443,15 +460,15 @@ class Registry:
             return None
         return mime, content
 
-    def plugin_icon_url(self, identifier):
-        resolved = self.plugin_icon_resource(identifier)
-        if resolved is None:
-            return ""
-        return plugin_icon_url(identifier, resolved[1])
+    def page_icon(self, identifier, fallback):
+        metadata, resolved = self._plugin_icon(identifier)
+        return {'icon': metadata.get('icon') or fallback,
+                'icon_url': plugin_icon_url(identifier, resolved[1]) if resolved else '',
+                **icon_style(metadata, bool(resolved and resolved[0] == 'image/svg+xml'))}
 
     def page_manifest(self):
         return [{**{key: value for key, value in page.items() if key != "directory"},
-                 "icon_url": self.plugin_icon_url(page["plugin_id"])}
+                 **self.page_icon(page["plugin_id"], page["icon"])}
             for page in self.pages.values() if self.loaded(page["plugin_id"])]
 
     def add_api(self, plugin, path, handler, methods, webhook=False):
@@ -798,6 +815,8 @@ class Registry:
             return
         if not re.fullmatch(PLUGIN_ID, name):
             raise ValueError("插件名称无效")
+        if not builtin(name) and plugin_conflict(self.runtime.config.root, name, exclude=name):
+            raise ValueError('同名插件已存在')
         if required(name):
             module = importlib.import_module("sakubot.system." + name)
         elif (BUILTIN_ROOT / name / "__init__.py").is_file():
@@ -820,7 +839,7 @@ class Registry:
             sys.modules[spec.name] = module
             spec.loader.exec_module(module)
         if '@' in name:
-            # A separate module is loaded per owner. Bind before __init__ can access data_dir.
+            # Keep historical installations bound to their original data directory.
             module.Extension._runtime_id = name
         plugin = module.Extension(self.runtime)
         plugin.id = name
@@ -919,6 +938,7 @@ class Registry:
                         if root == BUILTIN_ROOT and (self.runtime.config.root / "plugins" / name).exists() else [],
                     **self.availability(name), "icon": str(metadata.get("icon") or "plugins"),
                     "icon_url": plugin_icon_url(name, resolved_icon[1]) if resolved_icon else "",
+                    **icon_style(metadata, bool(resolved_icon and resolved_icon[0] == 'image/svg+xml')),
                     "selected": name in self.runtime.config.settings.plugins, "loaded": self.loaded(name)}
                 if discovery:
                     entry['summary'] = metadata.get('summary') or metadata.get('description') or ''

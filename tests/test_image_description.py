@@ -97,7 +97,7 @@ class ImageDescriptionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_chat_receivers_treat_empty_body_as_failure(self):
         self.content = '  '
-        qq = Messages(SimpleNamespace(runtime=self.runtime, settings=SimpleNamespace(image_model_id='deepseek')))
+        qq = Messages(SimpleNamespace(id="qq@alice", runtime=self.runtime, settings=SimpleNamespace(image_model_id='deepseek')))
         text, status = await qq.describe_image({'url': 'https://example.invalid/sample.png'})
         self.assertEqual(status, 'failed')
         self.assertIn('图片解读失败', text)

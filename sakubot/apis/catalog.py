@@ -166,7 +166,10 @@ class Catalog:
             if identifier in records:
                 raise ValueError('端点声明 ID 重复')
             row = self.normalize({k:v for k,v in entry.items() if k in FIELDS}, owner=owner)
-            row.update(id=identifier, source=entry.get('source') or owner + '.api.' + local,
+            source = entry.get('source') or 'api.' + local
+            if isinstance(source, str) and not source.startswith(owner + '.'):
+                source = owner + '.' + source
+            row.update(id=identifier, source=source,
                        _handler=entry.get('handler'), _legacy_receipt=entry.get('legacy_receipt'),
                        _event_fields=entry.get('event_fields', {}),
                        aliases=entry.get('aliases', []), expires_at=entry.get('expires_at', 0))

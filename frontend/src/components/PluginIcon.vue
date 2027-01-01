@@ -5,7 +5,7 @@ const DATA_ICON_RE = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+
 const API_ICON_RE =
   /^\/api\/plugins\/[a-z][a-z0-9_]{0,40}(?:(?:@|%40)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)?\/icon\/[a-f0-9]{24}$/
 
-const images = new Map<string, { users: number; url: Promise<string> }>()
+const images = new Map<string, { users: number; url: Promise<{ src: string; svg: boolean }> }>()
 
 function acquire(path: string) {
   let entry = images.get(path)
@@ -16,7 +16,8 @@ function acquire(path: string) {
     })
       .then(async (response) => {
         if (!response.ok) throw new Error('插件图标加载失败')
-        return URL.createObjectURL(await response.blob())
+        const blob = await response.blob()
+        return { src: URL.createObjectURL(blob), svg: blob.type.split(';')[0] === 'image/svg+xml' }
       })
       .catch((error) => {
         if (images.get(path) === entry) images.delete(path)
@@ -34,20 +35,25 @@ function acquire(path: string) {
 import { ref, watch } from 'vue'
 import UiIcon from './UiIcon.vue'
 
-const props = withDefaults(
-  defineProps<{ src?: string; fallback?: string; size?: number; alt?: string }>(),
-  { fallback: 'plugins', size: 26, alt: '' },
-)
+const props = defineProps<{
+  plugin: {
+    icon?: string
+    icon_url?: string
+    icon_data?: string
+    icon_background?: string
+    icon_monochrome?: boolean
+  }
+  small?: boolean
+}>()
 
-const image = ref('')
-
+const image = ref<{ src: string; svg: boolean }>()
 watch(
-  () => props.src,
+  () => props.plugin.icon_url || props.plugin.icon_data,
   (path, _, onCleanup) => {
-    image.value = ''
+    image.value = undefined
     if (!path) return
     if (DATA_ICON_RE.test(path)) {
-      image.value = path
+      image.value = { src: path, svg: path.startsWith('data:image/svg+xml;') }
       return
     }
     if (!API_ICON_RE.test(path)) return
@@ -58,7 +64,7 @@ watch(
       if (--entry.users === 0) {
         if (images.get(path) === entry) images.delete(path)
         entry.url.then(
-          (url) => URL.revokeObjectURL(url),
+          ({ src }) => URL.revokeObjectURL(src),
           () => {},
         )
       }
@@ -75,6 +81,62 @@ watch(
 </script>
 
 <template>
-  <img v-if="image" :src="image" :alt="alt" class="plugin-icon-image" @error="image = ''" />
-  <UiIcon v-else :name="fallback || 'plugins'" :size="size" />
+  <span
+    class="plugin-tile"
+    :class="{ small }"
+    :style="{ backgroundColor: plugin.icon_background }"
+    aria-hidden="true"
+  >
+    <span
+      v-if="image?.svg && plugin.icon_monochrome"
+      class="vector monochrome"
+      :style="{ maskImage: 'url(' + image.src + ')' }"
+    />
+    <img
+      v-else-if="image"
+      :key="image.src"
+      :src="image.src"
+      :class="{ vector: image.svg }"
+      alt=""
+      @error="image = undefined"
+    />
+    <UiIcon v-else :name="plugin.icon || 'plugins'" />
+  </span>
 </template>
+
+<style scoped>
+.plugin-tile {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  aspect-ratio: 1;
+  border-radius: 25%;
+  overflow: hidden;
+  background: var(--accent-soft);
+  color: var(--accent);
+  grid-template: 100% / 100%;
+}
+@media (max-width: 700px) {
+  .plugin-tile { width: 40px; }
+}
+.plugin-tile.small { width: 20px; }
+.plugin-tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+.plugin-tile .vector,
+.plugin-tile :deep(svg) {
+  width: 68%;
+  height: 68%;
+  object-fit: contain;
+}
+.monochrome {
+  background-color: currentColor;
+  mask: center / contain no-repeat;
+  mask-mode: alpha;
+}
+</style>

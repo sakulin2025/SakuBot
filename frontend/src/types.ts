@@ -297,6 +297,8 @@ export interface PluginInfo {
   reason: string
   icon: string
   icon_url?: string
+  icon_background?: string
+  icon_monochrome?: boolean
   version?: string
   source?: PluginSource
 }
@@ -335,6 +337,7 @@ export interface MarketplaceAuthor {
   url: string
 }
 export interface MarketplacePlugin {
+  runtime_id: string
   id: string
   name: string
   summary: string
@@ -348,6 +351,8 @@ export interface MarketplacePlugin {
   tags: string[]
   icon: string
   icon_data?: string
+  icon_background?: string
+  icon_monochrome?: boolean
   license: string
   version: string
   requires_sakubot: string
@@ -402,6 +407,8 @@ export interface PluginPage {
   group: string
   icon: string
   icon_url?: string
+  icon_background?: string
+  icon_monochrome?: boolean
   order: number
   group_order: number
   route: string

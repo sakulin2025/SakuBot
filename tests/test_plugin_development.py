@@ -54,6 +54,31 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(skill_doc['system_plugins'], tool_doc['system_plugins'])
         self.assertEqual(list(skill_doc['system_plugins']['actions']), actions)
 
+    async def test_runtime_namespace_and_webhook(self):
+        import shutil
+        from tests.plugin_repositories import repository
+        from sakubot.automation.documentation import tool_documentation
+        owner = 'mattermost@alice'
+        shutil.copytree(repository('mattermost'), self.root / 'plugins' / owner,
+                        ignore=shutil.ignore_patterns('.git', 'node_modules', 'dist', '__pycache__'))
+        await self.runtime.registry.enable(owner)
+        plugin = next(p for p in self.runtime.registry.plugins if p.id == owner)
+        plugin.config['slash_base_url'] = 'https://example.invalid/base/'
+        hook = await plugin.webhooks.manage(None, {'action':'create','name':'test'})
+        endpoint = self.runtime.apis.catalog.get(owner + ':custom-' + hook['id'])
+        self.assertEqual(hook['source'], owner + '.webhook.' + hook['id'])
+        self.assertEqual(endpoint['source'], hook['source'])
+        self.assertEqual(hook['url'], 'https://example.invalid/base' + endpoint['aliases'][0])
+        self.assertEqual(plugin.commands.callback_url, 'https://example.invalid/base/hooks/' + owner + '/slash')
+        self.assertIn(owner + '.webhook.*', self.runtime.scripts.sources.resolve(hook['source'])['id_description'])
+        tool = self.runtime.registry.tools['mattermost_webhook']
+        self.assertIn(owner + '.webhook.', tool.description)
+        self.assertIn(owner + '.webhook.', str(tool_documentation(self.runtime, tool)))
+        skill = owner + '.mattermost'
+        self.assertIn(skill, self.runtime.skills.read(skill)['body'])
+        self.assertIn(owner + '.webhook.*', self.runtime.skills.read_file(skill, 'references/webhooks.md')['content'])
+        await self.runtime.registry.disable(owner)
+
     def test_source_boundaries(self):
         from sakubot.control.development import source_path
         source = self.root/'workspace/demo'

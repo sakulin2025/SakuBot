@@ -6,7 +6,7 @@ import io
 import json
 import os
 import re
-from .components import PLUGIN_ID, short_id
+from .components import PLUGIN_ID, short_id, plugin_conflict
 import shutil
 import stat
 import tempfile
@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 from . import plugin_dependencies
+from .plugin_icons import validate_manifest_icon
 from .components import ALIASES, RETIRED, builtin
 
 MAX_ARCHIVE = 50 * 1024 * 1024
@@ -165,7 +166,7 @@ def staged_import(config, store, content, include_data=False):
         if name in RETIRED:
             raise ValueError('插件功能已移除')
         destination = config.root / 'plugins' / name
-        if destination.exists() or destination.is_symlink() or destination.with_suffix('.py').exists() or destination.with_suffix('.py').is_symlink():
+        if plugin_conflict(config.root, name):
             raise ValueError('同名插件已存在')
         if prefix + '__init__.py' not in seen:
             raise ValueError('插件包缺少 __init__.py')
@@ -210,6 +211,7 @@ def staged_import(config, store, content, include_data=False):
             metadata = json.loads(manifest.read_text()) if manifest.is_file() else {'name': short_id(name), 'label': name}
             if not isinstance(metadata, dict) or metadata.get('name', short_id(name)) != short_id(name):
                 raise ValueError('插件 ID 与清单不一致')
+            validate_manifest_icon(program, metadata)
             manifest.write_text(json.dumps({**metadata, 'name': short_id(name)}, ensure_ascii=False, indent=2))
             def publish():
                 # Preserve existing state outside data before explicitly replacing any imported state.

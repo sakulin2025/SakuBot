@@ -27,7 +27,7 @@ def tool_documentation(runtime, tool):
     path = root/'tool_documentation.json' if root else None
     if path and path.is_file():
         try:
-            return json.loads(path.read_text()).get(tool.name, {})
+            return json.loads(path.read_text().replace('{{plugin_id}}', tool.plugin_id)).get(tool.name, {})
         except (ValueError, OSError):
             pass
     return {}

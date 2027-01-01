@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ..marketplace_package import stage_release
 from .. import plugin_build, preinstalled, plugin_dependencies
-from ..components import builtin, canonical, required
+from ..components import builtin, canonical, required, plugin_conflict
 from ..plugin_build import load_sources, save_sources, prepare_program
 from ..plugin_packages import export_package, install_archive, program_path, tree_version
 
@@ -161,6 +161,9 @@ class Plugins:
                 raise ValueError('安装包已变化，请刷新市场后重试')
             marketplace = release['marketplace']
             root = self.runtime.config.root
+            name = marketplace['plugin_id']
+            if plugin_conflict(root, name, sources=load_sources(self.runtime.store)):
+                raise ValueError('同名插件已存在')
             staging_root = root / 'temp'
             staging_root.mkdir(parents=True, exist_ok=True)
             if operation_id:
@@ -168,7 +171,6 @@ class Plugins:
             with tempfile.TemporaryDirectory(dir=staging_root, prefix='market-') as tmp:
                 stage = Path(tmp)
                 await stage_release(stage, release, marketplace['plugin_id'])
-                name = marketplace['package_id']
                 prepared = await prepare_program(stage / 'repo', stage / 'program', expected_name=name)
                 destination = root / 'plugins' / name
                 single = destination.with_suffix('.py')

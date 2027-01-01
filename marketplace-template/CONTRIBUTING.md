@@ -2,7 +2,7 @@
 
 普通作者新增或更新时，只修改 `plugins/<小写 GitHub 登录名>/<插件短 ID>/`。同一次插件 PR 不要改工作流、脚本、注册表或索引。下架可删除自己的整个插件目录。
 
-`plugin.json` 的 `name` 与目录短 ID 一致。完整安装 ID 由市场生成，例如 `plugins/alice/weather/` 对应 `weather@alice`。插件代码通过 `self.id` 取得运行时身份。使用 `label` 作为展示名，`version` 使用递增的三段版本号。发布者由目录与 PR 身份确定，`author` 只用于展示。
+`plugin.json` 的 `name` 与目录短 ID 一致。市场包 ID 由市场生成，例如 `plugins/alice/weather/` 对应 `weather@alice`。新安装使用短 ID，同一实例只能安装一个同名插件。已有运行时 ID 保持不变。声明资源时只填写局部 ID。使用 `label` 作为展示名，`version` 使用递增的三段版本号。发布者由目录与 PR 身份确定，`author` 只用于展示。
 
 ```json
 {
@@ -20,6 +20,11 @@
 
 ## 自定义图标
 
+图标在插件卡片、市场详情和菜单中使用同一圆角比例。PNG、JPEG、WebP 居中裁切铺满，SVG 保持比例并在四周各留 16% 空间。默认使用浅主题色背景。
+
+- 原色图标可以在 `plugin.json` 中设置 `"icon_background": "#19345C"`，支持 `#RGB` 和 `#RRGGBB`。
+- 透明底的单色 SVG 可设置 `"icon_monochrome": true`，按图形的不透明度使用当前主题主色，保留描边和镂空。请移除 SVG 中的实色底板。此模式不能同时设置 `icon_background`。
+
 插件可以附带自定义图片图标，支持 `.svg`、`.png`、`.webp`、`.jpeg`、`.jpg`，单文件不超过 64 KiB：
 
 - **自动发现**：在插件根目录放置 `icon.svg`、`icon.png`、`icon.webp`、`icon.jpeg` 或 `icon.jpg`（按此优先级）即可自动识别。
@@ -33,7 +38,7 @@
 
 | 模式 | 提交内容 | 市场处理 |
 |---|---|---|
-| none | 无 web 目录 | 直接打包 |
+| none | 两个入口文件均不存在 | 直接打包 |
 | sdk | web/index.html、Vue 或 TypeScript 源码、可选 web/public | 使用固定的 SakuBot SDK 编译，忽略已有 dist |
 | prebuilt | web/dist/index.html 和运行资源，可另附页面源码供审核 | 只分发 web/dist，不重复编译 |
 

@@ -160,8 +160,8 @@ function convert(enter?: boolean) {
           保留开发快照并转换
         </SButton>
         <template v-else>
-          <SButton :disabled="busy || !target" @click="convert(false)">转移配置和数据并立即迁移</SButton>
-          <SButton :disabled="busy || !target" @click="convert(true)">转移配置和数据并进入开发状态</SButton>
+          <SButton :disabled="busy || !target" @click="convert(false)">绑定并安装发行版</SButton>
+          <SButton :disabled="busy || !target" @click="convert(true)">绑定并进入开发状态</SButton>
         </template>
       </template>
     </div>

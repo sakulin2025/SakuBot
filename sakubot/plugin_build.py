@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from .components import RETIRED
-from .plugin_icons import resolve_icon_file
+from .plugin_icons import validate_manifest_icon
 from .plugin_packages import IGNORED, MAX_EXPANDED, MAX_FILES, check_requirements, identifier, tree_version
 
 SDK = Path('/app/plugin-sdk')
@@ -155,7 +155,7 @@ def validate_package(package, *, expected_name=''):
                 line = f':{exc.lineno}:{exc.colno}' if isinstance(exc, json.JSONDecodeError) else ''
                 raise ValueError(f'JSON 格式错误 {relative}{line}') from None
     dependencies = check_requirements(package)
-    resolve_icon_file(package, metadata, strict=True)
+    validate_manifest_icon(package, metadata)
     web = package / 'web'
     page_mode = 'none'
     if web.exists() or web.is_symlink():
@@ -165,8 +165,6 @@ def validate_package(package, *, expected_name=''):
             page_mode = 'source'
         elif (web / 'dist' / 'index.html').is_file():
             page_mode = 'prebuilt'
-        elif any(web.iterdir()):
-            raise ValueError('插件页面缺少 web/index.html 或 web/dist/index.html')
     return {'name': name, 'metadata': metadata, 'page_mode': page_mode, 'dependencies': dependencies}
 
 
@@ -243,8 +241,8 @@ async def prepare_program(package, destination, *, expected_name='', log=None, d
             raise ValueError('web.build 无效')
         if mode == 'sdk' and page_mode != 'source':
             raise ValueError('SDK 页面缺少 web/index.html')
-        if mode == 'none' and (destination / 'web').exists():
-            raise ValueError('无页面插件不能包含 web 目录')
+        if mode == 'none' and page_mode != 'none':
+            raise ValueError('web.build=none 与页面入口文件冲突')
         page_mode = 'source' if mode == 'sdk' else mode
         if page_mode == 'source' and (destination / 'web/dist').exists():
             shutil.rmtree(destination / 'web/dist')

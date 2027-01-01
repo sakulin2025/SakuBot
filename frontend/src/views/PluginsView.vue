@@ -154,7 +154,7 @@ async function removePlugin() {
     <div class="plugin-grid">
     <section v-for="plugin in matched" :key="plugin.name" class="plugin-card">
       <div class="plugin-card-top">
-        <span class="plugin-icon"><PluginIcon :src="plugin.icon_url" :fallback="plugin.icon || 'plugins'" :size="26" /></span>
+        <PluginIcon :plugin="plugin" />
         <SSwitch
           :model-value="plugin.required || plugin.loaded"
           :disabled="plugin.required || store.saving || busy"

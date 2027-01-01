@@ -1,6 +1,6 @@
 # SakuBot 插件开发文档
 
-适用版本：1.6.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
+适用版本：1.7.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
 
 ## 技能函数与工具组
 
@@ -16,9 +16,29 @@ memory_search、memory_write、tool_search、tool_load 和 mcp_tools 兼容入�
 
 ## 1. 安装位置与当前实现
 
-市场插件使用 `短ID@小写发布者`。清单与类中的 `name` 保持短 ID，使用 `self.id` 获取实际身份。程序、配置目录分别为 `/data/plugins/qq@dev1` 和 `/data/plugin_data/qq@dev1`。使用 `self.state`、`self.data_dir` 和宿主页面上下文，避免硬编码目录和来源。内置及无发布者的本地插件保留短 ID。
+清单和插件类的 `name` 使用短 ID，例如 `weather`。市场通过 `source_id` 和 `package_id`（如 `weather@alice`）确定发行包。新安装和首次预装使用短 ID，同一实例只能安装一个相同短 ID 的插件。旧安装可能仍使用 `weather@alice` 作为运行时 ID。转换来源、编译、更新和重启均保留运行时 ID、配置、数据、授权和绑定。
 
-不同发布者的同名插件可以同时安装。普通工具函数名全局唯一，冲突时拒绝后注册的工具。技能和函数保留完整插件归属，脚本授权填写完整运行时 ID。当前工具调用参数保持不变。
+声明资源时只写局部 ID。框架根据当前安装补全前缀。下面的事件声明与 API 使用同一个事件源。
+
+```python
+self.trigger_source("webhook.*", "收到回调")
+self.manage_apis([{
+    "id": "inbox", "name": "收件箱", "mode": "event",
+    "path": "inbox", "methods": ["POST"], "source": "webhook.inbox",
+    "aliases": [self.hook_path("inbox")],
+}])
+```
+
+| 用途 | 写法 |
+| --- | --- |
+| 声明和触发事件 | `self.trigger_source("updated", "更新")`、`await self.emit_trigger("updated", data)` |
+| 返回完整事件源或会话源供绑定 | `self.event_source("webhook.inbox")` |
+| 获取端点、工作区或 MCP 的完整 ID | `self.resource_id("inbox")` |
+| 生成回调路径 | `self.hook_path("inbox")` |
+| 读写状态和文件 | `self.state.get("settings")`、`self.state.set("settings", data)`、`self.data_dir` |
+| 前端调用插件接口 | `usePluginHost().api(...)`，需要运行时 ID 时取 `host.context()!.plugin` |
+
+在插件的 SKILL.md、技能参考文件、tool_documentation.json、工具描述和事件的 `id_description` 中使用 `{{plugin_id}}` 引用运行时 ID。例如 `skill_tool(skill="{{plugin_id}}.usage", ...)`。框架在读取或注册时替换该标记。Python 参数和业务数据不执行模板替换。脚本绑定优先使用接口返回的完整 `source`，工具函数名仍全局唯一。
 
 部署目录 `~/ContainerService/napcat/data/sakubot` 挂载为容器 `/data`，与 `~/KeepCoding/sakubot` 源码分离。下文 `data/` 均指此运行数据目录。外部插件从 `/data/plugins` 读取，支持两种形式：
 
@@ -59,7 +79,7 @@ plugin-repo/
 - 安装/更新忽略 `.git`、`node_modules`、`.venv`、`__pycache__`、`.env` 等，拒绝符号链接、越界子目录、超限体积/文件数，不运行 `setup.py`、仓库安装脚本或 `npm install`。
 - 更新只替换程序目录，保留 `plugin_data` 与 KV 业务数据。
 
-插件 ID 必须匹配 `[a-z][a-z0-9_]{0,40}`，例如 `notebook`。单文件名称或包目录名就是 ID，类中的 `name` 也应保持一致。不要同时放置同名文件和包，也不要与内置插件重名；内置实现优先加载。
+插件短 ID 必须匹配 `[a-z][a-z0-9_]{0,40}`，例如 `notebook`。新建本地插件的文件名或目录名应与短 ID 一致。不要同时放置同名文件和包，也不要与内置插件重名；内置实现优先加载。
 
 内置插件位于镜像 `/app/sakubot/plugins`，源码位于 `sakubot/plugins`。它们通过相同的 `Plugin`、工具、Agent、页面和事件接口注册，并未复制到 `/data/plugins`。替换镜像不会删除外部插件文件。
 
@@ -94,7 +114,13 @@ class Extension(Plugin):
 
 启用后，在“可用函数”中选择相应 Agent，可以看到函数及来源插件。人格必须允许看见这个插件，模型也必须启用工具使用能力，Agent 才能发现并按插件整组加载该工具；exposure="core" 默认常驻。技能函数直接 skill_tool 调用，与工具组加载无关。
 
-清单当前仅用于插件列表展示；`label` 和 `icon` 生效，加载身份取自路径，`name` 不是独立的包管理声明。包形式插件支持自定义图片图标：在插件根目录放置 `icon.svg`、`icon.png`、`icon.webp`、`icon.jpeg` 或 `icon.jpg`，或在 `plugin.json` 中通过 `icon_file` 指定非 `web/` 下的相对路径（≤ 64 KiB，校验文件头魔数，`.svg` 强制通过静态白名单审查并以沙箱响应头下发）；建议同时保留 `icon` 内置图标名作为回退与旧版兼容。当前没有依赖、版本或配置表单清单协议。Skill 的独立目录和注册接口见下文。
+清单中的 `name` 用于校验短 ID，`label` 和 `icon` 用于展示。包形式插件支持自定义图片图标：在插件根目录放置 `icon.svg`、`icon.png`、`icon.webp`、`icon.jpeg` 或 `icon.jpg`，或在 `plugin.json` 中通过 `icon_file` 指定非 `web/` 下的相对路径（≤ 64 KiB，校验文件头魔数，`.svg` 强制通过静态白名单审查并以沙箱响应头下发）；建议同时保留 `icon` 内置图标名作为回退与旧版兼容。当前没有依赖、版本或配置表单清单协议。Skill 的独立目录和注册接口见下文。
+
+图标在插件卡片、市场详情和菜单中使用同一圆角比例。PNG、JPEG、WebP 居中裁切铺满，SVG 保持比例并在四周各留 16% 空间。默认使用浅主题色背景。
+
+- 原色图标可以在 `plugin.json` 中设置 `"icon_background": "#19345C"`，支持 `#RGB` 和 `#RRGGBB`。
+- 透明底的单色 SVG 可设置 `"icon_monochrome": true`，按图形的不透明度使用当前主题主色，保留描边和镂空。请移除 SVG 中的实色底板。此模式不能同时设置 `icon_background`。
+
 
 ## 3. 生命周期
 
@@ -373,7 +399,7 @@ def save_records(self, records):
     self.runtime.store.kv_set(self.id + ":records", records)
 ```
 
-较大文件可自行创建 `self.runtime.config.root / "plugin_data" / self.id`，该基础目录由框架启动时建立，插件自己的子目录由插件创建。容器内镜像目录不可作为持久化位置。
+较大文件存入 `self.data_dir`。容器内镜像目录不可作为持久化位置。
 
 不需要修改框架 Settings 才能增加插件配置：可用 KV 保存并通过插件 API 与页面编辑。插件额外使用的 Python 包请声明在包根目录的 `requirements.txt` 中。
 
@@ -472,7 +498,7 @@ onMounted(async () => { rows.value = await host.api<string[]>('records') })
 
 ### 外部页面构建
 
-市场发布支持 `web.build` 为 `sdk`、`prebuilt` 或 `none`。标准页面由市场编译，自定义技术栈由作者提交 `web/dist`，无页面插件直接打包。WASM 等资源的提交要求见[市场指南](../marketplace-template/CONTRIBUTING.md)。市场安装与镜像预装使用相同的编译后 ZIP。以下本地编译行为适用于 源码开发和手动构建。
+自动检测优先检查 `web/index.html`，再检查 `web/dist/index.html`。两者均不存在时按无页面处理，允许保留空的 `web/src`。显式指定构建方式时须提供相应入口。市场发布支持 `web.build` 为 `sdk`、`prebuilt` 或 `none`。标准页面由市场编译，自定义技术栈由作者提交 `web/dist`，无页面插件直接打包。WASM 等资源的提交要求见[市场指南](../marketplace-template/CONTRIBUTING.md)。市场安装与镜像预装使用相同的编译后 ZIP。以下本地编译行为适用于 源码开发和手动构建。
 
 `frontend/build-plugins.mjs` 默认扫描源码 `sakubot/plugins/*/web`；可指定目录，例如 `node frontend/build-plugins.mjs extensions`，不会自动扫描 volume。手动放置或 ZIP 导入的外部插件需自行构建并带上 `web/dist`；开发目录可只提供 `web/index.html` 等页面源码，在暂存目录由运行镜像内置的 `/app/plugin-sdk/build-page.mjs` 构建，也可仅提供 `web/dist/index.html` 作为预构建页面（两者都有时从源码重建，标记 `source` 或 `prebuilt`）。服务端构建不执行 `npm install`，也不支持自定义 npm 依赖，只在安装或手动更新操作中于服务端暂存目录构建，不在后台自动重建。手动构建参考以下 Vite 配置，放到 `frontend/vite.external-plugin.config.ts`，仅作为开发示例：
 
@@ -867,7 +893,7 @@ class Extension(Plugin):
 1. 用 `system_plugins(action=list)` 查已安装的完整 ID 和发行绑定。仅第三方插件可开发。调用 `dev_enable` 开启开发状态，再调用 `dev_bind`，传入 `id` 和 `path`。目录必须是持久挂载的 `/share/...` 或 `/data/workspace/...` 下的绝对路径，直接包含 `plugin.json` 和 `__init__.py`。禁止路径穿越和符号链接。请勿直接编辑运行目录。
 2. 绑定不替换程序。用 `dev_status` 检查变化，显式调用 `dev_apply` 才从当前文件构建 SDK 页面、校验依赖并替换运行快照。用 `dev_unbind` 解除目录绑定。写操作排队，当前轮结束后通过 `system_operations` 查看结果。
 3. 退出前告知用户后果并取得确认。`dev_exit` 必须显式传 `confirm=true` 和布尔值 `clear_data`。本地插件保留快照，传 false。市场插件移除实例后重新下载绑定发行包，只有用户明确要求清除配置和数据时才传 true。普通市场更新用 `marketplace_update`。
-4. 转换前调用 `marketplace_candidates`，多个目标时请用户选择来源与发布者。`convert_marketplace` 传 `id`、`source_id`、`package_id`。普通插件必传 `enter_development`，false 立即迁移到发行版，true 安装发行版后进入未绑定开发状态。已开发插件省略此参数，保留运行快照和源码绑定。市场发布仍走独立的 PR 流程。
+4. 转换前调用 `marketplace_candidates`，多个目标时请用户选择来源与发布者。`convert_marketplace` 传 `id`、`source_id`、`package_id`。普通插件必传 `enter_development`，false 绑定并安装发行版，true 安装发行版后进入未绑定开发状态。已开发插件省略此参数，保留运行快照和源码绑定。市场发布仍走独立的 PR 流程。
 
 ## 框架管理与开发发布
 

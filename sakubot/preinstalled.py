@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 from . import plugin_build
+from .components import plugin_conflict
 from .plugin_packages import add_tree, import_package, program_path, tree_version
 
 FORMER_BUILTINS = ('qq', 'mattermost')
@@ -19,9 +20,11 @@ def package_id(name):
 
 
 def bundle_ids():
-    # Older offline images may still supply Git bundles keyed by short name.
-    manifest = repository_manifest()
-    return tuple(name if name in manifest else package_id(name) for name in IDS)
+    return IDS
+
+
+def bundle_key(name, manifest):
+    return name if name in manifest else package_id(name)
 
 
 def repository_manifest():
@@ -45,6 +48,11 @@ def migrate_sources(config, store):
         if not isinstance(record, dict):
             continue
         old = record.get('marketplace') or {}
+        if isinstance(old, dict) and isinstance(old.get('package_id'), str) and '/' in old['package_id']:
+            publisher, _, short = old['package_id'].partition('/')
+            if short == name.partition('@')[0]:
+                old['package_id'] = short + '@' + publisher
+                changed = True
         if not isinstance(old, dict) or old.get('package_id'):
             continue
         url = str(record.get('url') or '').removesuffix('.git')
@@ -73,11 +81,6 @@ def migrate_sources(config, store):
         plugin_build.save_sources(store, sources)
 
 
-def occupied(config, name):
-    path = config.root / 'plugins' / name
-    return any(p.exists() or p.is_symlink() for p in (path, path.with_suffix('.py')))
-
-
 def matches_bundle(program, directory):
     # The old importer reformatted plugin.json. Repository ignore rules and
     # SDK-generated assets do not identify the plugin source revision.
@@ -104,7 +107,8 @@ def bind_repositories(config, store, names):
     sources = plugin_build.load_sources(store)
     sdk = plugin_build.sdk_version()
     for name in names:
-        bundle_record = bundles.get(name, {})
+        key = bundle_key(name, bundles)
+        bundle_record = bundles.get(key, {})
         market = bundle_record.get('package_id') == package_id(name)
         if name in sources or not market:
             continue
@@ -112,7 +116,7 @@ def bind_repositories(config, store, names):
             program = program_path(config.root, name)
             if not program.is_dir():
                 continue
-            bundle = PACKAGES / name
+            bundle = PACKAGES / key
             matched = matches_bundle(program, bundle)
             version = tree_version(program)
         except (ValueError, OSError):
@@ -120,7 +124,7 @@ def bind_repositories(config, store, names):
         web = program / 'web'
         mode = 'source' if (web / 'index.html').is_file() else (
             'prebuilt' if (web / 'dist/index.html').is_file() else 'none')
-        record = bundles[name]
+        record = bundles[key]
         if market:
             release = record['version'] if matched else ''
             binding = market_binding(name, release)
@@ -139,9 +143,7 @@ def bind_repositories(config, store, names):
 
 
 def bootstrap(config, store):
-    from .plugin_migration import migrate
     migrate_sources(config, store)
-    migrate(config, store)
     plugin_build.migrate_records(store)
     if not PACKAGES.is_dir():
         return
@@ -154,7 +156,9 @@ def bootstrap(config, store):
     fresh = state.get('status') == 'installing'
     convert = not state.get('messaging_converted')
     # Retired bundles remain installed as ordinary third-party plugins.
-    catalog = bundle_ids()
+    bundles = repository_manifest()
+    catalog = tuple(next((old for old in state.get('ids', []) if old.partition('@')[0] == short
+                          and (config.root / 'plugins' / old).exists()), short) for short in bundle_ids())
     ids = state['ids'] = [name for name in state.get('ids', []) if name in catalog]
     # Older images recorded one flag for the whole initial catalog. Only
     # consider new IDs once, so unbinding an existing repository is durable.
@@ -169,7 +173,9 @@ def bootstrap(config, store):
         except ValueError:
             if not install:
                 continue
-            directory = PACKAGES / name
+            if plugin_conflict(config.root, name):
+                continue
+            directory = PACKAGES / bundle_key(name, bundles)
             web = directory / 'web'
             has_page_source = (web / 'index.html').is_file()
             if not (directory / '__init__.py').is_file() or (has_page_source and not (web / 'dist' / 'index.html').is_file()):

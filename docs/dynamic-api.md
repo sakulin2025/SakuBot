@@ -67,13 +67,13 @@ Agent 可通过 `wake_event_info` 读取 `trigger_event.data.request_id`，调�
 self.manage_apis([{
     'id': 'notify', 'name': '通知入口', 'path': 'notify',
     'mode': 'event', 'methods': ['POST'], 'require_auth': True,
-    'source': self.id + '.notification',
+    'source': 'notification',
     'response_mode': 'wait', 'timeout': 10,
 }])
 ```
 
 每次原子替换本插件完整列表，ID 为 `<owner>:<local_id>`，路径为 `/endpoints/plugins/<owner>/<path>`。配置不复制到框架手动表，重载由插件重新声明。插件可声明 event/state_update/state_query，或 `mode=handler` 并提供异步 `handler(request)`，原样返回插件响应；handler 的服务凭据由插件验证。
 
-可选 `aliases` 保留本插件 `/hooks/<owner>/` 下的兼容 URL；`expires_at` 为 Unix 秒，0 永久；`event_fields` 是附加事件字段，不能覆盖框架解析和生成的字段。插件事件 source 必须属于自身；仍需用 `trigger_source` 声明事件文档。现有 `Plugin.webhook` 自动纳入只读目录，`Plugin.api` 继续承担后台插件页面接口。
+可选 `aliases` 保留本插件 `/hooks/<owner>/` 下的兼容 URL；`expires_at` 为 Unix 秒，0 永久；`event_fields` 是附加事件字段，不能覆盖框架解析和生成的字段。插件事件 source 填局部名称，由框架补全运行时 ID，返回完整来源时使用 `self.event_source("notification")`；仍需用 `trigger_source` 声明事件文档。现有 `Plugin.webhook` 自动纳入只读目录，`Plugin.api` 继续承担后台插件页面接口。
 
-Mattermost webhook 保留插件数据、工具、URL 凭据、`mattermost.webhook.<id>`、历史请求与旧收件箱。新请求使用框架接收与响应服务，旧收件箱继续排空，升级前的 24 小时幂等凭据继续有效。统一目录按实际入口展示；Slash 继续由 Mattermost 自行验证令牌。
+Mattermost webhook 保留插件数据、工具、URL 凭据、当前运行时 ID 下的 `webhook.<id>` 事件、历史请求与旧收件箱。新请求使用框架接收与响应服务，旧收件箱继续排空，升级前的 24 小时幂等凭据继续有效。统一目录按实际入口展示；Slash 继续由 Mattermost 自行验证令牌。

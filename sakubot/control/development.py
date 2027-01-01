@@ -9,7 +9,8 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 
-from .. import plugin_build as build, plugin_dependencies, plugin_migration, preinstalled
+from .. import plugin_build as build, plugin_dependencies
+from ..components import plugin_conflict
 from ..marketplace_package import stage_release, release_key
 from ..plugin_packages import identifier, program_path, tree_version, IGNORED
 
@@ -65,15 +66,15 @@ async def status(runtime, name):
 
 async def candidates(runtime, name):
     program_path(runtime.config.root, name)
-    if build.load_sources(runtime.store).get(name, {}).get('marketplace'):
+    sources = build.load_sources(runtime.store)
+    if sources.get(name, {}).get('marketplace') or plugin_conflict(runtime.config.root, name, exclude=name, sources=sources):
         return []
     catalog = await runtime.marketplace.snapshot()
     enabled = {s['id'] for s in catalog['sources'] if s['enabled'] and s['status'] == 'ok'}
     items = catalog['items']
     return [{k: item[k] for k in ('source_id','source_name','package_id','version','revision')}
             for item in items if item['source_id'] in enabled and item['id'] == name.partition('@')[0] and item['compatible']
-            and not item['installed'] and not item['conflict']
-            and not preinstalled.occupied(runtime.config, item['package_id'])]
+            and not item['installed']]
 
 
 def move(path, dest, rollback):
@@ -164,10 +165,7 @@ async def change(plugins, action, payload, operation):
                 raise ValueError('只能转换同短 ID 的非市场插件')
             if dev == ('enter_development' in payload):
                 raise ValueError('请按当前开发状态选择转换方式')
-            target = payload['package_id']
-            if (preinstalled.occupied(runtime.config, target) or target in sources
-                    or (root / 'plugin_data' / target).exists()
-                    or store.one('SELECT 1 FROM kv WHERE substr(key,1,?)=?', (len(target)+1, target+':'))):
+            if plugin_conflict(root, name, exclude=name, sources=sources):
                 raise ValueError('目标插件已安装')
             market = {**payload, 'plugin_id': name.partition('@')[0]}
         elif action == 'marketplace_update':
@@ -199,7 +197,7 @@ async def change(plugins, action, payload, operation):
             runtime.registry.revision = uuid.uuid4().hex
             return {'name': name, 'source': build.describe(record)}
 
-        target = payload['package_id'] if converting else name
+        target = name
         def progress(percent, msg):
             plugins.control.operations.progress(operation, percent, msg)
             plugins.control.operations.log(operation, msg + '\n')
@@ -209,7 +207,7 @@ async def change(plugins, action, payload, operation):
         if action != 'dev_apply':
             release = await runtime.marketplace.resolve_plugin_update(market)
             binding = release['marketplace']
-            if binding['package_id'] != target:
+            if binding['package_id'] != market['package_id'] or binding['plugin_id'] != name.partition('@')[0]:
                 raise ValueError('市场身份不匹配')
             if not converting and market.get('version'):
                 old, new = release_key(market), release_key(binding)
@@ -269,18 +267,14 @@ async def change(plugins, action, payload, operation):
                         pass
                 replacement = program if preserve else stage / 'program'
                 async with plugin_dependencies.change(root, name, replacement, before_swap=stop):
-                    progress(80, '迁移身份和数据' if converting else '替换插件程序')
+                    progress(80, '绑定市场来源' if converting else '替换插件程序')
                     if not preserve:
                         record.update(program_hash=prepared['program_hash'], page=prepared['page'], updated_at=time.time())
                     if action == 'dev_apply':
                         record.update(fingerprint=prepared['fingerprint'], applied_at=time.time())
                     sources[name] = record
-                    if converting:
-                        plugin_migration.convert(runtime, sources, name, rollback)
-                        program = program_path(root, target)
-                    else:
-                        rollback.callback(build.save_sources, store, build.load_sources(store))
-                        build.save_sources(store, sources)
+                    rollback.callback(build.save_sources, store, build.load_sources(store))
+                    build.save_sources(store, sources)
                     if not preserve:
                         if action != 'dev_exit':
                             remove_program(program)

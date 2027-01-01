@@ -104,11 +104,9 @@ class Runtime:
         try:
             from . import plugin_dependencies, preinstalled
             from .control.development import recover_exit
-            from .plugin_migration import refresh_endpoints
             recover_exit(self.config.root, self.store)
             preinstalled.bootstrap(self.config, self.store)
             self.model.settings = self.config.settings
-            refresh_endpoints(self)
             await plugin_dependencies.restore(self.config.root, self.store, preinstalled.bundle_ids())
             self.registry.tool_sources[self.mcp.id] = "MCP"
             await self.registry.load(self)

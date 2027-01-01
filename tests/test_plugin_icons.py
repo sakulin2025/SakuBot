@@ -60,6 +60,23 @@ def _write_package(directory: Path, name: str = 'demo', manifest: dict | None = 
 
 
 class PluginIconValidationTests(unittest.TestCase):
+    def test_icon_style_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / 'demo'
+            (pkg / 'assets').mkdir(parents=True)
+            (pkg / 'icon.png').write_bytes(PNG_BYTES)
+            (pkg / 'assets/logo.svg').write_bytes(VALID_SVG)
+            for style in ({'icon_background': '#abc'}, {'icon_background': '#FF9900'},
+                          {'icon_file': 'assets/logo.svg', 'icon_monochrome': True}):
+                _write_package(pkg, manifest=style)
+                validate_package(pkg)
+            for style in ({'icon_background': 'url(bad)'}, {'icon_background': '#12'},
+                          {'icon_monochrome': True}, {'icon_monochrome': 'false'},
+                          {'icon_file': 'assets/logo.svg', 'icon_background': '#fff', 'icon_monochrome': True}):
+                _write_package(pkg, manifest=style)
+                with self.assertRaisesRegex(ValueError, 'icon_'):
+                    validate_package(pkg)
+
     def test_raster_and_svg_validation(self):
         self.assertEqual(validate_icon_bytes(PNG_BYTES, 'image/png'), PNG_BYTES)
         self.assertEqual(validate_icon_bytes(JPEG_BYTES, 'image/jpeg'), JPEG_BYTES)
@@ -179,11 +196,11 @@ class PluginIconApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_catalog_page_manifest_and_http_icon_endpoint(self):
         png_pkg = self.config.root / 'plugins' / 'keyword_reply@ximing123dw'
-        _write_package(png_pkg, name='keyword_reply')
+        _write_package(png_pkg, name='keyword_reply', manifest={'icon_background': '#124568'})
         (png_pkg / 'icon.png').write_bytes(PNG_BYTES)
 
         svg_pkg = self.config.root / 'plugins' / 'vector_demo'
-        _write_package(svg_pkg, name='vector_demo', manifest={'icon_file': 'assets/logo.svg'})
+        _write_package(svg_pkg, name='vector_demo', manifest={'icon_file': 'assets/logo.svg', 'icon_monochrome': True})
         (svg_pkg / 'assets').mkdir()
         (svg_pkg / 'assets' / 'logo.svg').write_bytes(VALID_SVG)
 
@@ -202,6 +219,9 @@ class PluginIconApiTests(unittest.IsolatedAsyncioTestCase):
         pages = self.registry.page_manifest()
         self.assertEqual(len(pages), 1)
         self.assertEqual(pages[0]['icon_url'], svg_url)
+        self.assertTrue(pages[0]['icon_monochrome'])
+        self.assertTrue(catalog['vector_demo']['icon_monochrome'])
+        self.assertEqual(catalog['keyword_reply@ximing123dw']['icon_background'], '#124568')
 
         app = FastAPI()
 

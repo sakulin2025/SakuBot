@@ -107,7 +107,7 @@ def unpack(path, destination, name, version, binding=None):
         if not metadata.is_file() or json.loads(metadata.read_bytes()) != distribution_metadata(binding):
             raise ValueError('安装包发布者、修订号或构建信息与索引不一致')
         mode = binding['web']['build']
-        if (mode == 'none' and (destination / 'web').exists()) or (
+        if (mode == 'none' and any((destination / path).is_file() for path in ('web/index.html', 'web/dist/index.html'))) or (
                 mode != 'none' and not (destination / 'web/dist/index.html').is_file()):
             raise ValueError('安装包页面与构建声明不一致')
 

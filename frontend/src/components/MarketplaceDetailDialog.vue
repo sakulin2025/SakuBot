@@ -50,11 +50,11 @@ function submitInstall() {
   >
     <template v-if="plugin">
       <div class="mkt-detail-head">
-        <span class="plugin-icon"><PluginIcon :src="plugin.icon_data" :fallback="plugin.icon || 'plugins'" :size="24" /></span>
+        <PluginIcon :plugin="plugin" />
         <div class="mkt-detail-title">
           <div class="mkt-detail-badges">
             <UiBadge v-if="plugin.publisher === 'root'" status="neutral" label="市场维护" :dot="false" />
-            <UiBadge v-if="plugin.conflict" status="warning" label="该 ID 已由其他来源安装" />
+            <UiBadge v-if="plugin.conflict" status="warning" label="已安装同名插件" />
             <UiBadge v-if="plugin.update_available" status="warning" label="可更新" />
             <UiBadge v-else-if="plugin.installed" status="enabled" label="已安装" />
             <UiBadge v-if="!plugin.compatible" status="error" label="版本不兼容" />
@@ -167,7 +167,7 @@ function submitInstall() {
         v-else-if="plugin?.installed"
         variant="primary"
         icon="refresh"
-        @click="emit('openDevelopment', plugin.package_id)"
+        @click="emit('openDevelopment', plugin.runtime_id)"
       >
         检查更新
       </SButton>

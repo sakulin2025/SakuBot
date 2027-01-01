@@ -267,6 +267,12 @@ class MarketplaceTemplateTests(unittest.TestCase):
             builder.check_pr(root, base, 'bob')
         self.assertEqual(builder.build(root, root / 'new')['plugins'][0]['version'], '1.0.1')
 
+    def test_empty_web_scaffolding_is_not_a_page(self):
+        from sakubot.plugin_build import validate_package
+        (self.package / 'web/src').mkdir(parents=True)
+        self.assertEqual(validate_package(self.package)['page_mode'], 'none')
+        self.assertEqual(builder.build(self.root, self.root / 'out')['plugins'][0]['web'], {'build': 'none'})
+
     def test_prebuilt_wasm_and_excluded_sources(self):
         write_plugin(self.package, 'weather', prebuilt=True, source_web=True)
         binary = self.package / 'web/dist/engine.wasm'
@@ -359,17 +365,26 @@ class MarketplaceTemplateTests(unittest.TestCase):
         data['version'] = '1.0.2'
         data['icon_file'] = 'assets/logo.svg'
         manifest.write_text(json.dumps(data), encoding='utf-8')
+        data['icon_monochrome'] = True
+        manifest.write_text(json.dumps(data))
         svg_out = self.root / 'dist-svg'
         svg_entry = builder.build(self.root, svg_out)['plugins'][0]
         self.assertEqual(svg_entry['icon_data'], 'data:image/svg+xml;base64,' + base64.b64encode(svg_bytes).decode())
         with zipfile.ZipFile(next(svg_out.glob('*.zip'))) as archive:
             self.assertEqual(archive.read('assets/logo.svg'), svg_bytes)
 
+        self.assertTrue(svg_entry['icon_monochrome'])
+        data['icon_background'] = '#fff'
+        manifest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'icon_background'):
+            builder.build(self.root, self.root / 'conflict')
+        del data['icon_monochrome']
         # Explicit icon_file="" disables auto-discovery
         data['icon_file'] = ''
         manifest.write_text(json.dumps(data), encoding='utf-8')
         disabled_entry = builder.build(self.root, self.root / 'dist-disabled')['plugins'][0]
         self.assertNotIn('icon_data', disabled_entry)
+        self.assertEqual(disabled_entry['icon_background'], '#fff')
 
         # Unsafe SVG, xml-stylesheet PI, web/ path, and bad PNG magic bytes are rejected
         data['icon_file'] = 'assets/logo.svg'
@@ -430,7 +445,7 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.control = Control(self.runtime)
         self.clock = Clock()
 
-    async def operation(self, action, name='weather@alice', **kwargs):
+    async def operation(self, action, name='weather', **kwargs):
         control = self.runtime.control
         receipt = control.submit('plugin.' + action, {'id':name, **kwargs})
         return await control.execute(control.operations.get(receipt['operation_id'], private=True))
@@ -504,14 +519,16 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
             b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><circle cx="8" cy="8" r="6"/></svg>'
         ).decode()
         payload = make_index([
-            sample_entry('with_png', icon='chat', icon_data=png_data),
-            sample_entry('with_svg', icon='code', icon_data=svg_data),
+            sample_entry('with_png', icon='chat', icon_data=png_data, icon_background='#112233'),
+            sample_entry('with_svg', icon='code', icon_data=svg_data, icon_monochrome=True),
             sample_entry('bad_svg', icon='bell', icon_data=bad_svg_data),
             sample_entry('external_url', icon='star', icon_data='https://evil.test/icon.png'),
         ])
         parsed = parse_index_payload(payload, source)
         by_id = {item['id']: item for item in parsed['plugins']}
         self.assertEqual(by_id['with_png']['icon_data'], png_data)
+        self.assertEqual(by_id['with_png']['icon_background'], '#112233')
+        self.assertTrue(by_id['with_svg']['icon_monochrome'])
         self.assertEqual(by_id['with_svg']['icon_data'], svg_data)
         self.assertEqual(by_id['bad_svg']['icon_data'], '')
         self.assertEqual(by_id['bad_svg']['icon'], 'bell')
@@ -551,10 +568,10 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         real_registry.runtime = SimpleNamespace(config=self.config, store=self.store, registry=real_registry)
         catalog = {row['name']: row for row in real_registry.installed_catalog()}
         self.assertEqual(
-            catalog['weather@alice']['icon_url'],
-            f'/api/plugins/weather@alice/icon/{icon_version(svg_bytes)}',
+            catalog['weather']['icon_url'],
+            f'/api/plugins/weather/icon/{icon_version(svg_bytes)}',
         )
-        self.assertEqual(real_registry.plugin_icon_resource('weather@alice', icon_version(svg_bytes)), ('image/svg+xml', svg_bytes))
+        self.assertEqual(real_registry.plugin_icon_resource('weather', icon_version(svg_bytes)), ('image/svg+xml', svg_bytes))
 
     async def test_caching_etag_304_and_stale_fallback(self):
         calls = []
@@ -699,7 +716,7 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         shutil.copy(out / 'index.json', root)
         op = await market.install('official', 'weather@alice')
         await control.execute(control.operations.get(op['operation_id']))
-        web = self.data_root / 'plugins/weather@alice/web'
+        web = self.data_root / 'plugins/weather/web'
         self.assertFalse((web / 'index.html').exists())
         self.assertEqual((web / 'dist/index.html').read_text(), 'compiled-1')
         with patch.dict(builder.SDK, generation=2):
@@ -713,7 +730,7 @@ class PluginMarketplaceServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.operation('marketplace_update')
 
-    async def test_two_publishers_isolate_runtime_and_state(self):
+    async def test_legacy_runtime_keeps_namespace_and_rejects_duplicate(self):
         from sakubot.runtime import Runtime
         from sakubot.plugin_packages import export_package
         runtime = Runtime(self.config, self.store)
@@ -735,22 +752,23 @@ class Extension(Plugin):
         self.page('panel', 'Weather', self.data_dir)
         self.trigger_source('updated', 'Updated')
 """)
+            if owner == 'dev-2':
+                with self.assertRaisesRegex(ValueError, '同名'):
+                    await registry.enable(name)
+                continue
             await registry.enable(name)
             self.assertEqual(self.store.kv_get(name + ':owner'), name)
             self.assertTrue((self.data_root / 'plugin_data' / name).is_dir())
             self.assertIn(name + '.updated', runtime.scripts.sources.sources)
             self.assertEqual(registry.pages[name, 'panel']['route'], '/extensions/' + name + '/panel')
         self.assertFalse((self.data_root / 'plugin_data/weather').exists())
-        await registry.disable('weather@dev1')
-        self.assertTrue(registry.loaded('weather@dev-2'))
-        self.assertNotIn('weather@dev1.updated', runtime.scripts.sources.sources)
-        self.assertIn('weather@dev-2.updated', runtime.scripts.sources.sources)
-        package = export_package(self.config, self.store, 'weather@dev-2', True)
+        self.assertFalse(registry.loaded('weather@dev-2'))
+        self.assertIn('weather@dev1.updated', runtime.scripts.sources.sources)
+        package = export_package(self.config, self.store, 'weather@dev1', True)
         with zipfile.ZipFile(package) as z:
-            self.assertEqual(json.loads(z.read('plugin/plugin.json'))['name'], 'weather')
-            self.assertEqual(json.loads(z.read('sakubot-plugin.json'))['id'], 'weather@dev-2')
+            self.assertEqual(json.loads(z.read('sakubot-plugin.json'))['id'], 'weather@dev1')
 
-    async def test_migrate_owner_preserves_config_and_rejects_collision(self):
+    async def test_bootstrap_normalizes_package_only(self):
         from sakubot import preinstalled
         old = self.data_root / 'plugins/weather'
         write_plugin(old, 'weather')
@@ -763,20 +781,15 @@ class Extension(Plugin):
         self.config.settings.plugins = ['weather']
         save_sources(self.store, {'weather': {'marketplace': {'source_id': 'official',
             'package_id': 'alice/weather', 'plugin_id': 'weather'}}})
-        new = self.data_root / 'plugins/weather@alice'
-        new.mkdir()
-        with self.assertRaisesRegex(ValueError, '冲突'):
-            preinstalled.bootstrap(self.config, self.store)
-        self.assertTrue(old.is_dir())
-        new.rmdir()
         for _ in range(2):
             preinstalled.bootstrap(self.config, self.store)
-        self.assertEqual(self.config.settings.plugins, ['weather@alice'])
-        self.assertEqual(self.store.kv_get('personas')['one']['visible_plugins'], ['weather@alice'])
-        self.assertEqual(self.store.kv_get('weather@alice:settings'), {'old': True})
-        self.assertEqual(self.store.kv_get('conversation.current'), 'weather@alice.home')
-        self.assertTrue((new / '__init__.py').is_file())
-        self.assertEqual((data.with_name('weather@alice') / 'config.json').read_text(), '{"kept":true}')
+        self.assertEqual(load_sources(self.store)['weather']['marketplace']['package_id'], 'weather@alice')
+        self.assertEqual(self.config.settings.plugins, ['weather'])
+        self.assertEqual(self.store.kv_get('personas')['one']['visible_plugins'], ['weather'])
+        self.assertEqual(self.store.kv_get('weather:settings'), {'old': True})
+        self.assertEqual(self.store.kv_get('conversation.current'), 'weather.home')
+        self.assertTrue((old / '__init__.py').is_file())
+        self.assertEqual((data / 'config.json').read_text(), '{"kept":true}')
 
     async def test_package_lifecycle_and_conflict(self):
         root = Path(self.tmp.name) / 'market'
@@ -798,15 +811,13 @@ class Extension(Plugin):
         self.assertEqual(result['source']['marketplace']['version'], '1.0.0')
         one, two = (await market.snapshot())['items']
         self.assertTrue(one['installed'])
-        self.assertFalse(two['conflict'])
+        self.assertTrue(two['conflict'])
+        self.assertEqual(one['runtime_id'], 'weather')
         self.assertFalse(two['installed'])
         self.assertNotIn('installed_state', one)
-        other = await market.install('official', 'weather@bob')
-        await control.execute(control.operations.get(other['operation_id']))
-        self.assertTrue(all(item['installed'] for item in (await market.snapshot())['items']))
         with self.assertRaises(ValueError):
             await market.install('official', 'weather@bob')
-        self.assertTrue((self.data_root / 'plugins/weather@bob/plugin.json').is_file())
+        self.assertFalse((self.data_root / 'plugins/weather@bob').exists())
         write_plugin(package, 'weather', '1.1.0')
         index = builder.build(root, dist)
         self.assertTrue((await market.snapshot())['items'][0]['update_available'])
@@ -815,7 +826,7 @@ class Extension(Plugin):
         archive.write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'SHA-256'):
             await self.operation('marketplace_update')
-        self.assertEqual(load_sources(self.store)['weather@alice']['marketplace']['version'], '1.0.0')
+        self.assertEqual(load_sources(self.store)['weather']['marketplace']['version'], '1.0.0')
         archive.write_bytes(good)
         await self.operation('marketplace_update')
         self.assertFalse((await market.snapshot())['items'][0]['update_available'])
@@ -842,14 +853,14 @@ class Extension(Plugin):
         self.enterContext(patch.object(preinstalled, 'PACKAGES', root / 'absent'))
         market = self.runtime.marketplace = PluginMarketplace(self.runtime)
         control = self.runtime.control
-        self.store.kv_set('qq@sakulin2025:settings', 'kept')
+        self.store.kv_set('qq:settings', 'kept')
         receipt = await market.install('official', 'qq@sakulin2025')
         result = await control.execute(control.operations.get(receipt['operation_id']))
         self.assertFalse(result['enabled'])
         self.assertEqual(result['source']['marketplace']['package_id'], 'qq@sakulin2025')
         dev = self.data_root / 'workspace/dev'
         write_plugin(dev, 'qq', '1.3.0')
-        name = 'qq@sakulin2025'
+        name = 'qq'
         await self.operation('dev_enable', name)
         await self.operation('dev_bind', name, path=str(dev))
         manifest = self.data_root / 'plugins' / name / 'plugin.json'
@@ -865,8 +876,8 @@ class Extension(Plugin):
         self.assertEqual(json.loads(manifest.read_text())['version'], '1.3.0')
         await self.operation('dev_exit', name, confirm=True, clear_data=False)
         self.assertEqual(json.loads(manifest.read_text())['version'], '1.2.0')
-        self.assertEqual(self.store.kv_get('qq@sakulin2025:settings'), 'kept')
-        self.assertEqual(load_sources(self.store)['qq@sakulin2025']['marketplace']['version'], '1.2.0')
+        self.assertEqual(self.store.kv_get('qq:settings'), 'kept')
+        self.assertEqual(load_sources(self.store)['qq']['marketplace']['version'], '1.2.0')
 
     async def test_legacy_preinstalled_migration_without_bundles(self):
         from sakubot import preinstalled
@@ -880,10 +891,10 @@ class Extension(Plugin):
         })
         preinstalled.bootstrap(self.config, self.store)
         sources = load_sources(self.store)
-        self.assertEqual(sources['qq@sakulin2025']['marketplace']['package_id'], 'qq@sakulin2025')
-        self.assertEqual(sources['qq@sakulin2025']['program_hash'], 'keep')
-        self.assertEqual(sources['mattermost@sakulin2025']['development'], True)
-        self.assertNotIn('ref', sources['mattermost@sakulin2025'])
+        self.assertEqual(sources['qq']['marketplace']['package_id'], 'qq@sakulin2025')
+        self.assertEqual(sources['qq']['program_hash'], 'keep')
+        self.assertEqual(sources['mattermost']['development'], True)
+        self.assertNotIn('ref', sources['mattermost'])
         preinstalled.bootstrap(self.config, self.store)
         self.assertEqual(sources, load_sources(self.store))
 
@@ -988,10 +999,14 @@ class Extension(Plugin):
             self.assertEqual(self.config.settings.plugins,[name])
             self.runtime.registry.loaded_ids.add(name)
             result = await self.operation('convert_marketplace',name,**args)
-            self.assertEqual(self.store.kv_get(target+':k'),'saved')
-            self.assertEqual(self.config.settings.plugins,[target])
+            self.assertEqual(result['name'], name)
+            self.assertEqual(result['source']['marketplace']['package_id'], target)
+            self.assertTrue((data/'config.json').is_file())
+            self.assertFalse((self.data_root/'plugins'/target).exists())
+            self.assertEqual(self.store.kv_get(name+':k'),'saved')
+            self.assertEqual(self.config.settings.plugins,[name])
             self.assertEqual(bool(result['source'].get('development')), opt is not False)
-            manifest = self.data_root / 'plugins' / target / 'plugin.json'
+            manifest = self.data_root / 'plugins' / name / 'plugin.json'
             self.assertEqual(json.loads(manifest.read_text())['version'], '2.0.0' if opt is None else '1.0.0')
             if opt is None:
                 self.assertEqual(result['source']['path'],str(src))

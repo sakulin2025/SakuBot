@@ -12,7 +12,7 @@ import httpx
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from . import __version__, plugin_build
-from .plugin_icons import validate_icon_data_url
+from .plugin_icons import icon_style, validate_icon_data_url
 from .marketplace_package import LOCAL_MARKET, PUBLISHER, SHA256, distribution_metadata, download_url, release_key, release_version
 from .components import ALIASES, RETIRED, builtin, required
 
@@ -358,6 +358,7 @@ def _sanitize_plugin(raw: object) -> dict | None:
         'tags': tags,
         'icon': icon,
         'icon_data': icon_data,
+        **icon_style(raw, icon_data.startswith('data:image/svg+xml;')),
         'license': license_name,
         'requires_sakubot': requires_sakubot,
         'page_mode': page_mode,
@@ -617,7 +618,7 @@ class PluginMarketplace:
         }
 
     def _reconcile_items(self, sources: list[dict], states: dict[str, dict], config: dict) -> tuple[list[dict], list[str]]:
-        installed_map = {row['name']: row for row in self.runtime.registry.installed_catalog()}
+        installed_map = {row['name'].partition('@')[0]: row for row in self.runtime.registry.installed_catalog()}
         records = plugin_build.load_sources(self.store)
         git_mirror = config['git_mirror']
 
@@ -634,11 +635,12 @@ class PluginMarketplace:
             registry = parsed.get('registry') or {}
             submit_pr_url = registry.get('submit_pr_url') or source.get('submit_pr_url', '')
             for plugin in parsed.get('plugins', []):
-                plugin_id = plugin['package_id']
+                plugin_id = plugin['id']
                 tag_set.update(plugin.get('tags', []))
 
                 installed_row = installed_map.get(plugin_id)
-                record = records.get(plugin_id) if isinstance(records.get(plugin_id), dict) else None
+                runtime_id = installed_row['name'] if installed_row else ''
+                record = records.get(runtime_id)
                 bound = plugin_build.public_marketplace(record) if record else None
                 installed = bool(installed_row and bound and bound['source_id'] == source['id']
                                  and bound.get('package_id') == plugin['package_id'])
@@ -658,6 +660,7 @@ class PluginMarketplace:
                     'mirror_repo': mirror_repo if mirror_repo != plugin['artifact']['url'] else '',
                     'compatible': compatible,
                     'compatibility_reason': compat_reason,
+                    'runtime_id': runtime_id,
                     'installed': installed,
                     'conflict': conflict,
                     'installed_version': (installed_row.get('version', '') if installed and record.get('development') else version),
@@ -833,8 +836,8 @@ class PluginMarketplace:
         binding = {'source_id': source_id, 'package_id': package_id,
                    'plugin_id': plugin_id, 'use_mirror': use_mirror}
         release = await self.resolve_plugin_update(binding, refresh=False)
-        from .preinstalled import occupied
-        if occupied(self.runtime.config, package_id):
+        from .components import plugin_conflict
+        if plugin_conflict(self.runtime.config.root, plugin_id, sources=plugin_build.load_sources(self.store)):
             raise ValueError('同名插件已存在')
         return self.runtime.control.submit('plugin.marketplace_install', {
             **binding, 'sha256': release['sha256'], 'enable': enable,

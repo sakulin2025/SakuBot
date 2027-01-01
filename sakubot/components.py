@@ -18,6 +18,23 @@ def short_id(identifier):
     return identifier.partition('@')[0]
 
 
+def plugin_conflict(root, name, *, exclude=None, sources=()):
+    """One local installation per short ID, including older publisher-qualified paths."""
+    short = short_id(name)
+    if builtin(short) or short in ALIASES or short in RETIRED:
+        return True
+    if any(key != exclude and short_id(key) == short for key in sources):
+        return True
+    directory = root / 'plugins'
+    if not directory.is_dir():
+        return False
+    for path in directory.iterdir():
+        key = path.name.removesuffix('.py')
+        if key != exclude and short_id(key) == short and re.fullmatch(PLUGIN_ID, key):
+            return True
+    return False
+
+
 def system_ids():
     return [p.name for p in sorted(SYSTEM_ROOT.iterdir()) if p.is_dir() and (p / '__init__.py').is_file()]
 

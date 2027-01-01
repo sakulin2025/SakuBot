@@ -298,6 +298,34 @@ def resolve_icon_file(package_dir: Path, metadata: object, *, strict: bool = Fal
         return None
 
 
+def icon_style(metadata, is_svg, *, strict=False):
+    """Only expose validated color literals and flags, never arbitrary CSS."""
+    try:
+        background = metadata.get('icon_background')
+        mono = metadata.get('icon_monochrome', False)
+        if type(mono) is not bool:
+            raise ValueError('icon_monochrome 必须为布尔值')
+        if 'icon_background' in metadata:
+            if not isinstance(background, str) or not re.fullmatch(r'#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?', background):
+                raise ValueError('icon_background 必须为 #RGB 或 #RRGGBB')
+            if mono:
+                raise ValueError('icon_background 与 icon_monochrome=true 不能同时使用')
+            return {'icon_background': background}
+        if mono:
+            if not is_svg:
+                raise ValueError('icon_monochrome 仅适用于 SVG 图标')
+            return {'icon_monochrome': True}
+    except ValueError:
+        if strict:
+            raise
+    return {}
+
+
+def validate_manifest_icon(package, metadata):
+    icon = resolve_icon_file(package, metadata, strict=True)
+    icon_style(metadata, bool(icon and icon[0] == 'image/svg+xml'), strict=True)
+
+
 def icon_version(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()[:24]
 

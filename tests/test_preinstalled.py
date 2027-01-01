@@ -45,6 +45,18 @@ class PreinstalledTests(unittest.TestCase):
         self.assertEqual((program / '__init__.py').read_text(), '# keep')
         self.assertIn('minecraft_status', plugin_build.load_sources(self.store))
 
+    def test_qualified_bundle_uses_short_runtime_id(self):
+        packages = preinstalled.PACKAGES
+        records = json.loads((packages / 'sources.json').read_text())
+        for name in records:
+            (packages / name).rename(packages / preinstalled.package_id(name))
+        (packages / 'sources.json').write_text(json.dumps({v['package_id']:v for v in records.values()}))
+        self.config.fresh_install = True
+        for _ in range(2):
+            preinstalled.bootstrap(self.config, self.store)
+        self.assertEqual(set(preinstalled.IDS), {p.name for p in self.plugins.iterdir()})
+        self.assertEqual(plugin_build.load_sources(self.store)['qq']['marketplace']['package_id'], 'qq@sakulin2025')
+
     def test_fresh_and_deleted(self):
         self.config.fresh_install = True
         preinstalled.bootstrap(self.config, self.store)
