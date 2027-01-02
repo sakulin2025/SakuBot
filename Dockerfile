@@ -69,7 +69,7 @@ COPY sakubot ./sakubot
 COPY --from=frontend /frontend/dist/ ./sakubot/static/
 COPY --from=frontend /sakubot/plugins/ ./sakubot/plugins/
 COPY --from=frontend /sakubot/system/ ./sakubot/system/
-ENV USER=sakubot LOGNAME=sakubot
+ENV SAKUBOT_IMAGE_BOOT=1 USER=sakubot LOGNAME=sakubot
 USER sakubot
 EXPOSE 6190
 CMD ["python", "-m", "sakubot"]

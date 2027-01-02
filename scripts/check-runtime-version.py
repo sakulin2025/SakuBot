@@ -136,7 +136,7 @@ def compute_runtime_fingerprint(root: Path) -> tuple[str, list[str]]:
     if dockerfile.is_file():
         feed('Dockerfile (runtime stages)', extract_dockerfile_runtime_lines(dockerfile.read_text(encoding='utf-8')))
 
-    for rel in ('requirements.txt', 'requirements.lock', 'extensions/requirements.lock'):
+    for rel in ('sakubot/update.pub', 'sakubot/supervisor.py', 'sakubot/boot_updates.py', 'requirements.txt', 'requirements.lock', 'extensions/requirements.lock'):
         file_path = root / rel
         if file_path.is_file():
             feed(rel, _normalize_text(file_path.read_text(encoding='utf-8')))

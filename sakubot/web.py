@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -53,6 +54,8 @@ async def authorize(authorization: str = Header(default="")):
 
 @app.middleware("http")
 async def headers(request, call_next):
+    if os.getenv('SAKUBOT_TRIAL') and request.url.path != '/api/update-health':
+        return JSONResponse(status_code=503, content={'detail': '正在验证新版本'})
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -74,6 +77,16 @@ async def value_error(request, exc):
 @app.exception_handler(RuntimeError)
 async def runtime_error(request, exc):
     return JSONResponse(status_code=409, content={"detail": str(exc)[:500]})
+
+
+@app.get("/api/update-health")
+async def update_health(request: Request):
+    if not os.getenv('SAKUBOT_TRIAL') or request.headers.get('X-SakuBot-Boot') != runtime.control.boot_id:
+        raise HTTPException(404)
+    if runtime.error or not runtime.sources_started or not (STATIC / 'index.html').is_file():
+        raise HTTPException(503)
+    store.one('SELECT 1')
+    return __version__
 
 
 @app.get("/")

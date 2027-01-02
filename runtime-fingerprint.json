@@ -1,9 +1,12 @@
 {
   "runtime_version": 1,
   "min_runtime_version": 1,
-  "fingerprint": "sha256:b6db8074f04d2fbad6d921203232e6b523e6af795131fd087a6700563870f605",
+  "fingerprint": "sha256:1220dbc552d0ae52f4157a6a4a43fbe06d2d9d4af9b8d41dd5dd41355450848b",
   "inputs": [
     "Dockerfile (runtime stages)",
+    "sakubot/update.pub",
+    "sakubot/supervisor.py",
+    "sakubot/boot_updates.py",
     "requirements.txt",
     "requirements.lock",
     "extensions/requirements.lock",

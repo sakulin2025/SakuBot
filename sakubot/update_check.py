@@ -1,6 +1,7 @@
 """Notify the console when a newer SakuBot release is available."""
 import asyncio
 import re
+import os
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import unquote, urlsplit
@@ -277,16 +278,28 @@ class UpdateChecker:
         if value is None:
             return None
         manifest = None
+        document = None
         asset_url = manifest_download_url(raw, value['tag'])
         if asset_url:
             try:
+                document = await self._manifest_request(asset_url)
                 manifest = parse_release_manifest(
-                    await self._manifest_request(asset_url),
+                    document,
                     expected_version=value['version'],
                 )
             except Exception:
                 manifest = None
         compat = classify_runtime_compatibility(self._runtime_version(), manifest)
+        if compat['update_mode'] == 'incremental':
+            from .overlay import verify, ASSET
+            try:
+                verify(document, value['version'])
+                assets = raw.get('assets')
+                if (os.getenv('SAKUBOT_IMAGE_BOOT') != '1' or not os.getenv('SAKUBOT_SUPERVISOR_PORT')
+                        or (isinstance(assets, list) and not any(isinstance(a, dict) and a.get('name') == ASSET for a in assets))):
+                    raise ValueError()
+            except ValueError:
+                compat.update(update_mode='unknown', runtime_upgrade_optional=False)
         return {**value, **compat}
 
     async def _latest(self, *, force=False):

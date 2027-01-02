@@ -8,7 +8,7 @@ FIELDS = 'rowid AS seq,id,action,title,status,created,updated,requester,progress
 ACTIVE = "status IN ('running','queued','restarting')"
 
 
-RETRY_ACTIONS = {'plugin.marketplace_install'}
+RETRY_ACTIONS = {'plugin.marketplace_install', 'system.update'}
 
 
 class SystemTasks:

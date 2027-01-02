@@ -353,8 +353,8 @@ class RuntimeVersionAndManifestTests(unittest.IsolatedAsyncioTestCase):
         )
         snap = await checker_inc.snapshot()
         self.assertEqual(snap['current_runtime_version'], 2)
-        self.assertEqual(snap['latest']['update_mode'], 'incremental')
-        self.assertTrue(snap['latest']['runtime_upgrade_optional'])
+        self.assertEqual(snap['latest']['update_mode'], 'unknown')
+        self.assertFalse(snap['latest']['runtime_upgrade_optional'])
 
         checker_req = UpdateChecker(
             self.store, request=get_release, manifest_request=get_manifest,

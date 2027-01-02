@@ -147,6 +147,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and sign portable application from the release image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          SAKUBOT_UPDATE_SIGNING_KEY: ${{ secrets.SAKUBOT_UPDATE_SIGNING_KEY }}
+        run: |
+          mkdir out
+          python3 scripts/check-runtime-version.py --emit-release-manifest out/release-manifest.json --image "$IMAGE:sha-$GITHUB_SHA"
+          docker run --rm -i --network none --user "$(id -u):$(id -g)" \
+            -e SAKUBOT_UPDATE_SIGNING_KEY -v "$PWD/out:/out" \
+            "$IMAGE@$(cat amd64.digest)" python - /out < scripts/build-overlay.py
       - name: Verify platforms and publish both tags
         shell: bash
         run: |
@@ -172,16 +182,15 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           tag="v$VERSION"
-          python3 scripts/check-runtime-version.py --emit-release-manifest release-manifest.json --image "$IMAGE:latest"
           if gh release view "$tag" >/dev/null 2>&1; then
             sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
             if [ "$sha" != "$GITHUB_SHA" ]; then
               echo "::error::$tag release points to $sha; expected $GITHUB_SHA"
               exit 1
             fi
-            gh release upload "$tag" release-manifest.json --clobber
+            gh release upload "$tag" out/release-manifest.json out/sakubot-app.zip --clobber
             echo "$tag release already exists for $GITHUB_SHA; refreshed release-manifest.json"
             exit 0
           fi
-          gh release create "$tag" release-manifest.json --target "$GITHUB_SHA" \
+          gh release create "$tag" out/release-manifest.json out/sakubot-app.zip --target "$GITHUB_SHA" \
             --title "SakuBot $tag" --generate-notes --latest

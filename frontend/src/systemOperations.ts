@@ -50,7 +50,7 @@ export const labels: Record<string, string> = {
   'plugin.dev_enable': '开启开发状态', 'plugin.dev_bind': '绑定源码目录',
   'plugin.dev_unbind': '解除源码绑定', 'plugin.dev_apply': '编译应用',
   'plugin.dev_exit': '退出开发状态', 'plugin.convert_marketplace': '转换为市场插件',
-  'plugin.marketplace_update': '市场更新', 'system.restart': '重启系统',
+  'plugin.marketplace_update': '市场更新', 'system.restart': '重启系统', 'system.update': '增量更新',
   'plugin.toggle': '切换插件状态', 'plugin.reload': '重载插件', 'plugin.delete': '删除插件',
   'plugin.import': '导入插件', 'plugin.export': '导出插件', 'config.patch': '更新配置',
 }

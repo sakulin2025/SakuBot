@@ -28,7 +28,7 @@ class Restart:
                 reader, writer = await asyncio.open_connection('127.0.0.1', int(os.environ['SAKUBOT_SUPERVISOR_PORT']))
                 try:
                     writer.write(json.dumps({'action':'restart', 'operation_id':operation['id'],
-                        'secret':os.environ['SAKUBOT_SUPERVISOR_SECRET']}).encode() + b'\n')
+                        'update':operation.get('action') == 'system.update', 'secret':os.environ['SAKUBOT_SUPERVISOR_SECRET']}).encode() + b'\n')
                     await writer.drain()
                     reply = json.loads(await reader.readline())
                     if not reply.get('accepted'):

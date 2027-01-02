@@ -14,7 +14,7 @@ from .components import RETIRED
 from .plugin_icons import validate_manifest_icon
 from .plugin_packages import IGNORED, MAX_EXPANDED, MAX_FILES, check_requirements, identifier, tree_version
 
-SDK = Path('/app/plugin-sdk')
+SDK = Path(__file__).resolve().parent.parent / 'plugin-sdk' if os.getenv('SAKUBOT_IMAGE_BOOT') else Path('/app/plugin-sdk')
 SOURCES_KEY = 'control:plugin-sources'
 BUILD_TIMEOUT = 180
 

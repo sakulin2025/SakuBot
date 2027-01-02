@@ -45,12 +45,34 @@ const latestUpdate = computed(() => {
   const value = update.value
   return value?.available && value.latest ? value.latest : null
 })
+watch(() => store.status?.version, version => {
+  if (version && version === update.value?.latest?.version) {
+    update.value = null
+    window.location.reload()
+  }
+})
 const updateModeTag = computed(() => {
   const mode = latestUpdate.value?.update_mode
   if (mode === 'image_required') return { status: 'warning', label: '需更新镜像' }
   if (mode === 'incremental') return { status: 'enabled', label: '可增量更新' }
   return null
 })
+
+const installVersion = ref('')
+const installing = ref(false)
+async function installUpdate() {
+  if (installing.value || !installVersion.value) return
+  installing.value = true
+  try {
+    await api('system-operations', { body: { action: 'system.update', payload: { version: installVersion.value } } })
+    installVersion.value = ''
+    store.toast('增量更新已提交')
+  } catch (error) {
+    store.toast(error instanceof Error ? error.message : '提交更新失败', true)
+  } finally {
+    installing.value = false
+  }
+}
 
 async function ignoreUpdate() {
   const latest = update.value?.latest
@@ -183,6 +205,13 @@ onUnmounted(() => {
       </div>
     </section>
 
+    <SDialog :open="!!installVersion" title="增量更新" @close="!installing && (installVersion = '')">
+      确认更新到 v{{ installVersion }} 并重启 SakuBot？
+      <template #footer>
+        <SButton :disabled="installing" @click="installVersion = ''">取消</SButton>
+        <SButton variant="primary" :loading="installing" @click="installUpdate">更新并重启</SButton>
+      </template>
+    </SDialog>
     <SCard v-if="latestUpdate" class="update-notice" aria-label="版本更新">
       <div class="update-notice-row">
         <div class="update-notice-copy">
@@ -191,6 +220,7 @@ onUnmounted(() => {
           <STag v-if="updateModeTag" :status="updateModeTag.status" :label="updateModeTag.label" />
         </div>
         <div class="update-notice-actions">
+          <SButton v-if="latestUpdate.update_mode === 'incremental'" size="small" variant="primary" @click="installVersion = latestUpdate.version">立即更新</SButton>
           <SButton size="small" :loading="ignoringUpdate" @click="ignoreUpdate">忽略此版本</SButton>
           <a
             class="button primary compact"

@@ -24,13 +24,13 @@ def read_image_runtime_info(path=None):
     target = _resolve_path(path)
     try:
         raw = target.read_text(encoding='utf-8')
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     try:
         data = json.loads(raw)
     except ValueError:
         return None
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or data.get('schema_version') != 1:
         return None
     runtime_version = data.get('runtime_version')
     if not _positive_int(runtime_version):

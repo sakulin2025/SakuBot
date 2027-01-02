@@ -15,7 +15,7 @@ from .startup_wake import StartupWake
 ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
            'plugin.marketplace_install','plugin.marketplace_update',
            'plugin.dev_apply','plugin.dev_exit',
-           'plugin.convert_marketplace','config.patch','system.restart'}
+           'plugin.convert_marketplace','config.patch','system.restart','system.update'}
 
 
 class Control:
@@ -45,6 +45,7 @@ class Control:
 
     def status(self):
         from ..runtime_info import runtime_metadata
+        from ..plugin_build import sdk_directory
         meta = runtime_metadata()
         return {'version':meta['version'], 'runtime_version':meta['runtime_version'],
             'min_runtime_version':meta['min_runtime_version'],
@@ -53,7 +54,7 @@ class Control:
             'restart_supported':self.restart.supported(), 'startup_wake':self.startup_wake.status(),
             'running':self.runtime.current_run, 'error':self.runtime.error,
             'plugins':self.runtime.registry.installed_catalog(), 'config':self.runtime.config.public(),
-            'paths':{'plugins':str(self.runtime.config.root/'plugins'), 'sdk':'/app/plugin-sdk'},
+            'paths':{'plugins':str(self.runtime.config.root/'plugins'), 'sdk':str(sdk_directory())},
             'operations':self.operations.list(30)}
 
     async def development_change(self, action, payload, *, invocation=None):
@@ -80,14 +81,17 @@ class Control:
             requester = 'system_control'
             if not self.runtime.registry.loaded(requester):
                 raise ValueError('系统管理插件未启用')
-        if action == 'system.restart':
+        if action == 'system.update' and (invocation is not None or os.getenv('SAKUBOT_IMAGE_BOOT') != '1'):
+            raise ValueError('请通过支持增量更新的容器管理页面操作')
+        if action in ('system.restart', 'system.update'):
             if not self.restart.supported():
                 raise ValueError('当前启动方式不支持内部重启')
-            if self.runtime.store.one("SELECT id FROM system_operations WHERE action='system.restart' AND status IN ('queued','running','restarting') LIMIT 1"):
+            if self.runtime.store.one("SELECT id FROM system_operations WHERE action IN ('system.restart','system.update') AND status IN ('queued','running','restarting') LIMIT 1"):
                 raise ValueError('已有待执行的重启')
             if payload.get('resume') and not isinstance(payload['resume'], str):
                 raise ValueError('重启后目标须为文本')
-            payload = {**payload, 'send_result_to_source':payload.get('send_result_to_source', invocation.send_result_to_source if invocation else True)}
+            if action == 'system.restart':
+                payload = {**payload, 'send_result_to_source':payload.get('send_result_to_source', invocation.send_result_to_source if invocation else True)}
         context = {'notify': invocation is not None and action != 'system.restart',
                    'send_result_to_source': invocation.send_result_to_source if invocation else False}
         if action == 'system.restart' and payload.get('resume'):
@@ -123,6 +127,7 @@ class Control:
             'plugin.convert_marketplace':({'id':base['id'],'source_id':{'type':'string','minLength':1},
                 'package_id':{'type':'string','pattern':'^'+PACKAGE_ID+'$'}, 'enter_development':boolean},
                 ('id','source_id','package_id')),
+            'system.update':({'version':{'type':'string','pattern':r'^[0-9]+\.[0-9]+\.[0-9]+$','maxLength':50}},('version',)),
             'system.restart':({'reason':{'type':'string','minLength':1,'maxLength':2000}, 'progress':{'type':'string','maxLength':20000},
                                'resume':{'type':'string','maxLength':20000},'send_result_to_source':boolean},()),
         }
@@ -160,13 +165,16 @@ class Control:
             shutil.move(str(path),target)
             return {'path':str(target)}
         if action == 'config.patch': return await self.configuration.patch(p)
+        if action == 'system.update':
+            from ..overlay import stage
+            return await stage(self, op)
         if action == 'system.restart':
             await self.restart.execute(op)
             return None
         raise ValueError('不支持的管理操作')
 
     def quiescing(self):
-        return self.restart.requested or bool(self.runtime.store.one("SELECT id FROM system_operations WHERE action='system.restart' AND status IN ('queued','running','restarting') AND boot_id=? LIMIT 1", (self.boot_id,)))
+        return bool(os.getenv('SAKUBOT_TRIAL')) or self.restart.requested or bool(self.runtime.store.one("SELECT id FROM system_operations WHERE action IN ('system.restart','system.update') AND status IN ('queued','running','restarting') AND boot_id=? LIMIT 1", (self.boot_id,)))
 
     def ready(self, op):
         if self.restart.requested: return False
@@ -175,13 +183,17 @@ class Control:
             if self.runtime.current_run and self.runtime.current_run['id']==op['run_id']: return False
             row = self.runtime.store.one('SELECT status FROM runs WHERE id=?',(op['run_id'],))
             if row and row['status'] == 'running': return False
-        if op['action'] == 'system.restart':
+        if op['action'] in ('system.restart','system.update'):
             return not self.runtime.current_run and not any(self.runtime.agent_jobs.values())
         return True
 
     async def worker(self):
         while True:
             try:
+                from ..overlay import recover
+                if not recover(self):
+                    await asyncio.sleep(.5)
+                    continue
                 await self.restart.recover()
                 await self.startup_wake.recover()
                 await self.configuration.maintain()
@@ -197,7 +209,7 @@ class Control:
                     self.operations.update(op['id'],'running')
                     try:
                         result = await self.execute(op)
-                        if not (op['action']=='system.restart' and self.restart.requested):
+                        if not (op['action'] in ('system.restart','system.update') and self.restart.requested):
                             self.operations.update(op['id'],'done',result=result)
                     except asyncio.CancelledError:
                         if not self.restart.requested:
