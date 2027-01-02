@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from . import __version__
+from .data_version import guard_worker
 from .auth import require_admin
 from .config import Config, Settings
 from .event_log import list_events, list_wakes, wake_detail
@@ -26,6 +27,7 @@ from .runtime import Runtime
 from .store import Store
 
 
+guard_worker()
 config = Config()
 store = Store(config.root)
 config.migrate_builtin_settings(store)

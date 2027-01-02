@@ -12,6 +12,8 @@ from pathlib import Path
 import httpx
 from packaging.version import Version
 
+from . import __version__
+from .data_version import guard
 from .overlay import unpack
 
 
@@ -27,8 +29,7 @@ class BootUpdates:
         for key in ('current', 'previous', 'trial'):
             if self.state.get(key) and not re.fullmatch('[a-f0-9]{32}', self.state[key]):
                 raise ValueError('无效的更新记录')
-        if self.state.get('trial'):
-            self.rollback()
+
 
     def save(self, **changes):
         value = {**self.state, **changes}
@@ -58,6 +59,7 @@ class BootUpdates:
         if not re.fullmatch('[a-f0-9]{32}', operation):
             raise ValueError('更新任务无效')
         candidate = self.load(operation)
+        guard(self.root.parent, candidate)
         current = self.active
         if current:
             old = json.loads((self.root / current / 'manifest.json').read_text())
@@ -88,12 +90,9 @@ class BootUpdates:
                 print('SakuBot: update preparation failed:', type(exc).__name__, flush=True)
                 if self.state.get('trial'):
                     self.rollback()
-        if self.root.exists():
-            self.snapshot.unlink(missing_ok=True)
-            keep = {self.state.get('current'), self.state.get('previous')}
-            for path in self.root.iterdir():
-                if path.name not in keep and re.fullmatch('[a-f0-9]{32}|download-[a-z0-9_]+', path.name):
-                    shutil.rmtree(path, ignore_errors=True)
+        # Resolve the actual worker without modifying the data volume first.
+        version = ''
+        self.active = ''
         for key in ('current', 'previous'):
             identifier = self.state.get(key)
             if identifier:
@@ -103,12 +102,21 @@ class BootUpdates:
                     print('SakuBot: skipped incompatible or damaged bundle:', type(exc).__name__, flush=True)
                     continue
                 self.active = identifier
-                if key == 'previous':
-                    self.save(current=identifier, previous='')
-                return version
-        self.cleanup()
-        self.active = ''
-        return ''
+                break
+        if not self.active:
+            self.cleanup()
+        guard(self.root.parent, version or __version__)
+        if self.state.get('trial'):
+            self.rollback()
+        if self.active and self.active != self.state.get('current'):
+            self.save(current=self.active, previous='')
+        if self.root.exists():
+            self.snapshot.unlink(missing_ok=True)
+            keep = {self.state.get('current'), self.state.get('previous')}
+            for path in self.root.iterdir():
+                if path.name not in keep and re.fullmatch('[a-f0-9]{32}|download-[a-z0-9_]+', path.name):
+                    shutil.rmtree(path, ignore_errors=True)
+        return version
 
     def confirm(self):
         trial = self.state['trial']

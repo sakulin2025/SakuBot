@@ -1,7 +1,7 @@
 {
-  "runtime_version": 1,
+  "runtime_version": 2,
   "min_runtime_version": 1,
-  "fingerprint": "sha256:1220dbc552d0ae52f4157a6a4a43fbe06d2d9d4af9b8d41dd5dd41355450848b",
+  "fingerprint": "sha256:51edea1e77edac806d61a2a4dd3dddb6217c0117619ab9d1f5fa149f38b045fa",
   "inputs": [
     "Dockerfile (runtime stages)",
     "sakubot/update.pub",

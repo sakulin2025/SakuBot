@@ -17,3 +17,9 @@
 - 运行 `python3 scripts/check-runtime-version.py --check` 校验运行环境基线。底座变化时递增 `__runtime_version__`，旧底座不再兼容时同步提高 `__min_runtime_version__`，再用 `--update` 刷新基线。同代指纹不一致会拒绝安装。更换公钥或改变启动协议需升级镜像。
 - 正式发布工作流从 amd64 镜像提取跨架构通用应用文件，不打包原生依赖。仓库 Actions Secret `SAKUBOT_UPDATE_SIGNING_KEY` 使用与 `sakubot/update.pub` 配对的 Ed25519 PEM 私钥。打包时验证密钥匹配，签名覆盖除 signature 外按键排序并去除 JSON 分隔空格的清单。工作流随 Release 上传 `release-manifest.json` 和 `sakubot-app.zip`。私钥不得进入代码、构建上下文或产物。
 - 增量版本须保留与目标镜像兼容的 worker 启动和健康检查协议。保持数据库变更向后兼容，涉及不可逆的文件或外部数据迁移应单独安排备份并提高最低镜像代次。
+
+## 启动时的降级保护
+
+应用在主数据目录记录版本，默认文件为 `/data/sakubot.version`。启动时按实际选中的应用版本检查，低于记录版本会在读取业务配置、打开数据库前退出。增量更新通过启动验证后才写入新版本。旧版镜像若没有这项保护，无法识别该文件。
+
+误用旧镜像时，执行 `docker compose pull sakubot` 和 `docker compose up -d sakubot`，或使用不低于标识版本的镜像。如确需降级，先停服并完整备份数据目录，确认兼容性后仅删除 `sakubot.version` 再启动。删除标识不会回退数据库结构，也不会卸载已安装的增量包。

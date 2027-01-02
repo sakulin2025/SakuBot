@@ -139,6 +139,8 @@ def recover(control):
         if state.get('trial'):
             return False
         active = state.get('current')
+        from .data_version import guard
+        guard(control.runtime.config.root, __version__, record=True)
         os.environ.pop('SAKUBOT_TRIAL', None)
     rows = control.runtime.store.rows(
         "SELECT id FROM system_operations WHERE action='system.update' AND status='restarting' AND boot_id<>?",
