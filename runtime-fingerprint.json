@@ -1,0 +1,13 @@
+{
+  "runtime_version": 1,
+  "min_runtime_version": 1,
+  "fingerprint": "sha256:b6db8074f04d2fbad6d921203232e6b523e6af795131fd087a6700563870f605",
+  "inputs": [
+    "Dockerfile (runtime stages)",
+    "requirements.txt",
+    "requirements.lock",
+    "extensions/requirements.lock",
+    "frontend/package.json (deps)",
+    "frontend/package-lock.json (deps)"
+  ]
+}

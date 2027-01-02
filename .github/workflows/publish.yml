@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.read.outputs.version }}
+      runtime_version: ${{ steps.read.outputs.runtime_version }}
+      min_runtime_version: ${{ steps.read.outputs.min_runtime_version }}
       market_ref: ${{ steps.market.outputs.ref }}
     steps:
       - uses: actions/checkout@v6
@@ -52,7 +54,12 @@ jobs:
           print(version)
           PY
           )
+          python3 scripts/check-runtime-version.py --check
+          runtime_version=$(python3 -c "import re, pathlib; print(re.search(r'^__runtime_version__\s*=\s*([0-9]+)\s*$', pathlib.Path('sakubot/__init__.py').read_text('utf-8'), re.M).group(1))")
+          min_runtime_version=$(python3 -c "import re, pathlib; print(re.search(r'^__min_runtime_version__\s*=\s*([0-9]+)\s*$', pathlib.Path('sakubot/__init__.py').read_text('utf-8'), re.M).group(1))")
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "runtime_version=$runtime_version" >> "$GITHUB_OUTPUT"
+          echo "min_runtime_version=$min_runtime_version" >> "$GITHUB_OUTPUT"
       - name: Ensure release tag is unused or points at this commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,7 +107,9 @@ jobs:
           build-args: MARKET_REF=${{ needs.version.outputs.market_ref }}
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.sakubot.runtime-version=${{ needs.version.outputs.runtime_version }}
       - name: Verify offline preinstallation in the pushed image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -125,6 +134,9 @@ jobs:
       contents: write
       packages: write
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
           pattern: digest-*
@@ -160,14 +172,16 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           tag="v$VERSION"
+          python3 scripts/check-runtime-version.py --emit-release-manifest release-manifest.json --image "$IMAGE:latest"
           if gh release view "$tag" >/dev/null 2>&1; then
             sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
             if [ "$sha" != "$GITHUB_SHA" ]; then
               echo "::error::$tag release points to $sha; expected $GITHUB_SHA"
               exit 1
             fi
-            echo "$tag release already exists for $GITHUB_SHA; skipping"
+            gh release upload "$tag" release-manifest.json --clobber
+            echo "$tag release already exists for $GITHUB_SHA; refreshed release-manifest.json"
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" \
+          gh release create "$tag" release-manifest.json --target "$GITHUB_SHA" \
             --title "SakuBot $tag" --generate-notes --latest

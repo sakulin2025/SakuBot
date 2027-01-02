@@ -99,7 +99,14 @@ async def timezones():
 
 @app.get("/api/status", dependencies=[Depends(authorize)])
 async def status():
-    return {"version": __version__, **runtime.status()}
+    from .runtime_info import runtime_metadata
+    meta = runtime_metadata()
+    return {
+        "version": meta["version"],
+        "runtime_version": meta["runtime_version"],
+        "min_runtime_version": meta["min_runtime_version"],
+        **runtime.status(),
+    }
 
 
 @app.post('/api/chat/compress-context', dependencies=[Depends(authorize)])

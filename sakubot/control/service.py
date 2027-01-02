@@ -44,8 +44,11 @@ class Control:
             self.job = None
 
     def status(self):
-        from .. import __version__
-        return {'version':__version__, 'boot_id':self.boot_id, 'uptime_seconds':round(time.time()-self.started),
+        from ..runtime_info import runtime_metadata
+        meta = runtime_metadata()
+        return {'version':meta['version'], 'runtime_version':meta['runtime_version'],
+            'min_runtime_version':meta['min_runtime_version'],
+            'boot_id':self.boot_id, 'uptime_seconds':round(time.time()-self.started),
             'platform':platform.system(), 'python':platform.python_version(),
             'restart_supported':self.restart.supported(), 'startup_wake':self.startup_wake.status(),
             'running':self.runtime.current_run, 'error':self.runtime.error,

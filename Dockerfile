@@ -60,6 +60,8 @@ RUN --mount=type=bind,from=frontend-deps,source=/root/.npm,target=/tmp/npm-sourc
     npm ci --cache /tmp/sakubot-npm --prefer-offline --fetch-retries=3 --fetch-timeout=120000 --no-audit --no-fund && \
     rm -rf /tmp/sakubot-npm
 RUN useradd --uid 1000 --create-home sakubot && mkdir /data && chown sakubot:sakubot /data
+COPY runtime-fingerprint.json /tmp/runtime-fingerprint.json
+RUN python -c "import json, pathlib; d = json.loads(pathlib.Path('/tmp/runtime-fingerprint.json').read_text('utf-8')); pathlib.Path('/app/runtime-info.json').write_text(json.dumps({'schema_version': 1, 'runtime_version': d['runtime_version'], 'runtime_fingerprint': d['fingerprint']}, indent=2) + '\n', 'utf-8')" && rm -f /tmp/runtime-fingerprint.json && chmod 0444 /app/runtime-info.json
 COPY frontend/build-page.mjs /app/plugin-sdk/
 COPY frontend/src/ /app/plugin-sdk/src/
 COPY docs/ /app/plugin-sdk/docs/

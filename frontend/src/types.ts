@@ -292,10 +292,22 @@ export interface PluginUpdateInfo {
   installed_version?: string
   installed_revision?: number
 }
+export type UpdateMode = 'incremental' | 'image_required' | 'unknown'
+export interface LatestReleaseInfo {
+  version: string
+  tag: string
+  url: string
+  published_at: string
+  runtime_version?: number | null
+  min_runtime_version?: number | null
+  update_mode?: UpdateMode
+  runtime_upgrade_optional?: boolean
+}
 export interface UpdateCheckResult {
   system: {
     current: string
-    latest: { version: string; tag: string; url: string; published_at: string } | null
+    current_runtime_version?: number
+    latest: LatestReleaseInfo | null
     available: boolean
     ignored_version: string
     error?: string

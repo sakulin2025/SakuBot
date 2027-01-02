@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { api } from '../api'
 import UiIcon from '../components/UiIcon.vue'
 import { useConsole } from '../stores/console'
+import type { LatestReleaseInfo } from '../types'
 import PlanningFrequency from './PlanningFrequency.vue'
 
 interface Condition {
@@ -25,7 +26,8 @@ interface Overview {
 }
 interface UpdateStatus {
   current: string
-  latest: { version: string; tag: string; url: string; published_at: string } | null
+  current_runtime_version?: number
+  latest: LatestReleaseInfo | null
   available: boolean
   ignored_version: string
 }
@@ -42,6 +44,12 @@ let updateAbort: AbortController | undefined
 const latestUpdate = computed(() => {
   const value = update.value
   return value?.available && value.latest ? value.latest : null
+})
+const updateModeTag = computed(() => {
+  const mode = latestUpdate.value?.update_mode
+  if (mode === 'image_required') return { status: 'warning', label: '需更新镜像' }
+  if (mode === 'incremental') return { status: 'enabled', label: '可增量更新' }
+  return null
 })
 
 async function ignoreUpdate() {
@@ -180,6 +188,7 @@ onUnmounted(() => {
         <div class="update-notice-copy">
           <span class="update-notice-icon"><UiIcon name="gitUpdate" :size="19" /></span>
           <strong>发现新版本 v{{ latestUpdate.version }}</strong>
+          <STag v-if="updateModeTag" :status="updateModeTag.status" :label="updateModeTag.label" />
         </div>
         <div class="update-notice-actions">
           <SButton size="small" :loading="ignoringUpdate" @click="ignoreUpdate">忽略此版本</SButton>
@@ -265,7 +274,7 @@ onUnmounted(() => {
 @keyframes start-chat-glow { 0%, 100% { box-shadow: 0 7px 20px color-mix(in srgb, var(--accent) 28%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent); } 50% { box-shadow: 0 9px 28px color-mix(in srgb, var(--accent) 52%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 38%, transparent); } }
 .update-notice { border-color: var(--accent-border); background: linear-gradient(110deg, var(--accent-soft), var(--surface)); }
 .update-notice-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 12px 18px; }
-.update-notice-copy { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.update-notice-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .update-notice-copy strong { font-size: 14px; }
 .update-notice-icon { display: grid; flex-shrink: 0; width: 32px; height: 32px; place-items: center; border-radius: 10px; color: var(--accent); background: var(--surface); }
 .update-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

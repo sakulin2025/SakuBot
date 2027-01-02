@@ -9,15 +9,22 @@ import httpx
 from packaging.version import InvalidVersion, Version
 
 from . import __version__
+from .runtime_info import local_runtime_version
 
 REPOSITORY = 'sakulin2025/SakuBot'
 API_URL = f'https://api.github.com/repos/{REPOSITORY}/releases/latest'
 ATOM_URL = f'https://github.com/{REPOSITORY}/releases.atom'
+MANIFEST_ASSET_NAME = 'release-manifest.json'
+MANIFEST_MAX_BYTES = 64 * 1024
 SUCCESS_TTL = 6 * 60 * 60
 FAILURE_TTL = 30 * 60
 IGNORED_KEY = 'update_check:ignored_version'
 SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)')
 TAG = re.compile(r'[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)')
+
+
+def _positive_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
 def release_url(value):
@@ -31,6 +38,106 @@ def release_url(value):
     return (url.scheme == 'https' and url.hostname == 'github.com' and port is None
             and not url.username and not url.password and not url.query and not url.fragment
             and url.path.lower().startswith('/sakulin2025/sakubot/releases/'))
+
+
+def release_asset_url(value, *, tag=None):
+    if not isinstance(value, str) or len(value) > 500:
+        return False
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        return False
+    if not (url.scheme == 'https' and url.hostname == 'github.com' and port is None
+            and not url.username and not url.password and not url.query and not url.fragment):
+        return False
+    path = url.path
+    if '..' in path or '\\' in path:
+        return False
+    parts = [part for part in path.split('/') if part]
+    if len(parts) != 6:
+        return False
+    owner, repo, releases, download, asset_tag, filename = parts
+    if (owner.lower(), repo.lower(), releases.lower(), download.lower()) != (
+        'sakulin2025', 'sakubot', 'releases', 'download'
+    ):
+        return False
+    if filename != MANIFEST_ASSET_NAME or not TAG.fullmatch(asset_tag):
+        return False
+    if tag is not None and asset_tag != tag:
+        return False
+    return True
+
+
+def manifest_download_url(data, tag):
+    if not isinstance(data, dict) or not isinstance(tag, str) or not TAG.fullmatch(tag):
+        return None
+    assets = data.get('assets')
+    if isinstance(assets, list):
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            if asset.get('name') != MANIFEST_ASSET_NAME:
+                continue
+            candidate = asset.get('browser_download_url')
+            if release_asset_url(candidate, tag=tag):
+                return candidate
+        return None
+    if assets is None:
+        candidate = f'https://github.com/{REPOSITORY}/releases/download/{tag}/{MANIFEST_ASSET_NAME}'
+        return candidate if release_asset_url(candidate, tag=tag) else None
+    return None
+
+
+def parse_release_manifest(data, *, expected_version=None):
+    if not isinstance(data, dict):
+        return None
+    manifest_version = data.get('version')
+    if expected_version is not None and manifest_version is not None:
+        if not isinstance(manifest_version, str) or manifest_version != expected_version:
+            return None
+    runtime_version = data.get('runtime_version')
+    min_runtime_version = data.get('min_runtime_version')
+    if not (_positive_int(runtime_version) and _positive_int(min_runtime_version)):
+        return None
+    if min_runtime_version > runtime_version:
+        return None
+    return {
+        'runtime_version': runtime_version,
+        'min_runtime_version': min_runtime_version,
+    }
+
+
+def classify_runtime_compatibility(local_runtime, manifest):
+    if not _positive_int(local_runtime) or not isinstance(manifest, dict):
+        return {
+            'runtime_version': None,
+            'min_runtime_version': None,
+            'update_mode': 'unknown',
+            'runtime_upgrade_optional': False,
+        }
+    runtime_version = manifest.get('runtime_version')
+    min_runtime_version = manifest.get('min_runtime_version')
+    if not (_positive_int(runtime_version) and _positive_int(min_runtime_version)):
+        return {
+            'runtime_version': None,
+            'min_runtime_version': None,
+            'update_mode': 'unknown',
+            'runtime_upgrade_optional': False,
+        }
+    if local_runtime < min_runtime_version:
+        return {
+            'runtime_version': runtime_version,
+            'min_runtime_version': min_runtime_version,
+            'update_mode': 'image_required',
+            'runtime_upgrade_optional': False,
+        }
+    return {
+        'runtime_version': runtime_version,
+        'min_runtime_version': min_runtime_version,
+        'update_mode': 'incremental',
+        'runtime_upgrade_optional': local_runtime < runtime_version,
+    }
 
 
 def latest_release(data):
@@ -84,10 +191,22 @@ def latest_atom_entry(text):
     return None
 
 
+async def _noop_manifest(_url):
+    return None
+
+
 class UpdateChecker:
-    def __init__(self, store, *, request=None, clock=time.monotonic):
+    def __init__(self, store, *, request=None, manifest_request=None,
+                 runtime_version_provider=None, clock=time.monotonic):
         self.store = store
         self._request = request or self._request_release
+        if manifest_request is not None:
+            self._manifest_request = manifest_request
+        elif request is None:
+            self._manifest_request = self._request_manifest
+        else:
+            self._manifest_request = _noop_manifest
+        self._runtime_version = runtime_version_provider or local_runtime_version
         self._clock = clock
         self._lock = asyncio.Lock()
         self._checked = False
@@ -134,6 +253,42 @@ class UpdateChecker:
                 raise api_error
             raise RuntimeError(f'网络请求失败（{type(api_error).__name__}）') from None
 
+    async def _request_manifest(self, url):
+        if not release_asset_url(url):
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=True) as client:
+                response = await client.get(url, headers={
+                    'Accept': 'application/json',
+                    'User-Agent': f'SakuBot/{__version__}',
+                })
+                if response.status_code == 404:
+                    return None
+                response.raise_for_status()
+                if len(response.content) > MANIFEST_MAX_BYTES:
+                    return None
+                return response.json()
+        except Exception:
+            return None
+
+    async def _resolve_latest(self):
+        raw = await self._request()
+        value = latest_release(raw)
+        if value is None:
+            return None
+        manifest = None
+        asset_url = manifest_download_url(raw, value['tag'])
+        if asset_url:
+            try:
+                manifest = parse_release_manifest(
+                    await self._manifest_request(asset_url),
+                    expected_version=value['version'],
+                )
+            except Exception:
+                manifest = None
+        compat = classify_runtime_compatibility(self._runtime_version(), manifest)
+        return {**value, **compat}
+
     async def _latest(self, *, force=False):
         if not force and self._checked and self._clock() - self._checked_at < self._ttl:
             return self._cached
@@ -141,7 +296,7 @@ class UpdateChecker:
             if not force and self._checked and self._clock() - self._checked_at < self._ttl:
                 return self._cached
             try:
-                value = latest_release(await self._request())
+                value = await self._resolve_latest()
                 ttl = SUCCESS_TTL
                 self._error = ''
             except Exception as exc:
@@ -169,6 +324,7 @@ class UpdateChecker:
     def _payload(self, latest, ignored):
         return {
             'current': __version__,
+            'current_runtime_version': self._runtime_version(),
             'latest': latest,
             'available': latest is not None and latest['version'] != ignored,
             'ignored_version': ignored,
