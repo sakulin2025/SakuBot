@@ -172,47 +172,62 @@ class Plugins:
                 stage = Path(tmp)
                 await stage_release(stage, release, marketplace['plugin_id'])
                 prepared = await prepare_program(stage / 'repo', stage / 'program', expected_name=name)
-                destination = root / 'plugins' / name
-                single = destination.with_suffix('.py')
-                if destination.exists() or destination.is_symlink() or single.exists() or single.is_symlink():
-                    raise ValueError('同名插件已存在')
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                if operation_id:
-                    self.control.operations.progress(operation_id, 75, '安装依赖并写入插件程序')
-                async with plugin_dependencies.change(root, name, stage / 'program'):
-                    os.rename(stage / 'program', destination)
-                    now = time.time()
-                    record = {'marketplace': marketplace, 'sha256': release['sha256'],
-                              'installed_at': now, 'updated_at': now,
-                              'program_hash': prepared['program_hash'], 'page': prepared['page']}
-                    store = self.runtime.store
-                    sources = load_sources(store)
-                    try:
-                        sources[name] = record
-                        save_sources(store, sources)
-                        if enable:
-                            await self._toggle(name, True)
-                    except BaseException:
-                        if enable:
-                            try:
-                                await self.runtime.registry.disable(name)
-                            except Exception:
-                                pass
-                        sources.pop(name, None)
-                        try:
-                            save_sources(store, sources)
-                        except Exception:
-                            pass
-                        if destination.is_dir() and not destination.is_symlink():
-                            shutil.rmtree(destination, ignore_errors=True)
-                        elif destination.exists() or destination.is_symlink():
-                            destination.unlink(missing_ok=True)
-                        raise
-                self.runtime.registry.errors.pop(name, None)
-                self.runtime.registry.revision = uuid.uuid4().hex
-                store.log('info', name, 'plugin.marketplace.installed')
-                return {'name': name, 'enabled': enable, 'installed': True,
-                        'source': plugin_build.describe(record)}
+                record = {'marketplace': marketplace, 'sha256': release['sha256']}
+                return await self._install(stage, prepared, record, enable, operation_id)
+
+    async def create(self, path, enabled, operation_id):
+        from .development import source_path
+        async with self.control.lock:
+            root = self.runtime.config.root
+            operations = self.control.operations
+            operations.progress(operation_id, 10, '校验插件源码目录')
+            source = await asyncio.to_thread(source_path, root, path)
+            checked = await asyncio.to_thread(plugin_build.validate_package, source)
+            name = checked['name']
+            if plugin_conflict(root, name, sources=load_sources(self.runtime.store)):
+                raise ValueError('同名插件已存在')
+            directory = root / 'temp'
+            directory.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=directory, prefix='create-') as tmp:
+                stage = Path(tmp)
+                operations.progress(operation_id, 35, '编译插件页面')
+                prepared = await prepare_program(source, stage / 'program', expected_name=name,
+                    development=True, log=lambda msg: operations.log(operation_id, msg))
+                record = {'development': True, 'path': str(source),
+                          'fingerprint': prepared['fingerprint'], 'applied_at': time.time()}
+                return await self._install(stage, prepared, record, enabled, operation_id)
+
+    async def _install(self, stage, prepared, record, enable, operation_id):
+        root, store = self.runtime.config.root, self.runtime.store
+        name = prepared['name']
+        destination = root / 'plugins' / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if operation_id:
+            self.control.operations.progress(operation_id, 75, '安装依赖并写入插件程序')
+        async with plugin_dependencies.change(root, name, stage / 'program'):
+            sources = load_sources(store)
+            if plugin_conflict(root, name, sources=sources) or self.runtime.registry.loaded(name):
+                raise ValueError('同名插件已存在')
+            now = time.time()
+            record.update(installed_at=now, updated_at=now,
+                          program_hash=prepared['program_hash'], page=prepared['page'])
+            os.rename(stage / 'program', destination)
+            try:
+                save_sources(store, {**sources, name: record})
+                if enable or name in self.runtime.config.settings.plugins:
+                    await self._toggle(name, enable)
+            except BaseException:
+                try:
+                    save_sources(store, sources)
+                finally:
+                    shutil.rmtree(destination, ignore_errors=True)
+                    self.runtime.registry.errors.pop(name, None)
+                raise
+        self.runtime.registry.errors.pop(name, None)
+        self.runtime.registry.revision = uuid.uuid4().hex
+        store.log('info', name, 'plugin.created' if record.get('development') else 'plugin.marketplace.installed')
+        return {'name': name, 'enabled': enable, 'installed': True,
+                'source': plugin_build.describe(record)}
 
     async def import_archive(self, path, include_data=False):
         async with self.control.lock:

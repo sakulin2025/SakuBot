@@ -67,6 +67,14 @@
         },
         "example_note": "动作选择示例；必需的目标 ID、路径和参数须按 parameters 补齐，不能照抄示例值执行。"
       },
+      "create": {
+        "parameters": {
+          "path": "必填，/share 或 /data/workspace 下含 plugin.json 和 __init__.py 的持久源码目录绝对路径",
+          "enabled": "可选 boolean，默认 true。false 表示初始禁用，仍启用开发状态并绑定目录"
+        },
+        "returns": "排队回执。按清单 name 编译安装，同名拒绝覆盖。任务结果 {name, installed, enabled, source}。",
+        "example": {"action": "create", "path": "/share/plugins/demo", "enabled": false}
+      },
       "import": {
         "parameters": {
           "path": "必填 ZIP 插件包的容器内路径（可位于 /data/workspace/artifacts 或其他容器内目录）",

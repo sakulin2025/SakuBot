@@ -52,7 +52,7 @@ export const labels: Record<string, string> = {
   'plugin.dev_exit': '退出开发状态', 'plugin.convert_marketplace': '转换为市场插件',
   'plugin.marketplace_update': '市场更新', 'system.restart': '重启系统', 'system.update': '增量更新',
   'plugin.toggle': '切换插件状态', 'plugin.reload': '重载插件', 'plugin.delete': '删除插件',
-  'plugin.import': '导入插件', 'plugin.export': '导出插件', 'config.patch': '更新配置',
+  'plugin.create': '从源码创建插件', 'plugin.import': '导入插件', 'plugin.export': '导出插件', 'config.patch': '更新配置',
 }
 export const statuses: Record<string,string> = {
   warning: '警告', queued: '排队中', running: '执行中', restarting: '重启中', done: '成功',

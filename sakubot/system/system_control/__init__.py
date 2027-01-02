@@ -14,9 +14,10 @@ class Extension(Plugin):
         self.api('status', self.status)
         self.api('operations', self.operate, methods=('POST',))
         self.skill_handler('system_status','查看框架、插件、主智能体、重启支持和管理操作的状态；配置密钥被隐藏。',{'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False},self.status_tool,audience='main', skill='system-control', tool_exposure='internal')
-        self.skill_handler('system_plugins','扫描发现插件（不会自动执行）、查询状态，或启用、停用、重载、删除、导入与导出插件。开发状态先 dev_enable，再 dev_bind 绑定目录，显式 dev_apply 才替换。退出须确认并指定 clear_data。dev_enable、dev_bind、dev_unbind 和本地插件 dev_exit 立即生效；其余变更在本轮结束后排队执行。',
-            {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'scan', 'enable', 'disable', 'reload', 'delete', 'import', 'export', 'dev_status','dev_enable','dev_bind','dev_unbind','dev_apply','dev_exit','marketplace_candidates','convert_marketplace','marketplace_update'], 'description':'插件管理动作'},
+        self.skill_handler('system_plugins','create 从源码目录编译创建插件，默认启用并自动开启开发状态、绑定目录。扫描发现插件（不会自动执行）、查询状态，或启用、停用、重载、删除、导入与导出插件。开发状态先 dev_enable，再 dev_bind 绑定目录，显式 dev_apply 才替换。退出须确认并指定 clear_data。dev_enable、dev_bind、dev_unbind 和本地插件 dev_exit 立即生效；其余变更在本轮结束后排队执行。',
+            {'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['list', 'scan', 'enable', 'disable', 'reload', 'delete', 'create', 'import', 'export', 'dev_status','dev_enable','dev_bind','dev_unbind','dev_apply','dev_exit','marketplace_candidates','convert_marketplace','marketplace_update'], 'description':'插件管理动作'},
              'id': text('插件 ID'), 'source_id': text('市场源 ID'), 'package_id': text('含发布者的完整包 ID'),
+             'enabled': {'type':'boolean','description':'仅 create 可用，默认 true；false 初始禁用，仍开启开发状态并绑定源码'},
              'enter_development': {'type':'boolean','description':'普通插件转换时必填，已开发时省略'},
              'clear_data': {'type':'boolean','description':'退出时必填，是否清除市场插件配置和数据'},
              'path': {'type': 'string', 'description': '导入 ZIP 路径或 /share、/data/workspace 下的插件源码目录'}, 'force': {'type': 'boolean', 'description': '仅在已明确允许中断运行任务时为true；不能当作绕过业务校验的通用开关'}, 'purge': {'type': 'boolean', 'description': '删除时是否同时删除插件配置与业务数据，默认false'}, 'confirm': {'type': 'boolean', 'description': '仅在用户已明确确认本次删除或危险操作时为true'}, 'include_data': {'type': 'boolean', 'description': '导入/导出时是否包含配置和业务数据，默认false'}}, 'required': ['action'], 'additionalProperties': False},self.plugins_tool,audience='main', skill='system-control', tool_exposure='internal')
@@ -62,7 +63,7 @@ class Extension(Plugin):
             from sakubot.control.development import status, candidates
             query = status if action == 'dev_status' else candidates
             return await query(self.runtime, args.get('id',''))
-        allowed={'enable':('id','force'),'disable':('id','force'),'reload':('id','force'),'delete':('id','purge','confirm','force'),'import':('path','include_data'),'export':('id','include_data'),'dev_enable':('id',),'dev_bind':('id','path'),
+        allowed={'enable':('id','force'),'disable':('id','force'),'reload':('id','force'),'delete':('id','purge','confirm','force'),'create':('path','enabled'),'import':('path','include_data'),'export':('id','include_data'),'dev_enable':('id',),'dev_bind':('id','path'),
                  'dev_unbind':('id',),'dev_apply':('id',),'dev_exit':('id','confirm','clear_data'),
                  'marketplace_update':('id',),'convert_marketplace':('id','source_id','package_id','enter_development')}[action]
         payload={key:value for key,value in args.items() if key in allowed}

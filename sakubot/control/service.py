@@ -12,7 +12,7 @@ from .plugins import Plugins
 from .restart import Restart
 from .startup_wake import StartupWake
 
-ACTIONS = {'plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
+ACTIONS = {'plugin.create','plugin.toggle','plugin.reload','plugin.delete','plugin.import','plugin.export',
            'plugin.marketplace_install','plugin.marketplace_update',
            'plugin.dev_apply','plugin.dev_exit',
            'plugin.convert_marketplace','config.patch','system.restart','system.update'}
@@ -111,6 +111,7 @@ class Control:
             'plugin.toggle':({**base,'enabled':boolean},('id','enabled')),
             'plugin.reload':(base,('id',)),
             'plugin.delete':({**base,'purge':boolean,'confirm':{'const':True}},('id','confirm')),
+            'plugin.create':({'path':{'type':'string','minLength':1},'enabled':boolean},('path',)),
             'plugin.import':({'path':{'type':'string','minLength':1},'include_data':boolean},('path',)),
             'plugin.export':({'id':base['id'],'include_data':boolean},('id',)),
             'plugin.marketplace_install':({
@@ -150,6 +151,8 @@ class Control:
         if action == 'plugin.toggle': return await self.plugins.toggle(p['id'],p['enabled'],force=p.get('force',False))
         if action == 'plugin.reload': return await self.plugins.reload(p['id'],force=p.get('force',False))
         if action == 'plugin.delete': return await self.plugins.delete(p['id'],purge=p.get('purge',False),confirm=p.get('confirm',False),force=p.get('force',False))
+        if action == 'plugin.create':
+            return await self.plugins.create(p['path'], p.get('enabled', True), op['id'])
         if action == 'plugin.import': return await self.plugins.import_archive(p['path'],p.get('include_data',False))
         if action == 'plugin.marketplace_install':
             return await self.plugins.install_marketplace(p, enable=p.get('enable',False), operation_id=op['id'])

@@ -1,6 +1,6 @@
 # SakuBot 插件开发文档
 
-适用版本：1.13.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
+适用版本：1.14.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
 
 ## 技能函数与工具组
 
@@ -15,6 +15,8 @@
 memory_search、memory_write、tool_search、tool_load 和 mcp_tools 兼容入口属于主智能体专属。插件智能体不能搜索、写入长期记忆，也不自动召回；其可见通用工具自动提供。skill_search/read/read_file/tool 保持通用。
 
 ## 1. 安装位置与当前实现
+
+主智能体可调用 `system_plugins(action="create", path="/share/plugins/demo")` 从已有源码目录创建第三方插件。目录须位于持久挂载的 `/share` 或 `/data/workspace` 下，根目录包含 `plugin.json` 和 `__init__.py`。系统读取清单的短 ID，拒绝同名覆盖，编译页面、安装依赖并默认启用插件。传 `enabled=false` 可初始禁用。两种方式均自动开启开发状态并绑定该目录。任务在本轮结束后执行，通过 `system_operations` 确认结果。后续修改源码后使用 `dev_apply`。
 
 清单和插件类的 `name` 使用短 ID，例如 `weather`。市场通过 `source_id` 和 `package_id`（如 `weather@alice`）确定发行包。新安装和首次预装使用短 ID，同一实例只能安装一个相同短 ID 的插件。旧安装可能仍使用 `weather@alice` 作为运行时 ID。转换来源、编译、更新和重启均保留运行时 ID、配置、数据、授权和绑定。
 

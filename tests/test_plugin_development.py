@@ -32,14 +32,14 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_system_plugins_actions_schema_docs_and_dispatch(self):
         actions = ['list', 'scan', 'enable', 'disable', 'reload', 'delete',
-                   'import', 'export', 'dev_status','dev_enable','dev_bind','dev_unbind','dev_apply','dev_exit',
+                   'create', 'import', 'export', 'dev_status','dev_enable','dev_bind','dev_unbind','dev_apply','dev_exit',
                    'marketplace_candidates','convert_marketplace','marketplace_update']
         tool = self.runtime.registry.tools['system_plugins']
         self.assertNotIn('plugin_project', self.runtime.registry.tools)
         self.assertEqual(tool.exposure, 'internal')
         self.assertEqual(tool.audience, 'main')
         self.assertEqual(tool.parameters['properties']['action']['enum'], actions)
-        for name in ('path','clear_data','package_id','source_id','include_data','enter_development', 'force', 'confirm', 'purge'):
+        for name in ('path','enabled','clear_data','package_id','source_id','include_data','enter_development', 'force', 'confirm', 'purge'):
             self.assertIn(name, tool.parameters['properties'])
 
         record = self.runtime.skills.read('system_control.system-control')
@@ -94,6 +94,53 @@ class SystemControlPluginToolsTests(unittest.IsolatedAsyncioTestCase):
         (source/'bad').symlink_to(self.root)
         with self.assertRaises(ValueError):
             source_path(self.root,source)
+
+    async def test_create_from_source(self):
+        from sakubot.control.development import status
+        from sakubot.plugin_build import load_sources
+        control = self.runtime.control
+        plugin = next(p for p in self.runtime.registry.plugins if p.id == 'system_control')
+        source = self.root / 'workspace/project'
+        source.mkdir(parents=True)
+        entry = source / '__init__.py'
+        manifest = source / 'plugin.json'
+
+        async def create(**options):
+            receipt = await plugin.plugins_tool(None, {'action':'create', 'path':str(source), **options})
+            self.assertEqual(receipt['status'], 'queued')
+            return await control.execute(control.operations.get(receipt['operation_id'], private=True))
+
+        with self.assertRaises(ValueError):
+            await create(enabled='false')
+        for name, enabled in [('demo', True), ('offline', False)]:
+            manifest.write_text(json.dumps({'name':name}))
+            entry.write_text(f'from sakubot.plugin import Plugin\nclass Extension(Plugin):\n    name="{name}"\n    def setup(self): pass\n')
+            result = await create(**({} if enabled else {'enabled':False}))
+            self.assertEqual(result['name'], name)
+            self.assertEqual(result['enabled'], enabled)
+            self.assertEqual(self.runtime.registry.loaded(name), enabled)
+            self.assertEqual(name in self.runtime.config.settings.plugins, enabled)
+            info = await status(self.runtime, name)
+            self.assertTrue(info['development'])
+            self.assertEqual(info['path'], str(source))
+            self.assertFalse(info['changed'])
+            entry.write_text('# modified')
+            self.assertTrue((await status(self.runtime, name))['changed'])
+            with self.assertRaisesRegex(ValueError, '同名'):
+                await create()
+            self.assertIn('class Extension', (self.root / 'plugins' / name / '__init__.py').read_text())
+
+        manifest.write_text('{"name":"broken"}')
+        entry.write_text('def invalid(')
+        with self.assertRaisesRegex(ValueError, '语法错误'):
+            await create()
+        entry.write_text('raise RuntimeError("failed setup")')
+        with self.assertRaises(Exception):
+            await create()
+        self.assertFalse((self.root / 'plugins/broken').exists())
+        self.assertNotIn('broken', load_sources(self.store))
+        self.assertNotIn('broken', self.runtime.config.settings.plugins)
+        self.assertTrue(entry.exists())
 
     async def test_apply_status_build_and_local_exit(self):
         from sakubot.control.development import status, is_immediate

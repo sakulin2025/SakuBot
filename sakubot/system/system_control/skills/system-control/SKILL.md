@@ -29,6 +29,10 @@ functions: {"system_config": {"backend": "system_config", "timeout": 120}, "syst
 - 导入使用 `action=import`，`path` 为 ZIP 插件包的容器内路径，例如上传文件路径或导出产物的 `/data/workspace/artifacts/...zip`；默认不启用也不导入配置数据，`include_data=true` 才恢复包内数据。同名插件存在时拒绝覆盖。
 - 导出使用 `action=export` 和 `id`，结果在 `/data/workspace/artifacts/plugin-<id>-<operation>.zip`；默认只含程序，`include_data=true` 才包含配置与业务数据，可能含密钥，只在用户要求时导出并按指定目标交付。
 
+## 从源码创建插件
+
+主智能体可调用 `system_plugins(action="create", path="/share/plugins/demo")` 从已有源码目录创建第三方插件。目录须位于持久挂载的 `/share` 或 `/data/workspace` 下，根目录包含 `plugin.json` 和 `__init__.py`。系统读取清单的短 ID，拒绝同名覆盖，编译页面、安装依赖并默认启用插件。传 `enabled=false` 可初始禁用。两种方式均自动开启开发状态并绑定该目录。任务在本轮结束后执行，通过 `system_operations` 确认结果。后续修改源码后使用 `dev_apply`。
+
 ## 插件开发状态
 
 1. 用 `system_plugins(action=list)` 查已安装的完整 ID 和发行绑定。仅第三方插件可开发。调用 `dev_enable` 开启开发状态，再调用 `dev_bind`，传入 `id` 和 `path`。目录必须是持久挂载的 `/share/...` 或 `/data/workspace/...` 下的绝对路径，直接包含 `plugin.json` 和 `__init__.py`。禁止路径穿越和符号链接。请勿直接编辑运行目录。
