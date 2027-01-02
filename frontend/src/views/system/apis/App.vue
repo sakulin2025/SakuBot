@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagedStamp from '../../../components/ManagedStamp.vue'
 import { useSystemPanel } from '../panel-api'
 import { ref, reactive, computed, onMounted, onUnmounted, UiModal } from '../panel-ui'
 
@@ -96,10 +97,10 @@ onUnmounted(() => { alive = false; clearTimeout(timer) })
   <p v-if="error" class="form-error">{{ error }}</p>
   <SCard>
     <div class="table-toolbar"><SInput v-model="query" placeholder="搜索端点" /></div>
-    <div class="table-scroll"><STable><thead><tr><th>名称</th><th>模式</th><th>方法 / 路径</th><th>来源</th><th>响应</th><th>启用</th><th>鉴权</th><th>操作</th></tr></thead>
+    <div class="table-scroll"><STable><thead><tr><th>名称</th><th class="mode">模式</th><th>方法 / 路径</th><th>来源</th><th class="response">响应</th><th>启用</th><th>鉴权</th><th>操作</th></tr></thead>
       <tbody><tr v-for="row in rows" :key="row.id">
         <td>{{ row.name }}</td><td>{{ modes[row.mode] }}</td><td><div>{{ row.methods.join(' / ') }}</div><code>{{ row.route }}</code></td>
-        <td>{{ row.managed_by ? row.managed_by + ' · 自管理' : '手动' }}</td>
+        <td><ManagedStamp v-if="row.managed_by" :owner="row.managed_by" /><span v-else>手动</span></td>
         <td>{{ row.mode === 'event' ? row.response_mode === 'wait' ? '等待 · ' + row.timeout + ' 秒' : '立即响应' : row.mode === 'handler' ? '插件响应' : '状态结果' }}</td>
         <td><SSwitch :model-value="row.enabled" :disabled="busy || !!row.managed_by" :aria-label="row.name + ' 启用'" @update:model-value="v => toggle(row, 'enabled', v)" /></td>
         <td><SSwitch :model-value="row.require_auth" :disabled="busy || !!row.managed_by" :aria-label="row.name + ' 需要管理令牌'" @update:model-value="v => toggle(row, 'require_auth', v)" /></td>
@@ -142,5 +143,8 @@ onUnmounted(() => { alive = false; clearTimeout(timer) })
   <UiModal :open="settingsOpen" title="对外地址" @close="!busy && (settingsOpen = false)"><SForm :disabled="busy" @submit="saveSettings"><SFormItem label="SakuBot 基础地址"><SInput v-model="baseUrl" placeholder="https://sakubot.example.com" /></SFormItem><p v-if="error" class="form-error">{{ error }}</p><SButton type="submit" variant="primary">保存</SButton></SForm></UiModal>
 </template>
 <style scoped>
+.mode { min-width: 7em; }
+.response { min-width: 10em; }
+.table-scroll td:nth-child(2), .table-scroll td:nth-child(5) { white-space: nowrap; }
 .choices{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.choices label,.state-choices label{display:flex;align-items:center;gap:7px}.state-choices{display:grid;gap:10px;max-height:240px;overflow:auto}.endpoint-url{overflow-wrap:anywhere;min-width:0}code{font-size:12px}.table-scroll{overflow-x:auto}
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagedStamp from '../../../components/ManagedStamp.vue'
 import { useSystemPanel } from '../panel-api'
 import { ref, reactive, onMounted, onUnmounted, formatDate, UiModal } from '../panel-ui'
 const panel = useSystemPanel('states'), rows = ref<any[]>([]), query = ref(''), editing = ref(false), editId = ref(''), manual = ref(true), removing = ref<any>(null), error = ref(''), busy = ref(false)
@@ -44,7 +45,7 @@ onUnmounted(() => { alive = false; clearTimeout(timer) })
   <p v-if="error" class="form-error">{{ error }}</p>
   <div class="table-scroll"><STable><thead><tr><th>状态</th><th>ID</th><th>来源</th><th>当前值</th><th>有效性</th><th>访问</th><th>更新时间</th><th>操作</th></tr></thead>
     <tbody><tr v-for="row in rows.filter(r => JSON.stringify(r).toLowerCase().includes(query.toLowerCase()))" :key="row.id">
-      <td>{{ row.name }}</td><td>{{ row.id }}</td><td>{{ row.origin === 'manual' ? '手动' : row.owner + ' · 自管理' }}</td>
+      <td>{{ row.name }}</td><td>{{ row.id }}</td><td><span v-if="row.origin === 'manual'">手动</span><ManagedStamp v-else :owner="row.owner" /></td>
       <td>{{ row.values?.[row.value] || JSON.stringify(row.value) }}</td><td><STag :label="({valid:'有效',unknown:'未知',unavailable:'不可用'} as any)[row.status]" :status="row.status === 'valid' ? 'enabled' : 'unavailable'" /></td>
       <td>{{ row.access === 'readonly' ? '只读' : '读写' }}</td><td>{{ row.updated_at ? formatDate(row.updated_at) : '—' }}</td>
       <td><SButton :disabled="busy || row.access === 'readonly' || row.status === 'unavailable'" @click="open(row)">{{ row.origin === 'manual' ? '编辑' : '更新值' }}</SButton><SButton v-if="row.origin === 'manual'" :disabled="busy" @click="removing = row">删除</SButton></td>

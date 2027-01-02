@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagedStamp from '../components/ManagedStamp.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
 import { useConsole } from '../stores/console'
@@ -10,7 +11,6 @@ const editId=ref(''), removing=ref<Voice|null>(null)
 const form=reactive({model_id:'',voice_id:''})
 const models=computed(()=>store.config?.models.filter(m=>m.capabilities.tts) || [])
 const modelName=(id:string)=>models.value.find(m=>m.id===id)?.name || id
-const ownerName=(id:string)=>store.plugins.find(p=>p.name===id)?.label || id
 const missingMain=computed(()=>!!mainId.value && !rows.value.some(v=>v.id===mainId.value))
 async function load() {
   const result=await api<{items:Voice[];main_voice_id:string}>('speech/voices')
@@ -48,7 +48,7 @@ onMounted(()=>load().catch(e=>{error.value=String(e)}))
     <tbody><tr v-for="row in rows" :key="row.id">
       <td><input type="radio" name="main-voice" :aria-label="'选择 '+row.name+' 为主音色'" :checked="mainId===row.id" :disabled="busy || !row.available" @change="selectMain(row)" /></td>
       <td>{{row.name}}</td><td>{{modelName(row.model_id)}}</td><td>{{row.voice_id}}</td>
-      <td>{{row.managed_by?ownerName(row.managed_by)+'（自管理）':'手动'}}</td><td>{{row.available?'可用':row.reason}}</td>
+      <td><ManagedStamp v-if="row.managed_by" :owner="row.managed_by" /><span v-else>手动</span></td><td>{{row.available?'可用':row.reason}}</td>
       <td><template v-if="!row.managed_by"><SButton :disabled="busy" @click="open(row)">编辑</SButton><SButton :disabled="busy || row.is_main" @click="removing=row">删除</SButton></template></td>
     </tr><tr v-if="!rows.length"><td colspan="7">暂无音色</td></tr></tbody>
   </STable></div></SCard>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagedStamp from './ManagedStamp.vue'
 import { ref, computed } from 'vue'
 import type { AgentInfo } from '../types'
 import { api } from '../api'
@@ -66,14 +67,7 @@ async function action(kind: 'reset' | 'clear-context') {
       <span v-if="error" class="form-error">{{ error }}</span>
     </td>
     <td>
-      {{
-        agent.plugin_id
-          ? store.plugins.find((p) => p.name === agent.plugin_id)?.label || agent.plugin_id
-          : '核心'
-      }}
-    </td>
-    <td>
-      <span v-if="agent.persona_mode === 'managed'">自管理</span>
+      <ManagedStamp v-if="agent.persona_mode === 'managed'" :owner="agent.plugin_id" />
       <SSelect
         v-else
         :value="agent.persona_id"

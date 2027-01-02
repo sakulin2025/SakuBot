@@ -6,6 +6,7 @@ import { useConsole } from '../stores/console'
 import type { AvailableModel, Capabilities, ModelEntry, SpeechKind, SpeechSettings, SpeechStatus } from '../types'
 import SpeechModelSettings from '../components/SpeechModelSettings.vue'
 import UiIcon from '../components/UiIcon.vue'
+import ManagedStamp from '../components/ManagedStamp.vue'
 import UiBadge from '../components/UiBadge.vue'
 import UiEmpty from '../components/UiEmpty.vue'
 import UiModal from '../components/UiModal.vue'
@@ -403,7 +404,7 @@ onMounted(async () => {
               <span v-if="model.capabilities.text && model.context_window === 0" class="cell-sub">自动</span>
             </td>
             <td>
-              <UiBadge v-if="model.managed_by" status="enabled" :label="`插件管理 · ${model.managed_by}`" />
+              <ManagedStamp v-if="model.managed_by" :owner="model.managed_by" />
               <SSwitch
                 v-else
                 :model-value="modelEnabled(model)"

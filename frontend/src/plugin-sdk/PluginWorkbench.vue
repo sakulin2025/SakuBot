@@ -280,8 +280,9 @@ onUnmounted(() => { ++requestEpoch; if (poll) clearInterval(poll) })
                 <tbody>
                   <tr v-for="(row, index) in pagedRows" :key="row[section.key || 'id'] || index">
                     <td v-for="(field, columnIndex) in columns" :key="field.key">
+                      <slot v-if="$slots['cell-' + field.key]" :name="'cell-' + field.key" :row="row" />
                       <img
-                        v-if="field.type === 'image' && row[field.key]"
+                        v-else-if="field.type === 'image' && row[field.key]"
                         :src="row[field.key]"
                         class="wb-image"
                         alt=""

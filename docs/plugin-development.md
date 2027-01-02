@@ -1,6 +1,6 @@
 # SakuBot 插件开发文档
 
-适用版本：1.8.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
+适用版本：1.9.0。本文按当前代码编写；尚未实现的能力列在最后，不作为可用接口。
 
 ## 技能函数与工具组
 
@@ -832,6 +832,8 @@ class Extension(Plugin):
 `state.get(key,default)` / `state.set(key,value)` 自动使用插件命名空间，不删除业务数据。`function()` 从 Python 标注和默认值生成 Schema、提取 Args 文档，保留 invocation 作为框架注入参数；同步函数移入线程，异步函数直接等待，返回对象不再次编码为 JSON 字符串。复杂参数可继续使用 tool()。
 
 `management(title,sections,state_callback,action_callback)` 注册插件拥有的 manage API 和 web/dist 页面。`PluginWorkbench` 是可选的公共 Vue 组件，通过该协议渲染表格、配置表单、图片、业务文本和明确关闭的编辑/删除弹窗；不包含解释段落。字段及操作由插件声明，核心不会按插件ID判断页面。示例见 extensions 下各包。
+
+`PluginWorkbench` 支持通过具名插槽 `cell-<字段 key>` 自定义表格单元格。插槽参数 `row` 为当前行。例如，`<template #cell-ownership="{ row }">{{ row.managed_by || '手动' }}</template>` 自定义 `ownership` 列。未提供插槽的列沿用默认渲染。
 
 `artifact(path,name?)` 返回 {url,name,mime,expires}，将文件复制为7天有效的不可变附件；返回 URL 可用于 respond_main 的 image/file 等部分。能力 URL 不应公开写入静态页面，获得 URL 的人可以在有效期内下载。QQ容器访问默认 http://sakubot:6190，可通过 SAKUBOT_INTERNAL_URL 调整。后台定期清除过期附件副本，原工作空间文件不清理。
 

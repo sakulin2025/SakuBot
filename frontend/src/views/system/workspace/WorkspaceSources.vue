@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagedStamp from '../../../components/ManagedStamp.vue'
 import { onMounted, ref } from 'vue'
 import UiBadge from '../../../components/UiBadge.vue'
 import UiEmpty from '../../../components/UiEmpty.vue'
@@ -55,7 +56,7 @@ onMounted(load)
                 <strong>{{ source.name }}</strong>
                 <code class="source-id">{{ source.id }}</code>
               </td>
-              <td>{{ source.kind === 'local' ? '内置' : 'SSH · ' + source.owner }}</td>
+              <td><span v-if="source.kind === 'local'">内置</span><ManagedStamp v-else :owner="source.owner" /></td>
               <td><code>{{ source.directory }}</code></td>
               <td>{{ shellNames[source.shell] }}</td>
               <td>

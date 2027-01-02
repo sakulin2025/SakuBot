@@ -109,7 +109,6 @@ defineProps<{ embedded?: boolean }>()
         <thead>
           <tr>
             <th>Agent</th>
-            <th>来源</th>
             <th>人格</th>
             <th>模型</th>
             <th>状态</th>
