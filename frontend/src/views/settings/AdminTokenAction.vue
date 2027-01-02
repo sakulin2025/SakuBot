@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { request as callApi } from '../../client'
 import { computed, ref } from 'vue'
-import { api } from '../../api'
 import SecretInput from '../../components/SecretInput.vue'
 import { rememberToken } from '../../credentials'
 import { useConsole } from '../../stores/console'
@@ -25,7 +25,7 @@ async function save() {
   busy.value = true
   error.value = ''
   try {
-    await api('admin-token', { method: 'PATCH', body: { token: value } })
+    await callApi('patch', '/api/v1/admin-token', { body: { token: value } })
     rememberToken(value)
   } catch (exc) {
     error.value = exc instanceof Error ? exc.message : '修改令牌失败'

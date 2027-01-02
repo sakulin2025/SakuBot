@@ -3,6 +3,7 @@ import json
 import time
 
 from fastapi import Depends, HTTPException, Request
+from .management.body import read_body
 from pydantic import ValidationError
 
 from .catalog import Catalog
@@ -54,7 +55,7 @@ def register_model_api(app, authorize, config, store, runtime, config_lock, appl
 
     @app.post("/api/providers", dependencies=dependencies)
     async def save_provider(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         if not isinstance(data, dict):
             raise ValueError("供应商配置不正确")
         identifier = data.get("id")
@@ -112,7 +113,7 @@ def register_model_api(app, authorize, config, store, runtime, config_lock, appl
 
     @app.post("/api/models", dependencies=dependencies)
     async def save_model(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         if not isinstance(data, dict):
             raise ValueError("模型配置不正确")
         identifier = data.get("id")
@@ -152,7 +153,7 @@ def register_model_api(app, authorize, config, store, runtime, config_lock, appl
 
     @app.post("/api/models/import", dependencies=dependencies)
     async def import_models(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         provider = provider_by_id(data.get("provider_id"))
         identifiers = data.get("model_ids")
         if not isinstance(identifiers, list) or len(identifiers) > 1000 or not all(isinstance(item, str) for item in identifiers):

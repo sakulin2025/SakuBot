@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { request as callApi } from '../client'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { api } from '../api'
 import UiIcon from '../components/UiIcon.vue'
@@ -64,7 +65,7 @@ async function installUpdate() {
   if (installing.value || !installVersion.value) return
   installing.value = true
   try {
-    await api('system-operations', { body: { action: 'system.update', payload: { version: installVersion.value } } })
+    await callApi('post', '/api/v1/system-operations', { body: { action: 'system.update', payload: { version: installVersion.value } } })
     installVersion.value = ''
     store.toast('增量更新已提交')
   } catch (error) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { api } from '../api'
+import { request as callApi } from '../client'
 import { useConsole } from '../stores/console'
 import UiIcon from '../components/UiIcon.vue'
 import UiModal from '../components/UiModal.vue'
@@ -51,9 +51,9 @@ async function load() {
   const epoch = ++request
   loading.value = true
   try {
-    const data = await api<{ items: FunctionInfo[]; tool_loading: 'deferred' | 'eager' }>(
-      'functions?' + new URLSearchParams({ agent_id: agentId.value }), { signal: current.signal },
-    )
+    const data = await callApi('get', '/api/v1/functions', {
+      query: { agent_id: agentId.value }, signal: current.signal,
+    })
     if (epoch !== request) return
     items.value = data.items
     toolLoading.value = data.tool_loading

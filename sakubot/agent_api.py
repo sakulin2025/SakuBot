@@ -1,4 +1,5 @@
 from fastapi import Depends, Request
+from .management.body import read_body
 from pydantic import ValidationError
 
 from .config import AgentPreferences
@@ -60,15 +61,15 @@ def register_agent_api(app, authorize, config, store, runtime, config_lock):
 
     @app.patch("/api/agent-defaults", dependencies=auth)
     async def defaults(request: Request):
-        return await save(None, await request.json())
+        return await save(None, await read_body(request))
 
     @app.patch("/api/agents/{identifier}", dependencies=auth)
     async def preferences(identifier: str, request: Request):
-        return await save(identifier, await request.json())
+        return await save(identifier, await read_body(request))
 
     @app.patch("/api/agents/main/state", dependencies=auth)
     async def main_state(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         async with config_lock:
             await runtime.set_main_enabled(data.get("enabled"))
         return response()

@@ -40,3 +40,14 @@ class EventLogTests(unittest.TestCase):
         for cursor in ('[NaN,"x"]', '[Infinity,"x"]', '[true,"x"]', '[1,2]', 'null'):
             with self.subTest(cursor=cursor), self.assertRaises(ValueError):
                 wake_cursor(cursor)
+
+    def test_wake_filter_scans_past_invalid_and_nonmatching_candidates(self):
+        for index, trace in enumerate(('{"wake_goal":"needle A"}', '{"agent_id":"needle B"}',
+                                       'invalid', '{}', '{"wake_goal":"other"}')):
+            self.store.execute('INSERT INTO runs (id,started,status,trace) VALUES (?,?,?,?)',
+                               (str(index), index + 1, 'done', trace))
+        first = list_wakes(self.store, '', 1, 'done', 'needle')
+        self.assertEqual(first['items'][0]['id'], 'agent:1')
+        second = list_wakes(self.store, first['next_before'], 1, 'done', 'needle')
+        self.assertEqual(second['items'][0]['text'], 'needle A')
+        self.assertIsNone(second['next_before'])

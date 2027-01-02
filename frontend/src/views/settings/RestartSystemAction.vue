@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { request as callApi } from '../../client'
 import { onMounted, ref } from 'vue'
-import { api } from '../../api'
 import { useConsole } from '../../stores/console'
 
 const store = useConsole()
@@ -11,7 +11,7 @@ const error = ref('')
 
 onMounted(async () => {
   try {
-    const status = await api<{ restart_supported: boolean }>('system-control')
+    const status = await callApi('get', '/api/v1/system-control')
     supported.value = status.restart_supported
   } catch {
     // The operation endpoint also checks restart support when submitted.
@@ -32,7 +32,7 @@ async function restart() {
   busy.value = true
   error.value = ''
   try {
-    await api('system-operations', {
+    await callApi('post', '/api/v1/system-operations', {
       body: { action: 'system.restart', payload: {} },
     })
     open.value = false

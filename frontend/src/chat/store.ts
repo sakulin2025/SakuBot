@@ -1,7 +1,8 @@
 import { computed, ref, watch } from 'vue'
 import { setSystemZone } from '../timezone'
 import { defineStore } from 'pinia'
-import { api, ApiError } from '../api'
+import { request as callApi } from '../client'
+import { ApiError } from '../api'
 import { clearToken, rememberedToken, rememberToken, sessionToken, setSessionToken } from '../credentials'
 import { createChatTransport, type ChatTransport } from './transport'
 import type {
@@ -359,7 +360,7 @@ export const useChatStore = defineStore('chat', () => {
   async function refresh() {
     loading.value = true
     try {
-      const data = await api<Snapshot>('chat')
+      const data = await callApi('get', '/api/v1/chat')
       snapshot(data)
       error.value = ''
     } catch (exc) {
@@ -374,7 +375,7 @@ export const useChatStore = defineStore('chat', () => {
     if (!before.value || olderBusy.value) return
     olderBusy.value = true
     try {
-      const data = await api<Snapshot>('chat?before=' + before.value)
+      const data = await callApi('get', '/api/v1/chat', { query: { before: before.value } })
       snapshot(data, false)
       error.value = ''
     } catch (exc) {
@@ -385,19 +386,19 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function refreshStatus(forceAgents = false) {
-    const data = await api<ChatStatus>('status')
+    const data = await callApi('get', '/api/v1/status')
     const agentsChanged = !status.value || status.value.agents_revision !== data.agents_revision
     status.value = data
     if (agentsChanged || forceAgents) {
-      const agents = await api<{ items: AgentSummary[] }>('agents')
+      const agents = await callApi('get', '/api/v1/agents')
       mainAgent.value = agents.items.find((item) => item.id === 'main') || null
     }
   }
 
   async function refreshMeta() {
     const [statusData, agents] = await Promise.all([
-      api<ChatStatus>('status'),
-      api<{ items: AgentSummary[] }>('agents'),
+      callApi('get', '/api/v1/status'),
+      callApi('get', '/api/v1/agents'),
     ])
     status.value = statusData
     mainAgent.value = agents.items.find((item) => item.id === 'main') || null
@@ -513,13 +514,13 @@ export const useChatStore = defineStore('chat', () => {
     const sent = transport?.send({ type: 'send', text: item.text, client_id: item.id })
     if (!sent) {
       try {
-        const result = await api<{ message: Message }>('chat', {
+        const result = await callApi('post', '/api/v1/chat', {
           body: { text: item.text, client_id: item.id },
         })
         merge(result.message)
       } catch (exc) {
         item.status = 'failed'
-        item.error = exc instanceof ApiError && exc.status === 400 ? '发送失败' : '连接失败'
+        item.error = exc instanceof ApiError && [400, 422].includes(exc.status) ? '发送失败' : '连接失败'
         tick.value++
       }
     }
@@ -544,14 +545,14 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function retryWake(eventId: number) {
-    const result = await api<{ message: Message }>('chat/retry', { body: { event_id: eventId } })
+    const result = await callApi('post', '/api/v1/chat/retry', { body: { event_id: eventId } })
     merge(result.message)
     return result
   }
 
   async function rollback(eventId: number) {
     if (running.value) throw new Error('运行中无法回退主对话')
-    const data = await api<Snapshot>('chat/rollback', {
+    const data = await callApi('post', '/api/v1/chat/rollback', {
       body: { event_id: eventId, revision: contextRevision, confirmation: '回退' },
     })
     snapshot(data, true, true)
@@ -563,7 +564,7 @@ export const useChatStore = defineStore('chat', () => {
     if (!runId || stopping.value) return
     stopping.value = true
     try {
-      await api('chat/stop', { body: { run_id: runId } })
+      await callApi('post', '/api/v1/chat/stop', { body: { run_id: runId } })
       await refresh()
     } finally {
       stopping.value = false

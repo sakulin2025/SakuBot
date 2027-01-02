@@ -118,7 +118,7 @@ async def reader(ws, endpoint, channel):
 
 def register_endpoint(app, runtime, authorize):
     endpoint = runtime.conversation.endpoint
-    register_uploads(app, runtime, authorize)
+    uploads = register_uploads(app, runtime, authorize)
 
     @app.websocket('/api/conversation/ws')
     async def socket(ws: WebSocket):
@@ -170,3 +170,5 @@ def register_endpoint(app, runtime, authorize):
             endpoint.files.pop(key, None)
             raise HTTPException(404, '附件不存在或已过期')
         return artifact_response(runtime, entry[0])
+
+    return uploads

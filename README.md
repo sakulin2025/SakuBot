@@ -2,13 +2,15 @@
   <img src="docs/assets/sakubot.svg" alt="SakuBot" width="408" />
 </h1>
 
-<p align="center">v1.12.0</p>
+<p align="center">v1.13.0</p>
 
 除另有声明外，本仓库的源代码采用 [Mozilla Public License 2.0（MPL-2.0）](LICENSE) 授权。
 
 [MCP 客户端](docs/mcp-client.md)：插件页的 MCP 标签页管理外部服务和插件自管理来源，支持 stdio、Streamable HTTP、SSE 及 SSH 中介；Agent 可通过工具配置并当轮加载能力。
 
 [插件开发文档](docs/plugin-development.md)：外部插件安装、工具、事件、Agent 单例、消息订阅、管理页面及当前实现边界。
+
+[管理 API v1](docs/management-api.md)介绍版本探测、OpenAPI、鉴权、动态路由、实时通信和前端类型生成。
 
 [对外会话端点开发指南](docs/conversation-endpoint.md)介绍如何验证实例地址和访问密钥，通过单次询问或持续连接与 Agent 对话。
 

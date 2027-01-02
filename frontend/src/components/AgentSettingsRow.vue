@@ -2,7 +2,7 @@
 import ManagedStamp from './ManagedStamp.vue'
 import { ref, computed } from 'vue'
 import type { AgentInfo } from '../types'
-import { api } from '../api'
+import { request as callApi } from '../client'
 import { useConsole } from '../stores/console'
 import UiBadge from './UiBadge.vue'
 const props = defineProps<{ agent: AgentInfo }>()
@@ -23,8 +23,8 @@ async function change(field: 'persona_id' | 'model_id', event: Event) {
   busy.value = true
   error.value = ''
   try {
-    await api('agents/' + encodeURIComponent(props.agent.id), {
-      method: 'PATCH',
+    await callApi('patch', '/api/v1/agents/{identifier}', {
+      path: { identifier: props.agent.id },
       body: { [field]: input.value },
     })
     await store.refresh()
@@ -50,7 +50,7 @@ async function action(kind: 'reset' | 'clear-context') {
   busy.value = true
   error.value = ''
   try {
-    await api('agents/' + encodeURIComponent(props.agent.id) + '/' + kind, { method: 'POST' })
+    await callApi('post', `/api/v1/agents/{identifier}/${kind}`, { path: { identifier: props.agent.id } })
     await store.refresh()
   } catch {
     error.value = kind === 'reset' ? '重置失败' : '清空失败'

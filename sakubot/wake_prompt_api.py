@@ -1,5 +1,6 @@
 """Configuration metadata and side-effect-free wake environment preview."""
 from fastapi import Depends, Request
+from .management.body import read_body
 
 from .wake_prompt import DEFAULT, VARIABLES, CHANGE_DEFAULT, CHANGE_VARIABLES, RISK_DEFAULT, preview_context, render, validate_environment_template
 
@@ -17,7 +18,7 @@ def register_wake_prompt_api(app, authorize, runtime):
 
     @app.post('/api/wake-prompt/preview', dependencies=[Depends(authorize)])
     async def preview(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         if not isinstance(data, dict) or set(data) - {'template', 'kind'} or 'template' not in data:
             raise ValueError('预览参数无效')
         kind = data.get('kind', 'environment')

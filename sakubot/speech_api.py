@@ -6,6 +6,7 @@ import json
 import time
 
 from fastapi import Depends, Request
+from .management.body import read_body
 from pydantic import ValidationError
 
 from . import speech
@@ -52,7 +53,7 @@ def register_speech_api(app, authorize, config, store, runtime):
 
     @app.post('/api/models/speech/test', dependencies=dependencies)
     async def test_speech(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         if not isinstance(data, dict) or data.get('kind') not in KINDS:
             raise ValueError('请选择语音合成或语音识别')
         kind = data['kind']

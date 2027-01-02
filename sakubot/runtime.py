@@ -759,7 +759,7 @@ class Runtime:
 
     def save_trace(self, inv, messages, usage):
         summary = self.first_request_summary(inv)
-        self.store.execute("UPDATE runs SET trace=?, summary=? WHERE id=?", (encode({"messages": messages, "usage": usage,
+        self.store.save_trace(inv.run_id, {"messages": messages, "usage": usage,
             "retry_checkpoint": inv.metadata.get("retry_checkpoint"), "resumed_from_run": inv.metadata.get("resumed_from_run"),
             "temporary_contexts": inv.metadata.get("temporary_contexts", []),
             "function_snapshots": inv.metadata.get("function_snapshots", []), "compressions": inv.metadata.get("compressions", []),
@@ -768,7 +768,7 @@ class Runtime:
             **({"result": inv.metadata["result"]} if "result" in inv.metadata else {}),
             "persona_id": inv.persona_id, "agent_id": inv.agent_id, "model_id": inv.model_id,
             "instance_id": inv.instance.generation if inv.instance else "",
-            "agent_profile": {key: value for key, value in inv.metadata.get("agent_profile", {}).items() if key != "prompt" and not key.startswith("_")}}), encode(summary), inv.run_id))
+            "agent_profile": {key: value for key, value in inv.metadata.get("agent_profile", {}).items() if key != "prompt" and not key.startswith("_")}}, encode(summary))
 
     async def worker(self):
         while True:

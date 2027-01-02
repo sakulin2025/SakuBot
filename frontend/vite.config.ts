@@ -16,5 +16,5 @@ export default defineConfig({
       },
     },
   },
-  server: { proxy: { '/api': 'http://127.0.0.1:6190', '/extensions': 'http://127.0.0.1:6190' } },
+  server: { proxy: { '/api': { target: 'http://127.0.0.1:6190', ws: true }, '/extensions': 'http://127.0.0.1:6190' } },
 })

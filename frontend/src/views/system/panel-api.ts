@@ -1,6 +1,5 @@
 import { useRouter } from 'vue-router'
-import { api, ApiError } from '../../api'
-import { sessionToken, unauthorized } from '../../credentials'
+import { api, transfer } from '../../api'
 import { useConsole } from '../../stores/console'
 
 export function useSystemPanel(owner: string) {
@@ -9,20 +8,9 @@ export function useSystemPanel(owner: string) {
   const endpoint = (path: string) => 'system/' + owner + '/' + path.replace(/^\//, '')
 
   async function fileRequest(path: string, file?: File) {
-    const token = sessionToken()
-    const headers = new Headers({ Authorization: 'Bearer ' + token })
-    if (file) headers.set('Content-Type', 'application/octet-stream')
-    const response = await fetch('/api/' + endpoint(path), {
-      method: file ? 'PUT' : 'GET',
-      headers,
-      body: file,
-    })
-    if (response.status === 401) unauthorized(token)
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}))
-      throw new ApiError(response.status, typeof data.detail === 'string' ? data.detail : undefined)
-    }
-    return response
+    return transfer(endpoint(path), file
+      ? { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: file }
+      : {})
   }
 
   return {

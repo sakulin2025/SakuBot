@@ -16,3 +16,4 @@ sakubot/system/*/web/dist
 .happier
 marketplace-template
 start.sh
+scripts/api-client/node_modules

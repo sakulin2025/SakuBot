@@ -4,6 +4,7 @@ import sqlite3
 import time
 import uuid
 
+from . import trace_storage
 from .components import RETIRED
 
 
@@ -20,6 +21,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=5000")
+        self.db.executescript(trace_storage.SCHEMA)
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS events (
           id INTEGER PRIMARY KEY, uid TEXT UNIQUE NOT NULL, at REAL NOT NULL,
@@ -102,6 +104,20 @@ class Store:
 
     def rows(self, sql, args=()):
         return [dict(row) for row in self.db.execute(sql, args)]
+
+    def run_record(self, identifier):
+        row = self.one("SELECT * FROM runs WHERE id=?", (identifier,))
+        if row and trace_storage.MARKER in (row['trace'] or '') and trace_storage.MARKER in json.loads(row['trace']):
+            row['trace'] = trace_storage.restore(self.db, identifier).decode()
+        return row
+
+    def save_trace(self, identifier, trace, summary=None):
+        packed = trace_storage.pack(trace)
+        with self.db:
+            changed = self.db.execute("UPDATE runs SET trace=?,summary=coalesce(?,summary) WHERE id=?",
+                                      (packed.projection, summary, identifier))
+            if changed.rowcount:
+                trace_storage.write(self.db, identifier, packed)
 
     def one(self, sql, args=()):
         row = self.db.execute(sql, args).fetchone()

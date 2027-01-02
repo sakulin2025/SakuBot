@@ -1,5 +1,6 @@
 """Authenticated console API for the framework MCP client."""
 from fastapi import Depends, Request
+from ..management.body import read_body
 
 
 def register(app, authorize, runtime):
@@ -9,4 +10,4 @@ def register(app, authorize, runtime):
 
     @app.post('/api/mcp/actions', dependencies=[Depends(authorize)])
     async def action(request: Request):
-        return {'result': None, 'state': await runtime.mcp.action(await request.json())}
+        return {'result': None, 'state': await runtime.mcp.action(await read_body(request))}

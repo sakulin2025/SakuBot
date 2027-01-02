@@ -1,4 +1,5 @@
 from fastapi import Depends, Query, Request
+from .management.body import read_body
 
 
 def register_skill_api(app, authorize, runtime):
@@ -34,7 +35,7 @@ def register_skill_api(app, authorize, runtime):
 
     @app.patch('/api/skills/settings', dependencies=auth)
     async def save_settings(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         if not isinstance(data, dict) or set(data) != {'model_id'} or not isinstance(data['model_id'], str):
             raise ValueError('技能检索配置无效')
         if data['model_id'] and data['model_id'] not in {item['id'] for item in settings_view()['models']}:

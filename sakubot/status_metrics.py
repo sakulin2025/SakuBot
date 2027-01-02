@@ -13,7 +13,7 @@ class StatusMetrics:
         cutoff=self.runtime.chat.boundary()['cutoff']
         latest=self.runtime.store.one('SELECT id,event_id FROM runs WHERE event_id>? ORDER BY started DESC LIMIT 1',(cutoff,))
         if not latest:return
-        row=self.runtime.store.one('SELECT trace FROM runs WHERE id=?',(latest['id'],))
+        row=self.runtime.store.run_record(latest['id'])
         try:
             trace=json.loads(row['trace'])
             _,model=self.runtime.config.settings.selected_model()

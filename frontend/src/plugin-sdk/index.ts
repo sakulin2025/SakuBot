@@ -1,6 +1,7 @@
+import { apiRoot } from '../apiPaths'
 import { createApp } from 'vue'
 import type { Component } from 'vue'
-import { formatDate, parseJson, ApiError } from '../api'
+import { formatDate, parseJson, ApiError, responseError } from '../api'
 import '../style.css'
 import './plugin.css'
 import SakuUI from '../components/ui'
@@ -44,13 +45,7 @@ async function request<T>(path: string, body?: unknown, method?: string): Promis
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (response.status === 401) message('sakubot:unauthorized', { token: context.token })
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new ApiError(
-      response.status,
-      typeof data.detail === 'string' ? data.detail : data.error || undefined,
-    )
-  }
+  if (!response.ok) throw await responseError(response)
   return response.json()
 }
 export function usePluginHost() {
@@ -58,35 +53,23 @@ export function usePluginHost() {
     upload: async <T>(path: string, file: File): Promise<T> => {
       await ready
       const context = host!
-      const response = await fetch('/api/extensions/' + context.plugin + '/' + path.replace(/^\//, ''), {
+      const response = await fetch(apiRoot + 'extensions/' + context.plugin + '/' + path.replace(/^\//, ''), {
         method: 'PUT',
         headers: { Authorization: 'Bearer ' + context.token, 'Content-Type': 'application/octet-stream' },
         body: file,
       })
       if (response.status === 401) message('sakubot:unauthorized', { token: context.token })
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}))
-        throw new ApiError(
-          response.status,
-          typeof data.detail === 'string' ? data.detail : data.error || undefined,
-        )
-      }
+      if (!response.ok) throw await responseError(response)
       return response.json()
     },
     download: async (path: string, name: string) => {
       await ready
       const context = host!
-      const response = await fetch('/api/extensions/' + context.plugin + '/' + path.replace(/^\//, ''), {
+      const response = await fetch(apiRoot + 'extensions/' + context.plugin + '/' + path.replace(/^\//, ''), {
         headers: { Authorization: 'Bearer ' + context.token },
       })
       if (response.status === 401) message('sakubot:unauthorized', { token: context.token })
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}))
-        throw new ApiError(
-          response.status,
-          typeof data.detail === 'string' ? data.detail : data.error || undefined,
-        )
-      }
+      if (!response.ok) throw await responseError(response)
       const url = URL.createObjectURL(await response.blob())
       const link = document.createElement('a')
       link.href = url
@@ -96,10 +79,10 @@ export function usePluginHost() {
     },
     api: async <T>(path: string, body?: unknown, method?: string) => {
       const context = await ready
-      return request<T>('/api/extensions/' + context.plugin + '/' + path.replace(/^\//, ''), body, method)
+      return request<T>(apiRoot + 'extensions/' + context.plugin + '/' + path.replace(/^\//, ''), body, method)
     },
     coreApi: <T>(path: string, body?: unknown, method?: string) =>
-      request<T>('/api/' + path.replace(/^\//, ''), body, method),
+      request<T>(apiRoot + path.replace(/^\//, ''), body, method),
     toast: (text: string, error = false) => message('sakubot:toast', { text, error }),
     navigate: (path: string) => message('sakubot:navigate', { path }),
     refresh: () => message('sakubot:refresh'),

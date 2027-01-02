@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { request as callApi } from '../client'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, ApiError } from '../api'
@@ -180,7 +181,7 @@ async function save() {
   saving.value = true
   formError.value = ''
   try {
-    await api('models', {
+    await callApi('post', '/api/v1/models', {
       body: modelDraft(),
     })
     await store.refresh()
@@ -198,7 +199,7 @@ async function toggle(model: ModelEntry) {
   if (model.managed_by || !providerEnabled(model.provider_id)) return
   saving.value = true
   try {
-    await api('models', {
+    await callApi('post', '/api/v1/models', {
       body: {
         id: model.id,
         provider_id: model.provider_id,
@@ -223,7 +224,7 @@ async function remove() {
   if (!deleting.value || deleting.value.managed_by) return
   saving.value = true
   try {
-    await api('models/' + deleting.value.id, { method: 'DELETE' })
+    await callApi('delete', '/api/v1/models/{identifier}', { path: { identifier: deleting.value.id } })
     await store.refresh()
     void loadSpeechStatus()
     deleting.value = null
@@ -306,7 +307,7 @@ function selectAll() {
 async function importModels() {
   saving.value = true
   try {
-    await api('models/import', {
+    await callApi('post', '/api/v1/models/import', {
       body: { provider_id: discoveryProvider.value, model_ids: importSelection.value },
     })
     await store.refresh()

@@ -10,6 +10,7 @@ from .plugin_packages import MAX_ARCHIVE, export_package, install_archive, progr
 from .planning_overview import overview
 
 from fastapi import Depends, HTTPException, Query, Request
+from .management.body import read_body
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
 
@@ -31,7 +32,7 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
 
     @app.patch("/api/plugins/{identifier}", dependencies=auth)
     async def toggle_plugin(identifier: str, request: Request):
-        data = await request.json()
+        data = await read_body(request)
         await runtime.control.plugins.toggle(identifier, data.get('enabled'))
         return await plugin_registry()
 
@@ -69,7 +70,7 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
 
     @app.post('/api/system-operations', dependencies=auth)
     async def submit_operation(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         return runtime.control.submit(data.get('action'), data.get('payload', {}))
 
     @app.delete('/api/system-operations/{identifier}', dependencies=auth)
@@ -84,7 +85,7 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
     @app.put('/api/plugins/{identifier}/settings', dependencies=auth)
     async def save_plugin_settings(identifier: str, request: Request):
         from .plugin_settings import save
-        data = await request.json()
+        data = await read_body(request)
         async with config_lock:
             return await save(runtime, identifier, data)
 
@@ -105,7 +106,7 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
     @app.post('/api/update-check/ignore', dependencies=auth)
     async def ignore_update(request: Request):
         try:
-            data = await request.json()
+            data = await read_body(request)
         except Exception:
             data = None
         version = data.get('version') if isinstance(data, dict) else None
@@ -222,7 +223,7 @@ def register_console_api(app, authorize, config, store, runtime, config_lock):
 
     @app.post("/api/personas", dependencies=auth)
     async def save_persona(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         return runtime.personas.save(data.get("name"), data.get("prompt"), data.get("id", ""),
             **{key: data[key] for key in ("visible_plugins", "avatar", *NOTICE_DEFAULTS) if key in data})
 

@@ -58,10 +58,12 @@ class FailedRequestRoutingTests(unittest.IsolatedAsyncioTestCase):
                          'sent_source_texts': {'chat.bravo': ['Already sent']}},
         }
 
-    def queue_retry(self):
+    def queue_retry(self, packed=False):
         self.store.execute(
             "INSERT INTO runs (id,event_id,started,status,trace,error) VALUES (?,?,1,'failed',?,'Model failure')",
             ('old', self.first['id'], encode({'messages': self.messages, 'retry_checkpoint': self.checkpoint})))
+        if packed:
+            self.store.save_trace("old", {"messages": self.messages, "retry_checkpoint": self.checkpoint})
         self.runtime.failed_requests.queue(self.first['id'])
         return self.store.one('SELECT * FROM events WHERE id=?', (self.first['id'],))
 
@@ -69,7 +71,7 @@ class FailedRequestRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.checkpoint['metadata']['_remaining_tool_rounds'] = 0
         self.checkpoint['one_shot'] = [{'role': 'system', 'content': '只回复文字',
             '_injection': {'source': 'framework.tool_round_limit', 'lifetime': 'request'}}]
-        queued = self.queue_retry()
+        queued = self.queue_retry(packed=True)
         self.runtime.current_run = {'id': 'new'}
         inv = Invocation('new', 'main', metadata={'_prompt_header': 'Current prompt'})
         messages = self.runtime.failed_requests.restore(queued, inv)

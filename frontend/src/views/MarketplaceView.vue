@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { request as callApi } from '../client'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
 import { consoleState } from '../consoleState'
@@ -133,8 +134,7 @@ async function saveSettings(payload: Record<string, unknown>) {
 async function installPlugin(payload: { plugin: MarketplacePlugin; enable: boolean; useMirror: boolean }) {
   detailPlugin.value = null
   try {
-    await api('plugin-marketplace/install', {
-      method: 'POST',
+    await callApi('post', '/api/v1/plugin-marketplace/install', {
       body: {
         source_id: payload.plugin.source_id,
         package_id: payload.plugin.package_id,

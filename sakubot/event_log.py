@@ -2,6 +2,11 @@
 
 import json
 import math
+import sqlite3
+import zlib
+
+from .trace_storage import read_object
+from contextlib import closing
 
 
 RUN_FIELDS = "coalesce(r.id,'') AS run_id, coalesce(r.summary,'') AS summary"
@@ -48,24 +53,63 @@ def wake_cursor(before):
     raise ValueError('分页游标无效')
 
 
+def read_wakes(root, *args):
+    # A historical text search can still inspect many traces. Keep that work
+    # off the Agent event loop and do not share the writer across threads.
+    uri = (root / 'sakubot.sqlite3').resolve().as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute('BEGIN')
+        return _wake_page(db, *args)
+
+
 def list_wakes(store, before, limit, status, query):
+    return _wake_page(store.db, before, limit, status, query)
+
+
+def _wake_page(db, before, limit, status, query):
     at, sort_key = wake_cursor(before)
-    rows = store.rows(f"""SELECT * FROM (
-        SELECT e.id, e.uid, e.at, e.kind, e.source, e.actor, e.label, e.target, e.text, e.meta, e.status,
-          e.priority, e.expires, e.error, 'e:' || e.id AS sort_key, {RUN_FIELDS}
-        FROM events e {RUN_JOIN} WHERE e.kind='wake'
-        UNION ALL
-        SELECT 'agent:' || r.id AS id, 'agent:' || r.id AS uid, r.started AS at, 'wake' AS kind,
-          'agent-instance' AS source, '' AS actor,
-          coalesce(json_extract(r.trace,'$.agent_profile.name'), json_extract(r.trace,'$.agent_id'), 'Agent') AS label,
-          coalesce(json_extract(r.trace,'$.agent_id'),'') AS target,
-          coalesce(json_extract(r.trace,'$.wake_goal'),'') AS text, '{{}}' AS meta, r.status,
-          0 AS priority, 0 AS expires, r.error, 'r:' || r.id AS sort_key, r.id AS run_id,
-          coalesce(r.summary,'') AS summary
-        FROM runs r WHERE r.event_id IS NULL AND json_valid(r.trace)
-      ) WHERE (?='' OR status=?) AND (instr(text,?)>0 OR instr(label,?)>0 OR instr(target,?)>0)
-        AND (? IS NULL OR at<? OR (at=? AND sort_key<?))
-      ORDER BY at DESC, sort_key DESC LIMIT ?""", (status, status, query, query, query, at, at, at, sort_key, limit + 1))
+    rows = []
+    # Sort only lightweight keys. In particular never evaluate json_valid(trace)
+    # or read the post-trace summary column for every historical run before LIMIT.
+    while len(rows) <= limit:
+        keys = db.execute("""SELECT * FROM (
+            SELECT at, 'e:' || id AS k FROM events
+            WHERE kind='wake' AND (?='' OR status=?)
+              AND (?='' OR instr(text,?) OR instr(label,?) OR instr(target,?))
+            UNION ALL
+            SELECT started, 'r:' || id FROM runs WHERE event_id IS NULL AND (?='' OR status=?)
+          ) WHERE (? IS NULL OR at<? OR (at=? AND k<?))
+          ORDER BY at DESC, k DESC LIMIT ?""", (status, status, query, query, query, query,
+            status, status, at, at, at, sort_key, limit + 1)).fetchall()
+        if not keys:
+            break
+        events = [int(k[2:]) for _, k in keys if k.startswith('e:')]
+        runs = [k[2:] for _, k in keys if k.startswith('r:')]
+        batch = {}
+        if events:
+            ids = ','.join('?' for _ in events)
+            for row in db.execute(f"""SELECT e.id, e.uid, e.at, e.kind, e.source, e.actor, e.label,
+                    e.target, e.text, e.meta, e.status, e.priority, e.expires, e.error,
+                    'e:' || e.id AS sort_key, {RUN_FIELDS}
+                    FROM events e {RUN_JOIN} WHERE e.id IN ({ids})""", events):
+                batch[row['sort_key']] = dict(row)
+        if runs:
+            ids = ','.join('?' for _ in runs)
+            for row in db.execute(f"""SELECT 'agent:' || id AS id, 'agent:' || id AS uid,
+                    started AS at, 'wake' AS kind, 'agent-instance' AS source, '' AS actor,
+                    coalesce(json_extract(trace,'$.agent_profile.name'),json_extract(trace,'$.agent_id'),'Agent') AS label,
+                    coalesce(json_extract(trace,'$.agent_id'),'') AS target,
+                    coalesce(json_extract(trace,'$.wake_goal'),'') AS text, '{{}}' AS meta, status,
+                    0 AS priority, 0 AS expires, error, 'r:' || id AS sort_key, id AS run_id,
+                    coalesce(summary,'') AS summary
+                    FROM runs WHERE id IN ({ids}) AND json_valid(trace)""", runs):
+                if not query or any(query in str(row[field]) for field in ('text', 'label', 'target')):
+                    batch[row['sort_key']] = dict(row)
+        rows.extend(batch[key] for _, key in keys if key in batch)
+        if len(keys) <= limit:
+            break
+        at, sort_key = keys[-1]
     items = rows[:limit]
     next_before = json.dumps([items[-1]['at'], items[-1]['sort_key']], separators=(',', ':')) if len(rows) > limit else None
     for row in items:
@@ -76,6 +120,7 @@ def list_wakes(store, before, limit, status, query):
 def wake_detail(store, identifier, event_id=None):
     """Project one wake's recorded wire messages without returning the run trace."""
     run = store.one("""SELECT id,event_id,status,error,
+        CASE WHEN json_valid(trace) THEN json_extract(trace,'$._sakubot_trace_v1') END AS packed,
         CASE WHEN json_valid(trace) THEN json_type(trace,'$.api_requests') END AS requests_type,
         CASE WHEN json_valid(trace) THEN coalesce(json_array_length(trace,'$.api_requests'),0)
           ELSE 0 END AS request_count
@@ -86,6 +131,22 @@ def wake_detail(store, identifier, event_id=None):
         event_id = run['event_id']
     detail = {key: run[key] for key in ('id', 'status', 'error')}
     detail.update(step=None, request_state='unavailable', messages=[], injections=[])
+
+    if run['packed']:
+        row = store.one('SELECT detail FROM trace_wakes WHERE run_id=? AND event_id=?', (identifier, event_id))
+        if not row:
+            count = json.loads(run['packed'])['requests']
+            if count == 0 or (count is None and run['status'] in ('pending', 'running', 'waiting')):
+                detail['request_state'] = 'not_submitted'
+            return detail
+        detail.update(json.loads(zlib.decompress(row['detail'])))
+        if not any(item['source']['kind'] == 'wake' for item in detail['messages']):
+            detail['messages'], detail['injections'] = [], []
+            return detail
+        for item in detail['messages'] + detail['injections']:
+            item['message'] = json.loads(read_object(store.db, bytes.fromhex(item.pop('digest'))))
+        detail['request_state'] = 'recorded'
+        return detail
 
     request = store.one("""SELECT CAST(request.key AS INTEGER) AS position,
           json_extract(request.value,'$.step') AS step

@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { request as callApi } from '../../client'
 import { computed, ref } from 'vue'
-import { api } from '../../api'
 import { useConsole } from '../../stores/console'
 
 const store = useConsole()
@@ -22,7 +22,7 @@ async function compressContext() {
   busy.value = true
   error.value = ''
   try {
-    await api('chat/compress-context', { body: { confirmation: '压缩' } })
+    await callApi('post', '/api/v1/chat/compress-context', { body: { confirmation: '压缩' } })
     open.value = false
     await store.refreshStatus()
     store.toast('已开始压缩')

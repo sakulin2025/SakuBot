@@ -157,11 +157,11 @@ class Compression:
         return batches
 
     def persist(self, inv):
-        row=self.runtime.store.one('SELECT trace FROM runs WHERE id=?',(inv.run_id,))
+        row=self.runtime.store.run_record(inv.run_id)
         if row:
             trace=json.loads(row.get('trace') or '{}')
             trace['compressions']=inv.metadata.get('compressions',[])
-            self.runtime.store.execute('UPDATE runs SET trace=? WHERE id=?',(encode(trace),inv.run_id))
+            self.runtime.store.save_trace(inv.run_id, trace)
 
     async def summarize(self, messages, inv, settings, record, prompt, text, cap):
         chunk={'index':len(record['chunks'])+1,'started':time.time(),'status':'running','attempts':[]}

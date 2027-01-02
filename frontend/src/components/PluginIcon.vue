@@ -1,16 +1,17 @@
 <script lang="ts">
+import { apiPath } from '../apiPaths'
 import { sessionToken } from '../credentials'
 
 const DATA_ICON_RE = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/
 const API_ICON_RE =
-  /^\/api\/plugins\/[a-z][a-z0-9_]{0,40}(?:(?:@|%40)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)?\/icon\/[a-f0-9]{24}$/
+  /^\/api\/(?:v1\/)?plugins\/[a-z][a-z0-9_]{0,40}(?:(?:@|%40)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)?\/icon\/[a-f0-9]{24}$/
 
 const images = new Map<string, { users: number; url: Promise<{ src: string; svg: boolean }> }>()
 
 function acquire(path: string) {
   let entry = images.get(path)
   if (!entry) {
-    const url = fetch(path, {
+    const url = fetch(apiPath(path.replace(/^\/api\/(?:v1\/)?/, '')), {
       headers: { Authorization: 'Bearer ' + sessionToken() },
       redirect: 'error',
     })

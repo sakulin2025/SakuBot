@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { setSystemZone } from '../timezone'
 import { defineStore } from 'pinia'
+import { request as callApi } from '../client'
 import { api, ApiError } from '../api'
 import type {
   Configuration,
@@ -71,7 +72,7 @@ export const useConsole = defineStore('console', () => {
     const generation = epoch
     await single('status', async generation => {
       const previousSchedule = status.value?.arrangement_schedule
-      const data = await api<Status>('status')
+      const data = await callApi('get', '/api/v1/status')
       if (generation !== epoch) return
       const currentSchedule = status.value?.arrangement_schedule
       if (currentSchedule && currentSchedule !== previousSchedule
@@ -104,7 +105,7 @@ export const useConsole = defineStore('console', () => {
   }
   function refreshAgents() {
     return single('agents', async generation => {
-      const data = await api<AgentCatalog>('agents')
+      const data = await callApi('get', '/api/v1/agents')
       if (generation !== epoch) return
       agents.value = data.items
       const main = data.items.find(item => item.id === 'main')
@@ -127,7 +128,7 @@ export const useConsole = defineStore('console', () => {
   function refresh() {
     return single('refresh', async generation => {
       const [, settings, people] = await Promise.all([
-        refreshStatus(true), api<Configuration>('config'), api<Persona[]>('personas'),
+        refreshStatus(true), callApi('get', '/api/v1/config'), callApi('get', '/api/v1/personas'),
       ])
       if (generation !== epoch) return
       config.value = settings
@@ -137,7 +138,7 @@ export const useConsole = defineStore('console', () => {
   async function togglePlugin(id: string, enabled: boolean) {
     saving.value = true
     try {
-      await api('plugins/' + encodeURIComponent(id), { method: 'PATCH', body: { enabled } })
+      await callApi('patch', '/api/v1/plugins/{identifier}', { path: { identifier: id }, body: { enabled } })
       epoch++
       await refresh()
       toast(enabled ? '已启用' : '已停用')
@@ -248,7 +249,7 @@ export const useConsole = defineStore('console', () => {
   async function setMainEnabled(enabled: boolean) {
     saving.value = true
     try {
-      await api('agents/main/state', { method: 'PATCH', body: { enabled } })
+      await callApi('patch', '/api/v1/agents/main/state', { body: { enabled } })
       epoch++
       await refresh()
     } finally {

@@ -115,11 +115,11 @@ async def execute(runtime, messages, inv, tools, trigger):
             result = await runtime.compression.compact(messages, inv, tools, force=trigger == 'manual',
                                                        trigger=trigger, commit_check=guard)
             outcome = (result or {}).get('status')
-            row = runtime.store.one('SELECT trace FROM runs WHERE id=?', (inv.run_id,))
+            row = runtime.store.run_record(inv.run_id)
             trace = json.loads(row['trace'])
             trace['context_after'] = runtime.compression.tokens(messages, tools, inv.model_id)
             trace['maintenance_result'] = result
-            runtime.store.execute('UPDATE runs SET trace=? WHERE id=?', (encode(trace), inv.run_id))
+            runtime.store.save_trace(inv.run_id, trace)
     except BaseException as exc:
         status = 'interrupted' if isinstance(exc, asyncio.CancelledError) else 'failed'
         error = str(exc)[:500] if isinstance(exc, (RuntimeError, ValueError)) else type(exc).__name__

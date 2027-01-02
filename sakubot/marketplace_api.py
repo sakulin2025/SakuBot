@@ -1,5 +1,6 @@
 """Authenticated console API for the GitHub PR-based plugin marketplace."""
 from fastapi import Depends, HTTPException, Query, Request
+from .management.body import read_body
 
 
 def register_marketplace_api(app, authorize, runtime):
@@ -23,7 +24,7 @@ def register_marketplace_api(app, authorize, runtime):
             data = {}
         else:
             try:
-                data = await request.json()
+                data = await read_body(request)
             except Exception:
                 raise HTTPException(422, '请求格式无效') from None
             if not isinstance(data, dict):
@@ -38,7 +39,7 @@ def register_marketplace_api(app, authorize, runtime):
     @app.put('/api/plugin-marketplace/settings', dependencies=auth)
     async def update_marketplace_settings(request: Request):
         try:
-            data = await request.json()
+            data = await read_body(request)
         except Exception:
             raise HTTPException(422, '请求格式无效') from None
         return await runtime.marketplace.update_settings(data)
@@ -46,7 +47,7 @@ def register_marketplace_api(app, authorize, runtime):
     @app.post('/api/plugin-marketplace/install', dependencies=auth)
     async def install_marketplace_plugin(request: Request):
         try:
-            data = await request.json()
+            data = await read_body(request)
         except Exception:
             raise HTTPException(422, '请求格式无效') from None
         if not isinstance(data, dict):

@@ -1,5 +1,6 @@
 """Console-only administration and the separately authenticated service ingress."""
 from fastapi import Depends, Request
+from ..management.body import read_body
 from fastapi.responses import JSONResponse
 from .catalog import METHODS
 
@@ -18,11 +19,11 @@ def register(app, authorize, runtime):
 
     @app.post('/api/service-endpoints/actions', dependencies=auth)
     async def action(request: Request):
-        return runtime.apis.action(await request.json())
+        return runtime.apis.action(await read_body(request))
 
     @app.put('/api/service-endpoints/settings', dependencies=auth)
     async def settings(request: Request):
-        return runtime.apis.catalog.save_settings(await request.json())
+        return runtime.apis.catalog.save_settings(await read_body(request))
 
     @app.get('/api/service-endpoints/openapi.json', dependencies=auth)
     async def documentation():

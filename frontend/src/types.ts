@@ -1,38 +1,6 @@
-export interface Configuration {
-  timezone: string
-  enabled: boolean
-  providers: Provider[]
-  models: ModelEntry[]
-  main_model_id: string
-  lightweight_model_id: string
-  tts_model_id: string
-  main_persona_id: string
-  max_steps: number
-  unlimited_steps: boolean
-  wake_prompt_template: string
-  progress_reminder: { enabled: boolean; tool_threshold: number; seconds_threshold: number; mode: 'remind' | 'require'; prompt: string }
-  request_retry: { max_retries: number }
-  compression_enabled: boolean
-  compression_mode: 'llm_summary' | 'truncate'
-  compression_threshold: number
-  compression_idle_threshold: number
-  compression_idle_min_minutes: number
-  compression_idle_max_minutes: number
-  conversation: { mode: 'intelligent'; endpoint_enabled: boolean; targets: string[]; ignore_parenthesized_messages: boolean; ignore_similar_messages: boolean; similar_message_threshold: number; similar_message_window_seconds: number; wake_insertion: 'queue' | 'next_boundary' | 'same_source_boundary'; same_source_priority: boolean; untrusted_source_template: string; source_change_enabled: boolean; source_change_mode: 'context' | 'temporary'; source_change_template: string }
-  context_chars: number
-  plugins: string[]
-  agent_concurrency: number
-  main_fork_tools_enabled: boolean
-  agent_settings: Record<string, { persona_id: string; model_id: string }>
-  main_session: { type: string }
-}
-export interface Provider {
-  id: string
-  name: string
-  api_base: string
-  api_key_configured: boolean
-  enabled: boolean
-}
+import type { components } from './api-schema'
+export type Configuration = components['schemas']['Configuration']
+export type Provider = components['schemas']['PublicProvider']
 export interface Capabilities {
   text: boolean
   image: boolean
@@ -99,24 +67,7 @@ export interface ArrangementFrequency {
   interval_minutes: number
   jitter_minutes: number
 }
-export interface Status {
-  agent_states?: Record<string, { busy: boolean; resetting: boolean }>
-  plugin_states?: Record<string, Pick<PluginInfo, 'available' | 'state' | 'reason'>>
-  agents_revision: string
-  registry_revision: string
-  plugin_updates_revision?: number
-  version: string
-  enabled: boolean
-  arrangement_schedule: (ArrangementFrequency & { version: number }) | null
-  configured: boolean
-  main_session: string
-  main_context_usage: null | { percent: number; estimated: boolean }
-  error: string
-  running: null | { id: string; event_id: number; started: number; kind?: string }
-  queue: { status: string; count: number }[]
-  plugins: { name: string }[]
-  tools: ToolInfo[]
-}
+export type Status = components['schemas']['Status']
 export interface Setup {
   steps: {
     key: string
@@ -462,18 +413,7 @@ export interface PluginRegistry {
   pages: PluginPage[]
   plugins: PluginInfo[]
 }
-export interface Persona {
-  retry_notice: string
-  failure_notice: string
-  compression_notice: string
-  id: string
-  name: string
-  prompt: string
-  avatar: string
-  visible_plugins: string[] | null
-  created: number
-  updated: number
-}
+export type Persona = components['schemas']['Persona']
 export interface LogRecord {
   id: number
   at: number
@@ -499,39 +439,8 @@ export interface ToolCall {
   error: string
 }
 
-export interface AgentInfo {
-  id: string
-  local_id: string
-  plugin_id: string
-  name: string
-  description: string
-  persona_id: string
-  model_id: string
-  persona_mode: 'default' | 'library' | 'managed' | 'fork'
-  plugin_persona_id: string
-  plugin_model_id: string
-  effective_persona_id: string
-  effective_model_id: string
-  persona_source: string
-  model_source: string
-  persona_name: string
-  model_name: string
-  busy: boolean
-  resetting: boolean
-  ready: boolean
-  enabled: boolean
-  source?: string
-  ephemeral?: boolean
-  visible?: boolean
-}
-export interface AgentCatalog {
-  revision: string
-  defaults: {
-    persona_id: string
-    model_id: string
-  }
-  items: AgentInfo[]
-}
+export type AgentInfo = components['schemas']['AgentInfo']
+export type AgentCatalog = components['schemas']['Agents']
 
 export interface RequestMessageOrigin {
   role: string

@@ -1,10 +1,10 @@
 <script setup lang="ts">
+import { request as callApi } from '../client'
 import ManagedStamp from '../components/ManagedStamp.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { api } from '../api'
 import { useConsole } from '../stores/console'
 import UiModal from '../components/UiModal.vue'
-type Voice = {id:string;name:string;model_id:string;voice_id:string;managed_by:string;is_main:boolean;available:boolean;reason:string}
+type Voice = import('../api-schema').components['schemas']['VoiceInfo']
 const store=useConsole()
 const rows=ref<Voice[]>([]), mainId=ref(''), error=ref(''), busy=ref(false), editing=ref(false)
 const editId=ref(''), removing=ref<Voice|null>(null)
@@ -13,7 +13,7 @@ const models=computed(()=>store.config?.models.filter(m=>m.capabilities.tts) || 
 const modelName=(id:string)=>models.value.find(m=>m.id===id)?.name || id
 const missingMain=computed(()=>!!mainId.value && !rows.value.some(v=>v.id===mainId.value))
 async function load() {
-  const result=await api<{items:Voice[];main_voice_id:string}>('speech/voices')
+  const result=await callApi('get', '/api/v1/speech/voices')
   rows.value=result.items; mainId.value=result.main_voice_id
 }
 function open(row?:Voice) {
@@ -27,15 +27,19 @@ async function mutate(operation:()=>Promise<unknown>) {
   try { await operation(); await load() } catch(e) { error.value=String(e) } finally { busy.value=false }
 }
 async function save() {
-  await mutate(async()=>{await api('speech/voices'+(editId.value?'/'+editId.value:''),{method:editId.value?'PUT':'POST',body:{...form}});editing.value=false})
+  await mutate(async () => {
+    if (editId.value) await callApi('put', '/api/v1/speech/voices/{identifier}', { path: { identifier: editId.value }, body: form })
+    else await callApi('post', '/api/v1/speech/voices', { body: form })
+    editing.value = false
+  })
 }
 async function selectMain(row:Voice) {
-  await mutate(()=>api('speech/main-voice',{method:'PUT',body:{voice_id:row.id}}))
+  await mutate(()=>callApi('put', '/api/v1/speech/main-voice',{body:{voice_id:row.id}}))
 }
 async function remove() {
   if(!removing.value) return
   const id=removing.value.id
-  await mutate(async()=>{await api('speech/voices/'+id,{method:'DELETE'});removing.value=null})
+  await mutate(async()=>{await callApi('delete', '/api/v1/speech/voices/{identifier}', {path:{identifier:id}});removing.value=null})
 }
 onMounted(()=>load().catch(e=>{error.value=String(e)}))
 </script>

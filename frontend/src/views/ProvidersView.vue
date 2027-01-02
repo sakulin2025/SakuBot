@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../api'
+import { request as callApi } from '../client'
 import { useConsole } from '../stores/console'
 import type { Provider } from '../types'
 import UiIcon from '../components/UiIcon.vue'
@@ -41,7 +41,7 @@ async function save(fetchModels = false) {
   if (!providerForm.value?.reportValidity()) return
   saving.value = true
   try {
-    const response = await api<{ id: string }>('providers', {
+    const response = await callApi('post', '/api/v1/providers', {
       body: { ...draft, ...(selected.value ? { id: selected.value.id } : {}) },
     })
     await store.refresh()
@@ -57,7 +57,7 @@ async function save(fetchModels = false) {
 async function toggle(provider: Provider) {
   saving.value = true
   try {
-    await api('providers', {
+    await callApi('post', '/api/v1/providers', {
       body: { id: provider.id, name: provider.name, api_base: provider.api_base, enabled: !provider.enabled },
     })
     await store.refresh()
@@ -71,7 +71,7 @@ async function remove() {
   if (!deleting.value) return
   saving.value = true
   try {
-    await api('providers/' + deleting.value.id, { method: 'DELETE' })
+    await callApi('delete', '/api/v1/providers/{identifier}', { path: { identifier: deleting.value.id } })
     await store.refresh()
     deleting.value = null
     store.toast('已删除')

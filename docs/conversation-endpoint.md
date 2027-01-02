@@ -1,13 +1,15 @@
 # 对外会话端点开发指南
 
+新客户端可先通过 [管理 API](management-api.md) 探测版本。以下示例使用 v1，原有未带版本的会话路径仍可用。服务返回的文件地址和上传 Location 应原样使用。
+
 使用对外会话端点，让你在任何地方、任何应用中访问你的 SakuBot，与你的 Agent 对话。
 
-开发应用时，先让用户输入 **SakuBot 地址**、**访问密钥**和**用户名**（可选）。应用通过 `GET /api/conversation-sources` 验证地址和密钥，并确认实例已开启会话端点。验证通过后，就可以用以下两种方式与实例沟通。
+开发应用时，先让用户输入 **SakuBot 地址**、**访问密钥**和**用户名**（可选）。应用通过 `GET /api/v1/conversation-sources` 验证地址和密钥，并确认实例已开启会话端点。验证通过后，就可以用以下两种方式与实例沟通。
 
 | 用户想做什么 | 推荐方式 | 接口 |
 | --- | --- | --- |
-| 在快捷指令、搜索框或编辑器里问一个问题，收完回复就退出 | 单次询问 · HTTP + SSE | `POST /api/conversation/ask` |
-| 在桌面助手、聊天窗口里连续对话，接收 Agent 主动发来的消息 | 持续连接 · WebSocket | `/api/conversation/ws` |
+| 在快捷指令、搜索框或编辑器里问一个问题，收完回复就退出 | 单次询问 · HTTP + SSE | `POST /api/v1/conversation/ask` |
+| 在桌面助手、聊天窗口里连续对话，接收 Agent 主动发来的消息 | 持续连接 · WebSocket | `/api/v1/conversation/ws` |
 
 两种方式共用同一个主 Agent 和主会话历史，网页也会保留对话。单次询问有独立的回复通道，**不会创建独立上下文**。如果多人使用同一实例，请在接入前告知用户这一点。
 
@@ -28,7 +30,7 @@
 以下示例假定 `BASE` 是用户填写的基础地址，`TOKEN` 是原始管理令牌。验证只读取会话源列表，不会发消息、唤醒 Agent 或接管已有连接。
 
 ```sh
-curl -i "$BASE/api/conversation-sources" \
+curl -i "$BASE/api/v1/conversation-sources" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -68,7 +70,7 @@ curl -i "$BASE/api/conversation-sources" \
 适合「选中一段文字，请 Agent 帮我总结」这样的操作。每次点击发送一个 POST 请求，保持响应流打开，按到达顺序显示消息。
 
 ```sh
-curl -N "$BASE/api/conversation/ask" \
+curl -N "$BASE/api/v1/conversation/ask" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Accept: text/event-stream' \
@@ -101,7 +103,7 @@ data: {"type":"run.finished","seq":5,"run_id":"r1","request_id":"q1","request_id
 
 ### 持续连接
 
-适合常驻聊天窗口。将基础地址的 `https` 换为 `wss`，或将 `http` 换为 `ws`，保留主机、端口和路径前缀，再追加 `/api/conversation/ws`。握手时携带相同的 Authorization 请求头。
+适合常驻聊天窗口。将基础地址的 `https` 换为 `wss`，或将 `http` 换为 `ws`，保留主机、端口和路径前缀，再追加 `/api/v1/conversation/ws`。握手时携带相同的 Authorization 请求头。
 
 **等到收到 `connected` 再开放输入框。** WebSocket 握手成功后，客户端可能仍在等待另一台设备完成工作。正式接入会自动选择会话端点作为当前回复来源，因此只在用户选择持续连接时建立它。
 
@@ -119,7 +121,7 @@ async def main():
     base = os.environ["BASE"].rstrip("/")
     url = base.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
     headers = {"Authorization": "Bearer " + os.environ["TOKEN"]}
-    async with websockets.connect(url + "/api/conversation/ws", additional_headers=headers) as ws:
+    async with websockets.connect(url + "/api/v1/conversation/ws", additional_headers=headers) as ws:
         async for frame in ws:
             event = json.loads(frame)
             kind = event["type"]
@@ -209,10 +211,10 @@ asyncio.run(main())
 ### 直接上传
 
 ```sh
-curl -H "Authorization: Bearer $TOKEN" -F 'file=@报告.pdf' "$BASE/api/conversation/uploads"
+curl -H "Authorization: Bearer $TOKEN" -F 'file=@报告.pdf' "$BASE/api/v1/conversation/uploads"
 ```
 
-也可以用 `POST /api/conversation/uploads?filename=report.pdf` 直接发送二进制请求体，文件名用 UTF-8 URL 编码。文件名不能包含路径。成功返回 HTTP 201，例如：
+也可以用 `POST /api/v1/conversation/uploads?filename=report.pdf` 直接发送二进制请求体，文件名用 UTF-8 URL 编码。文件名不能包含路径。成功返回 HTTP 201，例如：
 
 ```json
 {"path":"uploads/85ecf031d21e4aef98db3df34d115189/报告.pdf","size":12345}
@@ -258,4 +260,4 @@ curl -H "Authorization: Bearer $TOKEN" -F 'file=@报告.pdf' "$BASE/api/conversa
 
 `content.type` 为 `text` 时读取 `text`。图片、音频、视频和文件分别使用 `image`、`audio`、`video`、`file`，读取 `url`，可选用 `name` 和 `mime` 展示。
 
-只对实例返回的 `/api/conversation/files/` 相对路径，在可信实例基础地址下携带管理令牌下载。引用有效期为一小时，重启或停用后失效。外部 HTTP(S) 媒体地址直接访问，不携带管理令牌，也不要在跨站重定向时转发令牌。
+只对实例返回的 `/api/v1/conversation/files/` 相对路径，在可信实例基础地址下携带管理令牌下载。引用有效期为一小时，重启或停用后失效。外部 HTTP(S) 媒体地址直接访问，不携带管理令牌，也不要在跨站重定向时转发令牌。

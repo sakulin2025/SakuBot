@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { request as callApi } from '../client'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { api } from '../api'
 import { useConsole } from '../stores/console'
 import AgentSettingsRow from '../components/AgentSettingsRow.vue'
 import UiIcon from '../components/UiIcon.vue'
@@ -34,7 +34,7 @@ async function saveDefault(field: 'persona_id' | 'model_id', event: Event) {
   busy.value = true
   error.value = ''
   try {
-    await api('agent-defaults', { method: 'PATCH', body: { [field]: input.value } })
+    await callApi('patch', '/api/v1/agent-defaults', { body: { [field]: input.value } })
     await store.refresh()
   } catch {
     input.value = store.agentDefaults[field]

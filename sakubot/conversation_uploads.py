@@ -160,3 +160,4 @@ def register_uploads(app, runtime, authorize):
         return Response(status_code=204, headers=status(key)[1])
 
     app.include_router(router)
+    return router

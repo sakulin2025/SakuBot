@@ -1,3 +1,4 @@
+import { socketUrl } from '../apiPaths'
 import { sessionToken } from '../credentials'
 import type { LivePacket, SocketState } from './types'
 
@@ -44,8 +45,7 @@ export function createChatTransport(handlers: ChatTransportHandlers): ChatTransp
       return
     }
     handlers.onState('connecting')
-    const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/chat/live'
-    const current = new WebSocket(url)
+    const current = new WebSocket(socketUrl('chat/live'))
     socket = current
     current.onopen = () => {
       if (socket !== current) return

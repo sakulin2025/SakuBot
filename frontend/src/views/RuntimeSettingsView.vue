@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { api, ApiError, formatDate } from '../api'
+import { request as callApi } from '../client'
+import { apiPath, socketUrl } from '../apiPaths'
+import { ApiError, formatDate } from '../api'
 import { useConsole } from '../stores/console'
 import AdminTokenAction from './settings/AdminTokenAction.vue'
 import WakePromptEditor from '../components/WakePromptEditor.vue'
@@ -36,7 +38,7 @@ const zoneNames = ref<string[]>([])
 watch(activeGroup, async (group) => {
   if (group !== 'security' || zoneNames.value.length) return
   try {
-    zoneNames.value = await api<string[]>('timezones')
+    zoneNames.value = await callApi('get', '/api/v1/timezones')
   } catch {
     store.toast('时区列表加载失败')
   }
@@ -68,28 +70,15 @@ const capabilityNames: Record<string, string> = {
   tool: '工具调用',
   lifecycle: '生命周期',
 }
-interface ConversationSource {
-  id: string
-  name: string
-  plugin_id: string
-  connection_state?: string
-  available: boolean
-  trusted: boolean
-  tool_events: boolean
-  fallback: boolean
-  builtin?: boolean
-  reason: string
-  capabilities: string[]
-  last_used_at: number | null
-}
+type ConversationSource = import('../api-schema').components['schemas']['Source']
 const sources = ref<ConversationSource[]>([])
 const trustBusy = ref<Record<string, boolean>>({})
 async function setTrust(sourceId: string, trusted: boolean) {
   if (trustBusy.value[sourceId]) return
   trustBusy.value[sourceId] = true
   try {
-    const result = await api<{ items: ConversationSource[]; current: string }>('conversation-sources/trust', {
-      method: 'PUT', body: { source_id: sourceId, trusted },
+    const result = await callApi('put', '/api/v1/conversation-sources/trust', {
+      body: { source_id: sourceId, trusted },
     })
     sources.value = result.items
     currentSource.value = result.current
@@ -101,8 +90,8 @@ async function setToolEvents(sourceId: string, toolEvents: boolean) {
   if (toolEventsBusy.value[sourceId]) return
   toolEventsBusy.value[sourceId] = true
   try {
-    const result = await api<{ items: ConversationSource[]; current: string }>('conversation-sources/tool-events', {
-      method: 'PUT', body: { source_id: sourceId, tool_events: toolEvents },
+    const result = await callApi('put', '/api/v1/conversation-sources/tool-events', {
+      body: { source_id: sourceId, tool_events: toolEvents },
     })
     sources.value = result.items
     currentSource.value = result.current
@@ -114,8 +103,8 @@ async function setFallback(sourceId: string, fallback: boolean) {
   if (fallbackBusy.value[sourceId]) return
   fallbackBusy.value[sourceId] = true
   try {
-    const result = await api<{ items: ConversationSource[]; current: string }>('conversation-sources/fallback', {
-      method: 'PUT', body: { source_id: sourceId, fallback },
+    const result = await callApi('put', '/api/v1/conversation-sources/fallback', {
+      body: { source_id: sourceId, fallback },
     })
     sources.value = result.items
     currentSource.value = result.current
@@ -123,9 +112,9 @@ async function setFallback(sourceId: string, fallback: boolean) {
   finally { fallbackBusy.value[sourceId] = false }
 }
 const endpointUrls = [
-  { label: '持续对话端点', url: location.origin.replace(/^http/, 'ws') + '/api/conversation/ws' },
-  { label: '文件资源上传端点', url: location.origin + '/api/conversation/uploads' },
-  { label: '单轮对话端点', url: location.origin + '/api/conversation/ask' },
+  { label: '持续对话端点', url: socketUrl('conversation/ws') },
+  { label: '文件资源上传端点', url: location.origin + apiPath('conversation/uploads') },
+  { label: '单轮对话端点', url: location.origin + apiPath('conversation/ask') },
 ]
 async function copyEndpoint(url: string) {
   try { await navigator.clipboard.writeText(url); store.toast('已复制') }
@@ -150,7 +139,7 @@ const routing = reactive<{ mode: 'intelligent'; endpoint_enabled: boolean; targe
 let sourceTimer: ReturnType<typeof setInterval> | undefined
 async function loadSources() {
   try {
-    const data = await api<{ items: ConversationSource[]; current: string }>('conversation-sources')
+    const data = await callApi('get', '/api/v1/conversation-sources')
     sources.value = data.items
     currentSource.value = data.current
   } catch {
@@ -190,7 +179,7 @@ async function clearContext() {
   clearBusy.value = true
   clearError.value = ''
   try {
-    await api('chat/clear-context', { body: { confirmation: clearConfirmation.value } })
+    await callApi('post', '/api/v1/chat/clear-context', { body: { confirmation: clearConfirmation.value } })
     clearDialog.value = false
     store.toast('主对话上下文已清除')
   } catch (exc) {
@@ -255,8 +244,8 @@ watch(() => store.config, (config) => {
   saved.value = settingsDraft()
 }, { immediate: true })
 register(changedSettings, async (changes) => {
-  const result = await api<{ config: Configuration }>('config', {
-    method: 'PATCH', body: { section: 'settings', values: changes },
+  const result = await callApi('patch', '/api/v1/config', {
+    body: { section: 'settings', values: changes },
   })
   saved.value = { ...saved.value!, ...changes }
   store.config = result.config

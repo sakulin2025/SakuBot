@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import { request as callApi } from '../client'
 import { computed, ref } from 'vue'
 import UiBadge from './UiBadge.vue'
 import UiModal from './UiModal.vue'
-import { api } from '../api'
-import { sessionToken, unauthorized } from '../credentials'
+import { api, transfer } from '../api'
 import { useConsole } from '../stores/console'
 import type { PluginInfo } from '../types'
 const props = defineProps<{ plugin: PluginInfo }>()
@@ -47,7 +47,7 @@ async function reload() {
   busy.value = true
   pending.value = 'reload'
   try {
-    await api('plugins/' + encodeURIComponent(props.plugin.name) + '/reload', { method: 'POST' })
+    await callApi('post', '/api/v1/plugins/{identifier}/reload', { path: { identifier: props.plugin.name } })
     await store.refresh()
     store.toast('已重载')
   } catch (error) {
@@ -83,18 +83,6 @@ async function updateMarket() {
 function openExport() {
   exportData.value = false
   exportOpen.value = true
-}
-async function transfer(path: string, init: RequestInit = {}) {
-  const headers = new Headers(init.headers)
-  const token = sessionToken()
-  headers.set('Authorization', 'Bearer ' + token)
-  const response = await fetch('/api/' + path, { ...init, headers })
-  if (response.status === 401) unauthorized(token)
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({ detail: '操作失败' }))
-    throw new Error(typeof body.detail === 'string' ? body.detail : '操作失败')
-  }
-  return response
 }
 async function exportPlugin() {
   if (exporting.value) return

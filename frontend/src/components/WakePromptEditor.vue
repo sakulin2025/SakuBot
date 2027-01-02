@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { request as callApi } from '../client'
 import { onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 const props = defineProps<{ modelValue: string; kind?: 'environment' | 'source_change' | 'source_risk'; title?: string }>()
@@ -28,7 +29,7 @@ async function renderPreview() {
   busy.value = true
   error.value = ''
   try {
-    const result = await api<{ text: string }>('wake-prompt/preview', { body: { template: props.modelValue, kind: props.kind || 'environment' } })
+    const result = await callApi('post', '/api/v1/wake-prompt/preview', { body: { template: props.modelValue, kind: props.kind || 'environment' } })
     preview.value = result.text
   } catch (exc) { error.value = exc instanceof Error ? exc.message : '预览失败' }
   finally { busy.value = false }

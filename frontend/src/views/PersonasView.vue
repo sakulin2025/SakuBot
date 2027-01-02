@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, reactive } from 'vue'
 import { useRoute } from 'vue-router'
+import { request as callApi } from '../client'
 import { api, formatDate, parseJson } from '../api'
 import { useConsole } from '../stores/console'
 import PersonaAvatar from '../components/PersonaAvatar.vue'
@@ -131,7 +132,7 @@ async function save() {
   busy.value = true
   try {
     const { avatar, ...body } = form
-    await api('personas', { body: avatar.startsWith('/api/') ? body : { ...body, avatar } })
+    await callApi('post', '/api/v1/personas', { body: avatar.startsWith('/api/') ? body : { ...body, avatar } })
     await store.refresh()
     editing.value = false
     store.toast('已保存')
@@ -145,7 +146,7 @@ async function remove() {
   if (!deleting.value) return
   busy.value = true
   try {
-    await api('personas/' + encodeURIComponent(deleting.value.id), { method: 'DELETE' })
+    await callApi('delete', '/api/v1/personas/{identifier}', { path: { identifier: deleting.value.id } })
     await store.refresh()
     deleting.value = null
     store.toast('已删除')

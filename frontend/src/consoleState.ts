@@ -1,3 +1,4 @@
+import { socketUrl } from './apiPaths'
 import { shallowReactive, ref, onMounted, onUnmounted } from 'vue'
 import { sessionToken, unauthorized } from './credentials'
 
@@ -25,9 +26,7 @@ export function useConsoleConnection() {
     stop(token !== previousToken)
     previousToken = token
     if (!token) return
-    const url = new URL('/api/state/live', location.href)
-    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const ws = socket = new WebSocket(url)
+    const ws = socket = new WebSocket(socketUrl('state/live'))
     ws.onopen = () => { if (ws === socket) ws.send(JSON.stringify({ token })) }
     ws.onmessage = event => {
       if (ws !== socket) return

@@ -11,3 +11,4 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 **/web/dist/
+/scripts/api-client/node_modules/

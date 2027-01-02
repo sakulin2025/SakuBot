@@ -4,6 +4,7 @@ import secrets
 from urllib.parse import urlsplit
 
 from fastapi import Depends, Query, Request, WebSocket, WebSocketDisconnect
+from .management.body import read_body
 
 
 def tool_arguments(raw):
@@ -180,7 +181,7 @@ def register_chat_api(app, authorize, runtime, config):
 
     @app.put('/api/conversation-sources/trust', dependencies=[Depends(authorize)])
     async def set_source_trust(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         if not isinstance(data, dict) or set(data) != {'source_id', 'trusted'}:
             raise ValueError('信任设置无效')
         async with runtime.control.lock:
@@ -189,7 +190,7 @@ def register_chat_api(app, authorize, runtime, config):
 
     @app.put('/api/conversation-sources/tool-events', dependencies=[Depends(authorize)])
     async def set_source_tool_events(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         if not isinstance(data, dict) or set(data) != {'source_id', 'tool_events'}:
             raise ValueError('工具调用同步设置无效')
         async with runtime.control.lock:
@@ -198,7 +199,7 @@ def register_chat_api(app, authorize, runtime, config):
 
     @app.put('/api/conversation-sources/fallback', dependencies=[Depends(authorize)])
     async def set_source_fallback(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         if not isinstance(data, dict) or set(data) != {'source_id', 'fallback'}:
             raise ValueError('降级目标设置无效')
         async with runtime.control.lock:
@@ -207,7 +208,7 @@ def register_chat_api(app, authorize, runtime, config):
 
     @app.put('/api/conversation-sources/current', dependencies=[Depends(authorize)])
     async def select_source(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         runtime.conversation.select(data.get('id', ''))
         return runtime.conversation.catalog()
 
@@ -217,12 +218,12 @@ def register_chat_api(app, authorize, runtime, config):
 
     @app.post('/api/chat', dependencies=[Depends(authorize)])
     async def send(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         return await runtime.chat.send(data.get('text'), data.get('client_id'))
 
     @app.post('/api/chat/stop', dependencies=[Depends(authorize)])
     async def stop(request: Request):
-        data = await request.json()
+        data = await read_body(request)
         return await runtime.stop_main_run(data.get('run_id'))
 
     @app.websocket('/api/chat/live')

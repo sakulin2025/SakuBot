@@ -22,7 +22,8 @@ class FailedRequests:
         return self.queue()
 
     def latest(self):
-        return self.runtime.store.one("SELECT * FROM runs WHERE coalesce(json_extract(trace,'$.agent_id'),'main')='main' AND event_id>0 ORDER BY started DESC LIMIT 1")
+        row = self.runtime.store.one("SELECT id FROM runs WHERE coalesce(json_extract(trace,'$.agent_id'),'main')='main' AND event_id>0 ORDER BY started DESC LIMIT 1")
+        return self.runtime.store.run_record(row["id"]) if row else None
 
     def queue(self,event_id=None):
         runtime=self.runtime
@@ -89,7 +90,7 @@ class FailedRequests:
     def restore(self,event,inv):
         previous=json.loads(event['meta']).get('retry_from_run')
         if not previous:return None
-        row=self.runtime.store.one('SELECT trace FROM runs WHERE id=?',(previous,))
+        row=self.runtime.store.run_record(previous)
         if not row:raise ValueError('原失败请求记录已不存在')
         trace=json.loads(row['trace'])
         messages=copy.deepcopy(trace.get('messages',[]))

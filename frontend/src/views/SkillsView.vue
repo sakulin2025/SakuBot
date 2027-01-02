@@ -1,44 +1,25 @@
 <script setup lang="ts">
+import { request as callApi } from '../client'
 import { ref, computed, onMounted, watch } from 'vue'
-import { api } from '../api'
 import { useConsole } from '../stores/console'
 import UiIcon from '../components/UiIcon.vue'
 import UiModal from '../components/UiModal.vue'
 import UiEmpty from '../components/UiEmpty.vue'
-interface Skill {
-  id: string
-  name: string
-  description: string
-  source: string
-  plugin_id: string
-  version: string
-}
-interface SkillDetail extends Skill {
-  content: string
-  body: string
-  files: string[]
-  functions: Record<string, unknown>
-}
-interface SkillFile {
-  content: string
-  binary: boolean
-  has_more: boolean
-  offset: number
-  next_offset: number
-  total_lines: number
-}
+type Skill = import('../api-schema').components['schemas']['SkillSummary']
+type SkillDetail = import('../api-schema').components['schemas']['SkillDetail']
+type SkillFile = import('../api-schema').components['schemas']['SkillFile']
 const store = useConsole()
 const searchSettings = ref<{ model_id: string; ready: boolean; models: { id: string; name: string }[] }>({ model_id: '', ready: false, models: [] })
 const searchModel = ref('')
 const saving = ref(false)
 async function loadSearchSettings() {
-  searchSettings.value = await api('skills/settings')
+  searchSettings.value = await callApi('get', '/api/v1/skills/settings')
   searchModel.value = searchSettings.value.model_id
 }
 async function saveSearchSettings() {
   saving.value = true
   try {
-    searchSettings.value = await api('skills/settings', { method: 'PATCH', body: { model_id: searchModel.value } })
+    searchSettings.value = await callApi('patch', '/api/v1/skills/settings', { body: { model_id: searchModel.value } })
     store.toast('已保存')
   } catch {
     store.toast('保存失败', true)
@@ -65,7 +46,7 @@ const filtered = computed(() =>
 async function load() {
   loading.value = true
   try {
-    const data = await api<{ items: Skill[]; errors: { id: string; error: string; retryable?: boolean }[] }>('skills')
+    const data = await callApi('get', '/api/v1/skills')
     rows.value = data.items
     invalid.value = data.errors
   } catch {
@@ -78,7 +59,7 @@ async function inspect(row: Skill) {
   busy.value = true
   error.value = ''
   try {
-    detail.value = await api<SkillDetail>('skills/' + encodeURIComponent(row.id))
+    detail.value = await callApi('get', '/api/v1/skills/{identifier}', { path: { identifier: row.id } })
     tab.value = 'body'
     file.value = ''
     page.value = null
@@ -94,12 +75,9 @@ async function readFile(path: string, offset = 0) {
   busy.value = true
   error.value = ''
   try {
-    const result = await api<SkillFile>(
-      'skills/' +
-        encodeURIComponent(detail.value.id) +
-        '/file?' +
-        new URLSearchParams({ path, offset: String(offset) }),
-    )
+    const result = await callApi('get', '/api/v1/skills/{identifier}/file', {
+      path: { identifier: detail.value.id }, query: { path, offset },
+    })
     file.value = path
     page.value = result
   } catch {
@@ -117,7 +95,7 @@ function clearFile() {
   page.value = null
 }
 function next() {
-  if (page.value?.has_more) {
+  if (page.value?.has_more && page.value.offset != null) {
     history.value.push(page.value.offset)
     void readFile(file.value, page.value.next_offset)
   }

@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from .management.body import read_body
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -14,8 +15,9 @@ from pydantic import ValidationError
 from . import __version__
 from .data_version import guard_worker
 from .auth import require_admin
+from .management import router as management
 from .config import Config, Settings
-from .event_log import list_events, list_wakes, wake_detail
+from .event_log import list_events, read_wakes, wake_detail
 from .model_api import register_model_api
 from .speech_api import register_speech_api
 from .console_api import register_console_api
@@ -50,15 +52,22 @@ async def lifespan(app):
 app = FastAPI(title="SakuBot", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
-async def authorize(authorization: str = Header(default="")):
+async def authorize(authorization: str = Header(default="", include_in_schema=False)):
     require_admin(authorization, config.token)
 
 
 @app.middleware("http")
 async def headers(request, call_next):
+    if management.is_v1(request):
+        request.state.request_id = uuid.uuid4().hex
     if os.getenv('SAKUBOT_TRIAL') and request.url.path != '/api/update-health':
+        if management.is_v1(request):
+            return management.failure(request, 503, '正在验证新版本')
         return JSONResponse(status_code=503, content={'detail': '正在验证新版本'})
     response = await call_next(request)
+    if management.is_v1(request):
+        response.headers['X-Request-ID'] = request.state.request_id
+        response.headers['X-API-Version'] = '1'
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     if "Content-Security-Policy" not in response.headers:
@@ -73,11 +82,17 @@ async def headers(request, call_next):
 
 @app.exception_handler(ValueError)
 async def value_error(request, exc):
+    if management.is_v1(request):
+        if isinstance(exc, ValidationError):
+            return management.failure(request, 422, '请求参数无效')
+        return management.failure(request, 400, str(exc)[:500])
     return JSONResponse(status_code=400, content={"detail": str(exc)[:500]})
 
 
 @app.exception_handler(RuntimeError)
 async def runtime_error(request, exc):
+    if management.is_v1(request):
+        return management.failure(request, 409, str(exc)[:500])
     return JSONResponse(status_code=409, content={"detail": str(exc)[:500]})
 
 
@@ -126,7 +141,7 @@ async def status():
 
 @app.post('/api/chat/compress-context', dependencies=[Depends(authorize)])
 async def compress_main_context(request: Request):
-    data = await request.json()
+    data = await read_body(request)
     if not isinstance(data, dict) or data.get('confirmation') != '压缩':
         raise ValueError('请确认压缩主对话上下文')
     from .manual_compression import begin
@@ -136,7 +151,7 @@ async def compress_main_context(request: Request):
 
 @app.post('/api/chat/clear-context', dependencies=[Depends(authorize)])
 async def clear_main_context(request: Request):
-    data = await request.json()
+    data = await read_body(request)
     if not isinstance(data, dict) or data.get('confirmation') != '清除':
         raise ValueError('请输入清除以确认操作')
     async with config_lock:
@@ -148,7 +163,7 @@ async def clear_main_context(request: Request):
 
 @app.post('/api/chat/retry', dependencies=[Depends(authorize)])
 async def retry_main_wake(request: Request):
-    data = await request.json()
+    data = await read_body(request)
     if not isinstance(data, dict) or type(data.get('event_id')) is not int:
         raise ValueError('唤醒消息 ID 无效')
     async with config_lock:
@@ -157,7 +172,7 @@ async def retry_main_wake(request: Request):
 
 @app.post('/api/chat/rollback', dependencies=[Depends(authorize)])
 async def rollback_main_context(request: Request):
-    data = await request.json()
+    data = await read_body(request)
     if not isinstance(data, dict) or data.get('confirmation') != '回退':
         raise ValueError('请确认回退主对话')
     if type(data.get('event_id')) is not int or type(data.get('revision')) is not int:
@@ -174,7 +189,7 @@ async def get_config():
 
 @app.patch("/api/admin-token", dependencies=[Depends(authorize)])
 async def change_admin_token(request: Request):
-    data = await request.json()
+    data = await read_body(request)
     token = data.get("token") if isinstance(data, dict) else None
     if not isinstance(token, str) or not 1 <= len(token) <= 256 or any(ord(char) < 33 or ord(char) > 126 for char in token):
         raise ValueError("令牌格式不正确")
@@ -187,7 +202,7 @@ async def change_admin_token(request: Request):
 
 @app.put("/api/config", dependencies=[Depends(authorize)])
 async def put_config(request: Request):
-    draft = await request.json()
+    draft = await read_body(request)
     return await apply_config(draft)
 
 
@@ -197,7 +212,7 @@ async def apply_config(draft):
 
 @app.patch("/api/config", dependencies=[Depends(authorize)])
 async def patch_config(request: Request):
-    data = await request.json()
+    data = await read_body(request)
     fields = {
         "model": {"main_model_id", "lightweight_model_id", "tts_model_id"},
         "runtime": {"enabled"},
@@ -247,12 +262,12 @@ async def events(before: int = 0, limit: int = Query(50, ge=1, le=100), status: 
 
 @app.get('/api/wake-log', dependencies=[Depends(authorize)])
 async def wake_log(before: str = '', limit: int = Query(30, ge=1, le=100), status: str = '', query: str = ''):
-    return list_wakes(store, before, limit, status, query)
+    return await asyncio.to_thread(read_wakes, config.root, before, limit, status, query)
 
 
 @app.post("/api/events", dependencies=[Depends(authorize)])
 async def emit_event(request: Request):
-    data = await request.json()
+    data = await read_body(request)
     return await runtime.emit(data.get("kind", "context"), "dashboard", data.get("text", ""),
         actor="owner", label="管理页面",
         target=runtime.main_target(), include_context=bool(data.get("include_context")),
@@ -273,7 +288,7 @@ async def runs():
 
 @app.get("/api/runs/{identifier}", dependencies=[Depends(authorize)])
 async def run(identifier: str):
-    row = store.one("SELECT * FROM runs WHERE id=?", (identifier,))
+    row = store.run_record(identifier)
     if not row:
         raise HTTPException(404, "运行不存在")
     row["tool_calls"] = store.rows("SELECT * FROM tool_calls WHERE run_id=? ORDER BY id", (identifier,))
@@ -312,10 +327,12 @@ register_skill_api(app, authorize, runtime)
 
 register_chat_api(app, authorize, runtime, config)
 from .endpoint_api import register_endpoint
-register_endpoint(app, runtime, authorize)
+uploads = register_endpoint(app, runtime, authorize)
 register_wake_prompt_api(app, authorize, runtime)
 from .states.api import register as register_states_api
 register_states_api(app, authorize, runtime)
 
 from .artifacts import register_artifacts
 register_artifacts(app, runtime)
+
+management.install(app, uploads, runtime, authorize)

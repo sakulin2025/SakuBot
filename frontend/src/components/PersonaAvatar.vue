@@ -1,4 +1,5 @@
 <script lang="ts">
+import { apiPath } from '../apiPaths'
 import { sessionToken } from '../credentials'
 
 const images = new Map<string, { users: number; url: Promise<string> }>()
@@ -6,7 +7,7 @@ const images = new Map<string, { users: number; url: Promise<string> }>()
 function acquire(path: string) {
   let entry = images.get(path)
   if (!entry) {
-    const url = fetch(path, {
+    const url = fetch(apiPath(path.replace(/^\/api\/(?:v1\/)?/, '')), {
       headers: { Authorization: 'Bearer ' + sessionToken() },
       redirect: 'error',
     }).then(async response => {
@@ -34,7 +35,7 @@ watch(() => props.src, (path, _, onCleanup) => {
     image.value = path
     return
   }
-  if (!/^\/api\/personas\/[\w-]+\/avatar\/[a-f0-9]+$/.test(path)) return
+  if (!/^\/api\/(?:v1\/)?personas\/[\w-]+\/avatar\/[a-f0-9]+$/.test(path)) return
   const entry = acquire(path)
   let active = true
   onCleanup(() => {

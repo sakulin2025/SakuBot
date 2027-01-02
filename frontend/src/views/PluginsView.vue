@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { api } from '../api'
+import { api, transfer } from '../api'
 import { useConsole } from '../stores/console'
-import { sessionToken, unauthorized } from '../credentials'
 import UiIcon from '../components/UiIcon.vue'
 import PluginIcon from '../components/PluginIcon.vue'
 import UiBadge from '../components/UiBadge.vue'
@@ -67,18 +66,6 @@ function openImport() {
 }
 function choose(event: Event) {
   file.value = (event.target as HTMLInputElement).files?.[0] || null
-}
-async function transfer(path: string, init: RequestInit = {}) {
-  const headers = new Headers(init.headers)
-  const token = sessionToken()
-  headers.set('Authorization', 'Bearer ' + token)
-  const response = await fetch('/api/' + path, { ...init, headers })
-  if (response.status === 401) unauthorized(token)
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({ detail: '操作失败' }))
-    throw new Error(typeof body.detail === 'string' ? body.detail : '操作失败')
-  }
-  return response
 }
 async function importPlugin() {
   if (!file.value) return
