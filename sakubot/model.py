@@ -28,13 +28,26 @@ def request_error(provider, model, response=None, error=None):
     return ModelRequestError(details)
 
 
-def validate_tool_batch(message, model):
+class ToolBatchStopped(RuntimeError):
+    def __init__(self, reason, payload, usage, count):
+        limit = payload.get('max_tokens', payload.get('max_completion_tokens'))
+        self.details = {'finish_reason': reason, 'output_limit': limit,
+                        'tool_call_count': count}
+        if isinstance(usage, dict):
+            for key in ('prompt_tokens', 'completion_tokens'):
+                if type(usage.get(key)) is int:
+                    self.details[key] = usage[key]
+        cause = f'输出达到长度限制（请求上限 {limit} tokens）' if reason == 'length' else '触发内容过滤'
+        super().__init__(f'模型{cause}，未执行这批工具调用')
+
+
+def validate_tool_batch(message, model, payload, usage):
     if not message.get('tool_calls'):
         return
     if not model.capabilities.tools:
         raise RuntimeError('模型返回了未启用的工具调用')
     if message.get('_finish_reason') in ('length', 'content_filter'):
-        raise RuntimeError('模型因输出长度或内容过滤终止，未执行这批工具调用')
+        raise ToolBatchStopped(message['_finish_reason'], payload, usage, len(message['tool_calls']))
 
 
 def reply_content(content):
@@ -96,12 +109,21 @@ class Model:
     async def complete(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, on_retry=None, on_failure=None, on_attempt=None, *, prompt_header, direct_answer=False):
         from .request_retry import complete
         settings=settings or self.settings
+        # Retry only the rejected completion. No partial call enters the Agent loop.
+        default_limit = 4096
         async def operation():
-            return await self._complete_once(messages,tools,lightweight,model_id,output_tokens,on_delta,on_request,settings,
-                                             prompt_header=prompt_header,direct_answer=direct_answer)
+            nonlocal default_limit
+            try:
+                return await self._complete_once(
+                    messages, tools, lightweight, model_id, output_tokens, on_delta, on_request, settings,
+                    prompt_header=prompt_header, direct_answer=direct_answer, default_limit=default_limit)
+            except ToolBatchStopped as exc:
+                if exc.details['finish_reason'] == 'length':
+                    default_limit = min(default_limit * 2, 16384)
+                raise
         return await complete(operation,settings,on_retry,on_failure,on_attempt)
 
-    async def _complete_once(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, *, prompt_header, direct_answer=False):
+    async def _complete_once(self, messages, tools=None, lightweight=False, model_id=None, output_tokens=None, on_delta=None, on_request=None, settings=None, *, prompt_header, direct_answer=False, default_limit=4096):
         provider, model = (settings or self.settings).selected_model(lightweight, model_id=model_id)
         if provider is None:
             raise RuntimeError("未选择已启用的文本模型")
@@ -116,14 +138,17 @@ class Model:
                 payload["thinking"] = {"type": "disabled"}
             if host == "api.xiaomimimo.com":
                 token_field = "max_completion_tokens"
-        if "max_tokens" not in payload and "max_completion_tokens" not in payload:
+        use_default = output_tokens is None and not {'max_tokens', 'max_completion_tokens'}.intersection(payload)
+        if use_default:
             payload[token_field] = 4096
         if output_tokens is not None:
             payload.pop("max_completion_tokens", None)
             payload.pop("max_tokens", None)
             payload[token_field] = output_tokens
         reserve = payload.get("max_tokens", payload.get("max_completion_tokens", 4096))
-        prepared = self.prepare_messages(messages, tools, model, reserve)
+        prepared, remaining = self._prepare_with_budget(messages, tools, model, reserve)
+        if use_default and default_limit > reserve:
+            payload[token_field] = min(default_limit, remaining) if remaining is not None else default_limit
         if not prepared or prepared[0] != {'role': 'system', 'content': prompt_header}:
             raise RuntimeError('模型请求的首条系统提示与智能体配置快照不一致')
         payload.update(model=model.model_id, messages=prepared, stream=on_delta is not None)
@@ -155,7 +180,7 @@ class Model:
             result = {key: value for key, value in message.items() if key in allowed}
             result["role"] = "assistant"
             result["_finish_reason"] = body["choices"][0].get("finish_reason")
-            validate_tool_batch(result, model)
+            validate_tool_batch(result, model, payload, body.get('usage'))
             if "content" in result:
                 result["content"] = reply_content(result["content"])
             return result, body.get("usage", {})
@@ -217,7 +242,7 @@ class Model:
                     result = {key: value for key, value in message.items() if key in ('role', 'content', 'tool_calls', 'reasoning_content')}
                     result['role'] = 'assistant'
                     result['_finish_reason'] = body['choices'][0].get('finish_reason')
-                    validate_tool_batch(result, model)
+                    validate_tool_batch(result, model, payload, body.get('usage'))
                     if 'content' in result:
                         result['content'] = reply_content(result['content'])
                     if isinstance(result.get('content'), str) and result['content']:
@@ -237,7 +262,7 @@ class Model:
                 raise ModelRequestError({'provider_id':provider.id,'model':model.model_id,'error_type':'IncompleteResponse','error':'模型流式响应中断'})
             if calls:
                 result['tool_calls'] = [calls[index] for index in sorted(calls)]
-            validate_tool_batch(result, model)
+            validate_tool_batch(result, model, payload, usage)
             return result, usage
         except httpx.HTTPError as exc:
             raise request_error(provider, model, error=exc) from None
@@ -263,13 +288,16 @@ class Model:
         return prepared
 
     def prepare_messages(self, messages, tools, model, reserve):
+        return self._prepare_with_budget(messages, tools, model, reserve)[0]
+
+    def _prepare_with_budget(self, messages, tools, model, reserve):
         prepared = self.wire_messages(messages, model)
         window = model.effective_window()
-        if not window:
-            return prepared
-
-        from .token_budget import estimate
-        ratio = getattr(self, 'token_ratios', {}).get(model.id, 1)
-        if estimate(prepared, tools) * ratio + reserve > window:
-            raise RuntimeError("上下文超过模型窗口；原文未被裁掉，请压缩历史或缩小本次工具结果")
-        return prepared
+        remaining = None
+        if window:
+            from .token_budget import estimate
+            ratio = getattr(self, 'token_ratios', {}).get(model.id, 1)
+            remaining = math.floor(window - estimate(prepared, tools) * ratio)
+            if remaining < reserve:
+                raise RuntimeError("上下文超过模型窗口；原文未被裁掉，请压缩历史或缩小本次工具结果")
+        return prepared, remaining

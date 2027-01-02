@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .auth import require_admin
 from .conversation_endpoint import Channel
+from .conversation_uploads import register_uploads
 
 
 class Question(BaseModel):
@@ -117,6 +118,7 @@ async def reader(ws, endpoint, channel):
 
 def register_endpoint(app, runtime, authorize):
     endpoint = runtime.conversation.endpoint
+    register_uploads(app, runtime, authorize)
 
     @app.websocket('/api/conversation/ws')
     async def socket(ws: WebSocket):

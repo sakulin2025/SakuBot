@@ -11,6 +11,8 @@ NETWORK={'ConnectError','ConnectTimeout','ReadTimeout','WriteTimeout','PoolTimeo
 
 def classify(exc):
     details=getattr(exc,'details',{})
+    if details.get('finish_reason') == 'length':return True,'tool_output_length'
+    if details.get('finish_reason') == 'content_filter':return False,'content_filter'
     diagnostic=str(details.get('response_body',''))+' '+str(details.get('error',''))
     lowered=diagnostic.lower()
     if details.get('status')==402 or any(word in lowered for word in QUOTA):return False,'quota'

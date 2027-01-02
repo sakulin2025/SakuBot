@@ -202,6 +202,31 @@ asyncio.run(main())
 
 应用每次都应发送本次需要的完整来源信息，由框架按相邻业务消息逐字段去重。例如只有频道从「开发组」变为「设计组」时，只显示变化的频道。省略、null 或空白字段会从比较基准移除，下次重新提供时再次显示。没有需要显示的字段时，整个 `<source>` 块省略。来源字段仅供 Agent 理解对话，不授予权限，也不改变回复路由。
 
+## 文件资源上传
+
+单次询问和持续对话都可以先上传文件。所有上传和进度请求都需要启用对外会话端点，并携带相同的管理令牌。上传不会唤醒 Agent。成功后将返回的工作区相对路径放进提问的 `text`，例如「请读取 uploads/…/报告.pdf 并总结」。同名文件各自保存，上传文件和未完成的续传任务均无有效期。服务端不设文件大小上限，请留意磁盘空间和上游代理限制。
+
+### 直接上传
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" -F 'file=@报告.pdf' "$BASE/api/conversation/uploads"
+```
+
+也可以用 `POST /api/conversation/uploads?filename=report.pdf` 直接发送二进制请求体，文件名用 UTF-8 URL 编码。文件名不能包含路径。成功返回 HTTP 201，例如：
+
+```json
+{"path":"uploads/85ecf031d21e4aef98db3df34d115189/报告.pdf","size":12345}
+```
+
+### 断点续传和进度
+
+支持 [tus 1.0 核心协议及 Creation 扩展](https://tus.io/protocols/resumable-upload)，可用 tus-js-client 等客户端。使用已知总长度，按顺序发送分片。除 OPTIONS 和查询 JSON 的 GET 外，每次请求都带 `Tus-Resumable: 1.0.0`。
+
+1. 向同一地址 POST 空请求体，提供 `Upload-Length`（总字节数）和可选的 `Upload-Metadata: filename <文件名 UTF-8 字节的 Base64>`。保存 201 返回的 `Location`，按请求 URL 解析为资源地址。
+2. 向资源地址 PATCH 文件字节，设置 `Content-Type: application/offset+octet-stream` 和 `Upload-Offset: 0`。每次 204 后使用响应中的 `Upload-Offset` 继续。可以一次流式发送剩余内容，也可按代理允许的请求大小分片。
+3. 进度展示、断线重连或收到 409 时，对资源地址发 HEAD，读取 `Upload-Offset` 和 `Upload-Length`。从服务端报告的偏移继续，避免重复写入。需要实时进度时请关闭代理请求缓冲。
+4. 也可 GET 资源地址获取 JSON，传输中返回 `offset` 和 `size`，完成后增加 `path`。最终 PATCH 或 HEAD 的 `Upload-Path` 为 URL 编码后的路径，解码一次即可使用。空文件创建时即完成。
+
 ## 客户端开发规范
 
 ### 让用户看清每条消息的状态

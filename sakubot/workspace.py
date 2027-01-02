@@ -196,14 +196,18 @@ class Workspace:
                     stream.write(chunk)
                 stream.flush()
                 os.fsync(stream.fileno())
-            with self.lock:
-                target = self.path(path, allow_root=False)
-                self._check(target, version)
-                os.replace(staging, target)
-                self._record('written', target)
-                return self._entry(target)
+            return self.publish_upload(staging, path, version)
         finally:
             staging.unlink(missing_ok=True)
+
+    def publish_upload(self, staging, path, version=''):
+        with self.lock:
+            target = self.path(path, allow_root=False)
+            self._check(target, version)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staging, target)
+            self._record('written', target)
+            return self._entry(target)
 
     def write(self, path, content, version='', base_content=None):
         if not isinstance(content, str):

@@ -124,6 +124,7 @@ async function setFallback(sourceId: string, fallback: boolean) {
 }
 const endpointUrls = [
   { label: '持续对话端点', url: location.origin.replace(/^http/, 'ws') + '/api/conversation/ws' },
+  { label: '文件资源上传端点', url: location.origin + '/api/conversation/uploads' },
   { label: '单轮对话端点', url: location.origin + '/api/conversation/ask' },
 ]
 async function copyEndpoint(url: string) {

@@ -53,6 +53,46 @@ class EndpointTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(app))
         self.headers = {'Authorization': 'Bearer ' + self.runtime.config.token}
 
+    def test_upload(self):
+        url = '/api/conversation/uploads'
+        self.assertEqual(self.client.post(url).status_code, 401)
+        self.client.portal.call(self.endpoint.configure, False)
+        self.assertEqual(self.client.post(url, headers=self.headers).status_code, 404)
+        self.client.portal.call(self.endpoint.configure, True)
+        for args in [dict(files={'file': ('中文.txt', b'abc')}),
+                     dict(params={'filename': '中文.txt'}, content=b'abc')]:
+            response = self.client.post(url, headers=self.headers, **args)
+            self.assertEqual(response.status_code, 201)
+            path = self.runtime.workspace.path(response.json()['path'])
+            self.assertEqual(path.name, '中文.txt')
+            self.assertEqual(path.read_bytes(), b'abc')
+        self.assertEqual(self.client.post(url + '?filename=../x', headers=self.headers).status_code, 400)
+
+    def test_resumable_upload(self):
+        url = '/api/conversation/uploads'
+        headers = {**self.headers, 'Tus-Resumable': '1.0.0'}
+        self.assertEqual(self.client.options(url, headers=headers).headers['Tus-Extension'], 'creation')
+        response = self.client.post(url, headers={**headers, 'Upload-Length': '6',
+                                                  'Upload-Metadata': 'filename YS50eHQ='})
+        self.assertEqual(response.status_code, 201)
+        resource = response.headers['location']
+        def append(offset, body):
+            return self.client.patch(resource, content=body, headers={
+                **headers, 'Content-Type': 'application/offset+octet-stream', 'Upload-Offset': str(offset)})
+        self.assertEqual(append(0, b'abc').status_code, 204)
+        self.assertEqual(append(0, b'abc').status_code, 409)
+        self.assertEqual(append(3, b'defg').status_code, 413)
+        self.assertEqual(self.client.head(resource, headers=headers).headers['Upload-Offset'], '3')
+        self.assertNotIn('path', self.client.get(resource, headers=headers).json())
+        last = append(3, b'def')
+        self.assertEqual(last.status_code, 204)
+        path = last.headers['Upload-Path']
+        self.assertEqual(self.client.get(resource, headers=headers).json()['path'], path)
+        self.assertEqual(self.runtime.workspace.path(path).read_bytes(), b'abcdef')
+        self.assertEqual(append(6, b'x').status_code, 409)
+        empty = self.client.post(url, headers={**headers, 'Upload-Length': '0'})
+        self.assertEqual(self.runtime.workspace.path(empty.json()['path']).read_bytes(), b'')
+
     async def agent(self, messages, inv):
         c = self.runtime.conversation
         text = inv.metadata['wake_events'][0]['text']

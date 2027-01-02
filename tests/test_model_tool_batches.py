@@ -56,3 +56,47 @@ class ModelToolBatchTests(unittest.IsolatedAsyncioTestCase):
         self.response = self.json_response('length', content='Partial text')
         message, _ = await self.complete(streamed=False)
         self.assertEqual(message['content'], 'Partial text')
+
+    async def test_retry_only_rejected_completion(self):
+        from unittest.mock import patch
+        self.model.settings.request_retry.max_retries = 3
+        requests = []
+        responses = iter([self.sse_response('length'), self.json_response('length', tool_calls=[self.call]),
+                          self.sse_response('tool_calls')])
+
+        def respond(request):
+            requests.append(json.loads(request.content))
+            return next(responses)
+
+        await self.model.client.aclose()
+        self.model.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        self.addAsyncCleanup(self.model.close)
+        with patch('sakubot.request_retry.delay', return_value=0):
+            result, _ = await self.complete(True)
+        self.assertEqual([r['max_tokens'] for r in requests], [4096, 8192, 16384])
+        self.assertTrue(all(r['messages'] == requests[0]['messages'] for r in requests))
+        self.assertEqual(result['tool_calls'], [self.call])
+
+    async def test_filter_never_retries(self):
+        from unittest.mock import patch
+        self.model.settings.request_retry.max_retries = 3
+        self.response = self.sse_response('content_filter')
+        with patch('sakubot.request_retry.delay') as delay, self.assertRaisesRegex(RuntimeError, '内容过滤') as caught:
+            await self.complete(True)
+        delay.assert_not_called()
+        self.assertEqual(caught.exception.details['finish_reason'], 'content_filter')
+
+    async def test_explicit_cap_and_window_and_retry_budget(self):
+        from unittest.mock import patch
+        self.model.settings.request_retry.max_retries = 1
+        selected = self.model.settings.selected_model()[1]
+        self.response = self.json_response('length', tool_calls=[self.call])
+        for extra, expected in [({'max_completion_tokens': 512}, [512, 512]), ({}, [4096, 5000])]:
+            selected.extra_body = extra
+            selected.effective_window = lambda: 5100
+            limits = []
+            with patch('sakubot.request_retry.delay', return_value=0), patch('sakubot.token_budget.estimate', return_value=100), self.assertRaisesRegex(RuntimeError, '长度限制') as caught:
+                await self.model.complete([{'role':'system','content':'Contract'}], prompt_header='Contract',
+                    on_request=lambda p: limits.append(p.get('max_tokens', p.get('max_completion_tokens'))))
+            self.assertEqual(limits, expected)
+            self.assertEqual(caught.exception.details['output_limit'], expected[-1])
